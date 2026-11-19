@@ -59,6 +59,76 @@ export function escolherAmostra(rows, n) {
   return picked;
 }
 
+const GARMENT_CATS = ["polo", "tshirt", "shirt", "pants", "other"];
+const eligibleCount = (row) =>
+  (row.scoring_notes?.images ?? []).filter(
+    (i) => i.has_person === false && i.product_only_still === true,
+  ).length;
+
+/** Keys of the first-sample items that disagreed with the human or were auto-approved wrongly. */
+export function chavesParaRepetir(items) {
+  return items
+    .filter(
+      (i) =>
+        !i.comparison.primaryAgree ||
+        ["different", "missing", "extra"].includes(i.comparison.secondary) ||
+        i.comparison.wrongAuto,
+    )
+    .map((i) => i.key);
+}
+
+/**
+ * Second sample: the previous disagreements (repeats) first, then NEW candidates
+ * (not in the baseline) from targeted buckets: caps whose primary a human changed,
+ * garments where the human picked a detail or the back view, sneakers where the human
+ * picked the back view, and legitimate single-image galleries. Deterministic.
+ */
+export function escolherAmostra2(rows, n, { repeatKeys, baselineKeys }) {
+  if (n > MAX_SAMPLE) throw new Error(`sample size is capped at ${MAX_SAMPLE}, got ${n}`);
+  const all = rows.map(enriquecer);
+  const picked = [];
+  const used = new Set();
+  const take = (e, cohort) => {
+    if (picked.length >= n || used.has(e.key)) return;
+    used.add(e.key);
+    picked.push({ ...e, cohort });
+  };
+  const byKey = new Map(all.map((e) => [e.key, e]));
+  for (const k of [...repeatKeys].sort()) if (byKey.has(k)) take(byKey.get(k), "repeat");
+
+  const fresh = all
+    .filter((e) => !baselineKeys.has(e.key))
+    .sort((a, b) => a.key.localeCompare(b.key));
+  const polish = (e) => e.row.final_primary_url !== e.row.primary_candidate_url;
+  const buckets = [
+    [3, (e) => e.category === "cap" && polish(e)],
+    [1, (e) => e.category === "polo" && e.secondaryKind === "detail"],
+    [1, (e) => e.category === "tshirt" && e.secondaryKind === "detail"],
+    [1, (e) => e.category === "shirt" && e.secondaryKind === "detail"],
+    [2, (e) => GARMENT_CATS.includes(e.category) && e.secondaryKind === "back"],
+    [2, (e) => e.category === "sneaker" && e.secondaryKind === "back"],
+    [2, (e) => e.secondaryKind === "none" && eligibleCount(e.row) <= 1],
+  ];
+  for (const [count, pred] of buckets) {
+    let got = 0;
+    for (const e of fresh) {
+      if (got >= count || picked.length >= n) break;
+      if (!used.has(e.key) && pred(e)) {
+        take(e, "new");
+        got += 1;
+      }
+    }
+  }
+  if (picked.length < n) {
+    const rest = escolherAmostra(
+      fresh.filter((e) => !used.has(e.key)).map((e) => e.row),
+      Math.min(MAX_SAMPLE, n - picked.length),
+    );
+    for (const e of rest) take(e, "new");
+  }
+  return picked;
+}
+
 /** Compares a fresh scoring result (validateScoring shape) with the human's decision. */
 export function compararNovo(row, result) {
   const human = row.final_secondary_url ?? null;

@@ -97,3 +97,28 @@ test("compararNovo: missing, extra, redundant and incorrect auto-approval", () =
 test("cost estimate uses Sonnet 5.5 list prices ($2 in / $10 out per MTok)", () => {
   assert.equal(custoEstimado({ input: 1_000_000, output: 100_000 }), 3);
 });
+
+test("second sample: repeats first, then new candidates only, capped", async () => {
+  const { escolherAmostra2, chavesParaRepetir } = await import("../src/calibragem.mjs");
+  const rows = [
+    row("Boné A", 1),
+    row("Boné B", 2, { final_primary_url: url(2) }),
+    row("Boné C", 3, { final_primary_url: url(2) }),
+    row("Polo D", 4, { final_secondary_url: url(1) }),
+  ];
+  const sample = escolherAmostra2(rows, 3, {
+    repeatKeys: ["P1:01"],
+    baselineKeys: new Set(["P1:01"]),
+  });
+  assert.equal(sample.length, 3);
+  assert.equal(sample[0].key, "P1:01");
+  assert.equal(sample[0].cohort, "repeat");
+  assert.ok(sample.slice(1).every((e) => e.cohort === "new" && e.key !== "P1:01"));
+  assert.throws(() => escolherAmostra2(rows, 21, { repeatKeys: [], baselineKeys: new Set() }));
+  const items = [
+    { key: "a", comparison: { primaryAgree: true, secondary: "match", wrongAuto: false } },
+    { key: "b", comparison: { primaryAgree: false, secondary: "match", wrongAuto: false } },
+    { key: "c", comparison: { primaryAgree: true, secondary: "missing", wrongAuto: false } },
+  ];
+  assert.deepEqual(chavesParaRepetir(items), ["b", "c"]);
+});
