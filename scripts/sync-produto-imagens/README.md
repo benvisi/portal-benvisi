@@ -332,3 +332,16 @@ chunks with nothing acquired abort the run (likely a site block). The Windows la
 Dry-run by default (lists identifiers); `--persist` makes the paid calls. Each candidate is attempted once per
 run; credit/authentication errors stop the run (exit code 2); two chunks in a row with no success also stop it.
 The final `RESUMO` line reports attempted, scored, failed and remaining.
+
+### Category-aware selection policy and shadow calibration
+
+`src/politica-imagens.mjs` decides, per scored candidate, `auto_approve` or `human_review` (it never rejects).
+`score.mjs` now asks the model for per-category secondary rules (sneakers/caps alternate angle, t-shirt back
+print, polo back-neck crocodile, fabric texture, pants rear crocodile, other accessories) plus four feature
+flags, and stores the verdict under `scoring_notes.policy` (advisory; approval is unchanged and still human).
+Auto-approval requires high confidence, an eligible primary, an eligible and non-redundant secondary that fits
+the category rule, and no missing informative secondary. Routine approvals have a blank observation.
+
+`npm run calibrar` is read-only (no API calls, no writes): it replays the policy on stored scores of reviewed
+candidates and compares with the human decision. Scores made before this change have no feature flags, so the
+feature-dependent rules cannot be replayed from them.

@@ -21,6 +21,7 @@ import {
   buildPromptText,
   isFatalApiError,
 } from "./scoring.mjs";
+import { avaliarPolitica } from "./politica-imagens.mjs";
 
 const MODEL = process.env.ANTHROPIC_SCORING_MODEL || "claude-sonnet-5-5";
 const MAX_EDGE_PX = 768;
@@ -106,7 +107,8 @@ async function main() {
       }
       try {
         const out = await scoreCandidate(anthropic, session, data);
-        console.log(JSON.stringify({ produto, cor, model: MODEL, ...out }, null, 2));
+        const policy = avaliarPolitica(out.result, data.lacoste_product_name);
+        console.log(JSON.stringify({ produto, cor, model: MODEL, ...out, policy }, null, 2));
         if (persist) {
           await registrarPontuacao(
             supabase,
@@ -114,6 +116,7 @@ async function main() {
               model: MODEL,
               usage: out.usage,
               imageCount: out.imageCount,
+              policy,
             }),
           );
           console.log(JSON.stringify({ produto, cor, persisted: true }));

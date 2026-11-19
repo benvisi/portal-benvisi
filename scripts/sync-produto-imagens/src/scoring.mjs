@@ -56,6 +56,36 @@ const slotSchema = {
   properties: { index: { type: ["integer", "null"] }, reason: { type: "string" } },
 };
 
+export const SECONDARY_RULES = [
+  "alternate_angle",
+  "front_and_back",
+  "back_neck_crocodile",
+  "fabric_texture",
+  "rear_view",
+  "alternative_view",
+  "none",
+];
+
+const FEATURE_KEYS = ["back_print", "back_neck_crocodile", "distinctive_fabric", "rear_crocodile"];
+
+const secondarySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["index", "reason", "rule"],
+  properties: {
+    index: { type: ["integer", "null"] },
+    reason: { type: "string" },
+    rule: { type: "string", enum: SECONDARY_RULES },
+  },
+};
+
+const featuresSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: FEATURE_KEYS,
+  properties: Object.fromEntries(FEATURE_KEYS.map((k) => [k, { type: "boolean" }])),
+};
+
 export const SCORE_TOOL = {
   name: "report_gallery_scoring",
   description:
@@ -63,7 +93,7 @@ export const SCORE_TOOL = {
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["images", "primary", "secondary", "confidence", "limitations"],
+    required: ["images", "primary", "secondary", "features", "confidence", "limitations"],
     properties: {
       images: {
         type: "array",
@@ -91,7 +121,8 @@ export const SCORE_TOOL = {
         },
       },
       primary: slotSchema,
-      secondary: slotSchema,
+      secondary: secondarySchema,
+      features: featuresSchema,
       confidence: { type: "string", enum: ["high", "medium", "low"] },
       limitations: { type: "array", items: { type: "string" } },
     },
@@ -101,7 +132,14 @@ export const SCORE_TOOL = {
 export const SYSTEM_PROMPT = `You evaluate retail product photo galleries. You are advisory only; a human decides.
 Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
 Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
-Secondary = optional; only if it shows a materially different, useful view (e.g. back, inside, side) of the same product, also with no person. Otherwise index null.
+Secondary = optional, at most one, also with no person; never pick one merely to fill the slot or because it repeats the primary view. Otherwise index null, rule "none". Choose it by product category:
+- Sneakers and caps: an informative alternative angle (side, back, top, inside), rule "alternate_angle".
+- T-shirts with a back print: the back view showing the print, rule "front_and_back".
+- Polos with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
+- Distinctive fabrics (clear texture, knit, pattern): an informative texture close-up, rule "fabric_texture".
+- Pants with a crocodile on the back: the rear view, rule "rear_view".
+- Other accessories: an informative alternative view, rule "alternative_view".
+Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear). Prefer index null over a doubtful secondary.
 If no image qualifies as primary, set primary.index null and explain. Never invent indices. State uncertainty in limitations and lower confidence when images are ambiguous.`;
 
 export function buildPromptText(candidate) {
@@ -156,6 +194,15 @@ export function validateScoring(input, gallery) {
   if (!Array.isArray(input.limitations) || input.limitations.some((l) => typeof l !== "string"))
     throw new Error("limitations must be string[]");
 
+  let features = null;
+  if (input.features !== undefined) {
+    if (!input.features || FEATURE_KEYS.some((k) => typeof input.features[k] !== "boolean"))
+      throw new Error("features must be an object of booleans");
+    features = Object.fromEntries(FEATURE_KEYS.map((k) => [k, input.features[k]]));
+  }
+  const rule = input.secondary.rule ?? null;
+  if (rule !== null && !SECONDARY_RULES.includes(rule)) throw new Error("invalid secondary rule");
+
   const byIndex = new Map(input.images.map((im) => [im.index, im]));
   for (const slot of ["primary", "secondary"]) {
     const i = input[slot].index;
@@ -179,7 +226,9 @@ export function validateScoring(input, gallery) {
       index: input.secondary.index,
       url: url(input.secondary.index),
       reason: input.secondary.reason,
+      rule,
     },
+    features,
     confidence: input.confidence,
     limitations: input.limitations,
     diagnostics: findInconsistencies(input.images),
@@ -188,7 +237,7 @@ export function validateScoring(input, gallery) {
 
 // Maps a validated scoring result to the RPC parameters. No image payloads;
 // scoring_notes carries the per-image evaluation and run metadata only.
-export function buildPersistParams(candidateId, scored, { model, usage, imageCount }) {
+export function buildPersistParams(candidateId, scored, { model, usage, imageCount, policy }) {
   const { result } = scored;
   return {
     p_candidato_id: candidateId,
@@ -210,6 +259,10 @@ export function buildPersistParams(candidateId, scored, { model, usage, imageCou
       },
       images: result.images,
       diagnostics: findInconsistencies(result.images),
+      // Category policy (advisory only; approval is still a separate step).
+      secondary_rule: result.secondary.rule ?? null,
+      features: result.features ?? null,
+      policy: policy ?? null,
     },
     p_limitacoes: result.limitations,
   };
