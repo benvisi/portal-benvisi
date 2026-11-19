@@ -323,3 +323,32 @@ test("legacy replay ignores the detail rule (older scores have no informative_de
     DECISION.AUTO,
   );
 });
+
+test("regression 41SMA0027BR:21G: sneaker with a side primary while a three-quarter exists goes to review", () => {
+  const images = [
+    img(0, "side"),
+    img(1, "three_quarter"),
+    img(2, "back"),
+    img(3, "top"),
+    img(4, "front"),
+    img(5, "detail", { is_crop_or_detail: true }),
+  ];
+  const wrong = verdict(
+    make({ images, p: 0, s: 2, rule: "alternate_angle" }),
+    "Tênis Lacoste L001",
+  );
+  assert.equal(wrong.decision, DECISION.REVIEW);
+  assert.ok(wrong.reasons.includes("preferred-primary-view-missed"));
+  const ok = verdict(make({ images, p: 1, s: 2, rule: "alternate_angle" }), "Tênis Lacoste L001");
+  assert.equal(ok.decision, DECISION.AUTO);
+  // No three-quarter view in the gallery: nothing to prefer.
+  const noTq = images
+    .filter((i) => i.angle !== "three_quarter")
+    .map((i, n) => ({ ...i, index: n }));
+  assert.ok(
+    !verdict(
+      make({ images: noTq, p: 0, s: 1, rule: "alternate_angle" }),
+      "Tênis X",
+    ).reasons.includes("preferred-primary-view-missed"),
+  );
+});

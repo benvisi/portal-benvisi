@@ -133,10 +133,11 @@ export function avaliarPolitica(result, productName, { requireFeatures = true } 
 
   if (p !== null && byIndex.has(p)) {
     const pim = byIndex.get(p);
-    // Caps: a three-quarter primary is preferred when a clean one exists (not absolute:
+    // Caps and sneakers: a three-quarter primary is preferred (humans split between it and
+    // the side/front view, so any other choice is confirmed by a person; not absolute) when a clean one exists (not absolute:
     // choosing otherwise is a judgement call, so a person confirms it).
     if (
-      category === "cap" &&
+      (category === "cap" || category === "sneaker") &&
       pim.angle !== "three_quarter" &&
       images.some((i) => i.index !== p && isPrimaryEligible(i) && i.angle === "three_quarter")
     )

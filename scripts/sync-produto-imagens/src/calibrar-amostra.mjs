@@ -132,6 +132,10 @@ async function main() {
   } else {
     sample = escolherAmostra(rows, n);
   }
+  if (args.only) {
+    const only = new Set(String(args.only).split(","));
+    sample = sample.filter((e) => only.has(e.key));
+  }
   console.log(`Sample plan (${sample.length}):`);
   for (const e of sample)
     console.log(
