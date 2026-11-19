@@ -49,43 +49,60 @@ const isPrimaryEligible = (im) =>
   im.shows_full_product === true &&
   im.is_crop_or_detail === false;
 
+const GARMENTS = ["polo", "tshirt", "shirt", "pants", "other"];
+
 /**
  * Which images would satisfy the category's default secondary rule.
- * { known, required, indices }: `required` means a human would expect a
- * secondary when at least one such image exists.
+ * { required, indices, expected }:
+ *  - indices:  every image that is an acceptable secondary;
+ *  - expected: the subset a human would normally pick; when it is non-empty,
+ *    omitting a secondary or choosing outside it goes to human review.
+ * Caps: rear view expected. Garments: an informative detail close-up (crocodile/
+ * logo placement, embroidery, texture, construction) plus the specific back-print,
+ * back-neck-crocodile and rear-crocodile rules. A close-up counts as informative
+ * unless the model explicitly marked it informative_detail=false (an explicit
+ * judgement is needed to skip it). Nothing is required merely because another
+ * gallery image exists.
  */
-export function secondaryOptions(category, features, images, primaryIndex) {
+export function secondaryOptions(
+  category,
+  features,
+  images,
+  primaryIndex,
+  { assumeInformative = true } = {},
+) {
   const primary = images.find((i) => i.index === primaryIndex);
   const pool = images.filter((i) => i.index !== primaryIndex && isEligible(i));
   const alt = pool.filter((i) => ALT_ANGLES.includes(i.angle) && i.angle !== primary?.angle);
   const detail = pool.filter((i) => i.is_crop_or_detail === true || i.angle === "detail");
+  const informative = detail.filter(
+    (i) =>
+      i.informative_detail === true || (assumeInformative && i.informative_detail === undefined),
+  );
   const back = pool.filter((i) => i.angle === "back");
-  const idx = (list) => list.map((i) => i.index);
+  const idx = (list) => [...new Set(list.map((i) => i.index))];
   const f = features ?? {};
 
-  let required = false;
-  let indices = idx(alt);
-  if (category === "sneaker" || category === "cap") {
-    required = true;
+  let expected = [];
+  let acceptable = idx(alt);
+  if (category === "cap") {
+    expected = idx(back);
+    acceptable = idx([...alt, ...back]);
+  } else if (category === "sneaker") {
+    expected = acceptable;
   } else if (category === "accessory") {
-    required = true;
-    indices = idx([...alt, ...detail.filter((d) => !alt.includes(d))]);
-  } else if (category === "tshirt" && f.back_print) {
-    required = true;
-    indices = idx(back);
-  } else if (category === "polo" && f.back_neck_crocodile) {
-    required = true;
-    indices = idx([...back, ...detail.filter((d) => !back.includes(d))]);
-  } else if (category === "pants" && f.rear_crocodile) {
-    required = true;
-    indices = idx(back);
+    acceptable = idx([...alt, ...detail]);
+    expected = acceptable;
+  } else if (GARMENTS.includes(category)) {
+    const rule = [...informative];
+    if (category === "tshirt" && f.back_print) rule.push(...back);
+    if (category === "polo" && f.back_neck_crocodile) rule.push(...back, ...detail);
+    if (category === "pants" && f.rear_crocodile) rule.push(...back, ...detail);
+    if (f.distinctive_fabric) rule.push(...detail);
+    expected = idx(rule);
+    acceptable = expected.length > 0 ? expected : idx(alt);
   }
-  if (f.distinctive_fabric) {
-    // A texture close-up is also an informative secondary for any garment.
-    indices = [...new Set([...indices, ...idx(detail)])];
-    if (!required && detail.length > 0) required = true;
-  }
-  return { required, indices };
+  return { required: expected.length > 0, indices: acceptable, expected };
 }
 
 /**
@@ -115,20 +132,36 @@ export function avaliarPolitica(result, productName, { requireFeatures = true } 
   if (requireFeatures && features === null) reasons.push("features-missing");
 
   if (p !== null && byIndex.has(p)) {
-    const opts = secondaryOptions(category, features, images, p);
+    const pim = byIndex.get(p);
+    // Caps: a three-quarter primary is preferred when a clean one exists (not absolute:
+    // choosing otherwise is a judgement call, so a person confirms it).
+    if (
+      category === "cap" &&
+      pim.angle !== "three_quarter" &&
+      images.some((i) => i.index !== p && isPrimaryEligible(i) && i.angle === "three_quarter")
+    )
+      reasons.push("preferred-primary-view-missed");
+
+    const opts = secondaryOptions(category, features, images, p, {
+      assumeInformative: requireFeatures,
+    });
     if (s !== null) {
       const sim = byIndex.get(s);
-      const pim = byIndex.get(p);
       if (!isEligible(sim)) reasons.push("secondary-not-eligible");
-      else if (sim.angle === pim.angle && !(sim.is_crop_or_detail && features?.distinctive_fabric))
+      else if (
+        sim.angle === pim.angle ||
+        (sim.informative_detail === false && (sim.is_crop_or_detail || sim.angle === "detail"))
+      )
         reasons.push("secondary-redundant");
       else if (
         !opts.indices.includes(s) &&
         !(features === null && FEATURE_CATEGORIES.includes(category))
       )
         reasons.push("secondary-violates-category-rule");
+      else if (opts.expected.length > 0 && !opts.expected.includes(s))
+        reasons.push("secondary-not-preferred");
       if (result.secondary?.rule === "none") reasons.push("secondary-without-rule");
-    } else if (opts.required && opts.indices.length > 0) {
+    } else if (opts.required) {
       reasons.push("informative-secondary-missing");
     }
   }

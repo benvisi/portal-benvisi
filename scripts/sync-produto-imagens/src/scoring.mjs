@@ -107,6 +107,7 @@ export const SCORE_TOOL = {
             "is_crop_or_detail",
             "angle",
             "product_only_still",
+            "informative_detail",
             "notes",
           ],
           properties: {
@@ -116,6 +117,7 @@ export const SCORE_TOOL = {
             is_crop_or_detail: { type: "boolean" },
             angle: { type: "string", enum: ANGLES },
             product_only_still: { type: "boolean" },
+            informative_detail: { type: "boolean" },
             notes: { type: "string" },
           },
         },
@@ -132,14 +134,16 @@ export const SCORE_TOOL = {
 export const SYSTEM_PROMPT = `You evaluate retail product photo galleries. You are advisory only; a human decides.
 Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
 Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
-Secondary = optional, at most one, also with no person; never pick one merely to fill the slot or because it repeats the primary view. Otherwise index null, rule "none". Choose it by product category:
-- Sneakers and caps: an informative alternative angle (side, back, top, inside), rule "alternate_angle".
+Secondary = optional, at most one, also with no person; never pick one merely to fill the slot, because another image exists, or because it repeats the primary view or an earlier detail. Otherwise index null, rule "none". Choose it by product category:
+- Caps: prefer a three-quarter view as primary when a clean product-only one exists (otherwise the front view), and an informative rear view as secondary (rule "alternate_angle"). These are preferences, not absolute: if you choose otherwise or are unsure, lower confidence.
+- Sneakers: an informative alternative angle (side, back, top, inside), rule "alternate_angle".
 - T-shirts with a back print: the back view showing the print, rule "front_and_back".
 - Polos with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
-- Distinctive fabrics (clear texture, knit, pattern): an informative texture close-up, rule "fabric_texture".
-- Pants with a crocodile on the back: the rear view, rule "rear_view".
+- Pants with a crocodile on the back: the rear view or the close-up of that placement, rule "rear_view".
+- Other garments (shirts, polos, t-shirts, pants, shorts, knitwear...): prefer a detail close-up when it reveals crocodile or logo placement, embroidery, texture, construction or another distinctive feature, rule "fabric_texture"; it must add information the primary does not already show.
 - Other accessories: an informative alternative view, rule "alternative_view".
-Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear). Prefer index null over a doubtful secondary.
+For every image set informative_detail: true only for a close-up that reveals one of the distinctive features above; false for every other image, including close-ups that repeat what the primary shows or show nothing distinctive. Prefer index null over a doubtful or redundant secondary, and say so in limitations.
+Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear).
 If no image qualifies as primary, set primary.index null and explain. Never invent indices. State uncertainty in limitations and lower confidence when images are ambiguous.`;
 
 export function buildPromptText(candidate) {
@@ -180,6 +184,8 @@ export function validateScoring(input, gallery) {
       if (typeof im[k] !== "boolean") throw new Error(`image ${im.index}: ${k} must be boolean`);
     }
     if (!ANGLES.includes(im.angle)) throw new Error(`image ${im.index}: invalid angle`);
+    if (im.informative_detail !== undefined && typeof im.informative_detail !== "boolean")
+      throw new Error(`image ${im.index}: informative_detail must be boolean`);
   }
   if (seen.size !== n) throw new Error(`expected evaluations for ${n} images, got ${seen.size}`);
   for (const slot of ["primary", "secondary"]) {

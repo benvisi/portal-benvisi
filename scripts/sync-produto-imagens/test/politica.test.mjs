@@ -170,7 +170,7 @@ test("schema and prompt carry the category rules; validation keeps legacy scores
   const props = SCORE_TOOL.input_schema.properties;
   assert.ok(SCORE_TOOL.input_schema.required.includes("features"));
   assert.ok(props.secondary.properties.rule.enum.includes("front_and_back"));
-  for (const k of ["Sneakers and caps", "back print", "back of the neck", "rear view"])
+  for (const k of ["Caps: prefer a three-quarter", "back print", "back of the neck", "rear view"])
     assert.match(SYSTEM_PROMPT, new RegExp(k, "i"));
   const gallery = [{ url: "u0" }, { url: "u1" }];
   const evals = [0, 1].map((i) => ({ ...img(i, "front"), index: i }));
@@ -222,4 +222,104 @@ test("compararComHumano: as-proposed, changed secondary, rejected", () => {
   assert.equal(changed.secondaryChange, "human-added");
   assert.equal(compararComHumano(row({ status: "rejeitado" })).humanOutcome, "rejected");
   assert.equal(compararComHumano(row({ scoring_notes: null })), null);
+});
+
+// --- Regression: the three auto-approvals the first calibration got wrong ---------
+
+const capGallery = () => [
+  img(0, "three_quarter"),
+  img(1, "back"),
+  img(2, "front"),
+  img(3, "detail", { is_crop_or_detail: true }),
+  img(4, "lifestyle", { has_person: true, product_only_still: false }),
+];
+
+for (const key of ["RK0342-23:031", "RK0342-23:HDE"]) {
+  test(`regression ${key}: cap with the front view as primary is sent to human review`, () => {
+    const wrong = verdict(
+      make({ images: capGallery(), p: 2, s: 1, rule: "alternate_angle" }),
+      "Boné Lacoste Sport",
+    );
+    assert.equal(wrong.decision, DECISION.REVIEW);
+    assert.ok(wrong.reasons.includes("preferred-primary-view-missed"));
+  });
+}
+
+test("caps: three-quarter primary plus rear secondary is auto-approved; no absolute requirement", () => {
+  const ok = verdict(
+    make({ images: capGallery(), p: 0, s: 1, rule: "alternate_angle" }),
+    "Boné Lacoste Sport",
+  );
+  assert.equal(ok.decision, DECISION.AUTO);
+  // Without a three-quarter image the front view is fine.
+  const noTq = capGallery()
+    .filter((i) => i.angle !== "three_quarter")
+    .map((i, n) => ({ ...i, index: n }));
+  const front = verdict(
+    make({ images: noTq, p: 1, s: 0, rule: "alternate_angle" }),
+    "Boné Lacoste Sport",
+  );
+  assert.ok(!front.reasons.includes("preferred-primary-view-missed"));
+  // A rear view exists but another angle was chosen: a person confirms.
+  const side = [img(0, "three_quarter"), img(1, "back"), img(2, "side")];
+  assert.ok(
+    verdict(make({ images: side, s: 2, rule: "alternate_angle" }), "Boné X").reasons.includes(
+      "secondary-not-preferred",
+    ),
+  );
+});
+
+const shirtGallery = (flag) => [
+  img(0, "front"),
+  img(1, "detail", { is_crop_or_detail: true, informative_detail: flag }),
+  img(2, "detail", { is_crop_or_detail: true, informative_detail: flag }),
+];
+
+test("regression CH1843-23:HBP: shirt with close-ups but no secondary and no explicit judgement goes to review", () => {
+  const r = verdict(make({ images: shirtGallery(undefined) }), "Camisa Slim Fit em Algodão");
+  assert.equal(r.decision, DECISION.REVIEW);
+  assert.ok(r.reasons.includes("informative-secondary-missing"));
+  const marked = verdict(make({ images: shirtGallery(true) }), "Camisa Slim Fit em Algodão");
+  assert.ok(marked.reasons.includes("informative-secondary-missing"));
+});
+
+test("garments: omitting a secondary is fine when every close-up is explicitly non-informative", () => {
+  const r = verdict(make({ images: shirtGallery(false) }), "Camisa Slim Fit em Algodão");
+  assert.equal(r.decision, DECISION.AUTO);
+});
+
+test("garments: an informative detail close-up as secondary is auto-approved; a redundant one is not", () => {
+  const good = verdict(
+    make({ images: shirtGallery(true), s: 1, rule: "fabric_texture" }),
+    "Camisa Slim Fit em Algodão",
+  );
+  assert.equal(good.decision, DECISION.AUTO);
+  const redundant = verdict(
+    make({ images: shirtGallery(false), s: 1, rule: "fabric_texture" }),
+    "Camisa Slim Fit em Algodão",
+  );
+  assert.ok(redundant.reasons.includes("secondary-redundant"));
+});
+
+test("garments: a back view is not accepted when an informative detail exists; back-print rule still applies", () => {
+  const images = [
+    img(0, "front"),
+    img(1, "back"),
+    img(2, "detail", { is_crop_or_detail: true, informative_detail: true }),
+  ];
+  const back = verdict(make({ images, s: 1, rule: "alternate_angle" }), "Camisa X");
+  assert.ok(back.reasons.includes("secondary-violates-category-rule"));
+  const f = { ...noFeatures, back_print: true };
+  assert.equal(
+    verdict(make({ images, s: 1, rule: "front_and_back", features: f }), "Camiseta X").decision,
+    DECISION.AUTO,
+  );
+});
+
+test("legacy replay ignores the detail rule (older scores have no informative_detail)", () => {
+  const legacy = make({ images: shirtGallery(undefined), features: null });
+  assert.equal(
+    avaliarPolitica(legacy, "Camisa X", { requireFeatures: false }).decision,
+    DECISION.AUTO,
+  );
 });
