@@ -90,6 +90,23 @@ values
   ('Benjamin', 'Benjamin', '__OBSERVADOR_PIN_BENJAMIN__', 'Observador', true),
   ('Daniel', 'Daniel', '__OBSERVADOR_PIN_DANIEL__', 'Observador', true);
 
+-- PINs are never committed. The two __OBSERVADOR_PIN_*__ placeholders above
+-- are replaced with the agreed 4-digit PINs only in the private, untracked
+-- copy that is executed. If a placeholder reaches the database unreplaced,
+-- abort the whole transaction instead of creating an unusable account.
+do $$
+begin
+  if exists (
+    select 1
+    from public.funcionarios
+    where cargo = 'Observador'
+      and token_pin !~ '^[0-9]{4}$'
+  ) then
+    raise exception 'OBSERVADOR_PIN_PLACEHOLDER: replace the Observador PIN placeholders before executing this migration';
+  end if;
+end;
+$$;
+
 -- -----------------------------------------------------------------------------
 -- 4. Normal employee login selector: exclude Observador.
 --
