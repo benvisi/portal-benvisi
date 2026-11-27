@@ -6,6 +6,10 @@
 
 export const DECISION = Object.freeze({ AUTO: "auto_approve", REVIEW: "human_review" });
 
+// Stored with every verdict (scoring_notes.policy.version) so production shadow
+// results can be measured per policy version.
+export const POLICY_VERSION = "2026-11-27";
+
 const strip = (s) =>
   String(s ?? "")
     .normalize("NFD")
@@ -97,7 +101,8 @@ export function secondaryOptions(
   } else if (GARMENTS.includes(category)) {
     const rule = [...informative];
     if (category === "tshirt" && f.back_print) rule.push(...back);
-    if (category === "polo" && f.back_neck_crocodile) rule.push(...back, ...detail);
+    // Back-neck crocodile: polos, t-shirts and any other garment that has one.
+    if (category !== "pants" && f.back_neck_crocodile) rule.push(...back, ...detail);
     if (category === "pants" && f.rear_crocodile) rule.push(...back, ...detail);
     if (f.distinctive_fabric) rule.push(...detail);
     expected = idx(rule);
@@ -181,6 +186,7 @@ export function avaliarPolitica(result, productName, { requireFeatures = true } 
 
   return {
     category,
+    version: POLICY_VERSION,
     decision: reasons.length === 0 ? DECISION.AUTO : DECISION.REVIEW,
     reasons,
     advisories,

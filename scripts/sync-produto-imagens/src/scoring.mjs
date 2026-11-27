@@ -139,7 +139,7 @@ Secondary = optional, at most one, also with no person; never pick one merely to
 - Sneakers: prefer a three-quarter view as primary and an informative rear or side view as secondary (rule "alternate_angle").
 - For caps and sneakers these are preferences: when the preferred view is missing or clearly inferior (cropped, blurred, poorly lit, partly hidden), use the best other full view (side or front) as primary, or another informative angle as secondary, and say why in the reason.
 - T-shirts with a back print: the back view showing the print, rule "front_and_back".
-- Polos with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
+- Polos, t-shirts and other garments with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
 - Pants with a crocodile on the back: the rear view or the close-up of that placement, rule "rear_view".
 - Other garments (shirts, polos, t-shirts, pants, shorts, knitwear...): prefer a detail close-up when it reveals crocodile or logo placement, embroidery, texture, construction or another distinctive feature, rule "fabric_texture"; it must add information the primary does not already show.
 - Other accessories: an informative alternative view, rule "alternative_view".
