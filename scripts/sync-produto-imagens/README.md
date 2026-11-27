@@ -345,3 +345,17 @@ the category rule, and no missing informative secondary. Routine approvals have 
 `npm run calibrar` is read-only (no API calls, no writes): it replays the policy on stored scores of reviewed
 candidates and compares with the human decision. Scores made before this change have no feature flags, so the
 feature-dependent rules cannot be replayed from them.
+
+### Production shadow mode (`npm run sombra`)
+
+Every candidate scored by `score.mjs` (through `npm run lote` or `--score-only`) stores the policy verdict in
+`scoring_notes.policy` (`version`, `decision`, `reasons`, `advisories`). Approval stays human: the verdict is
+advisory and nothing is approved or published automatically.
+
+`npm run sombra -- --version=2026-11-27` (read-only, no API calls) compares the stored verdict with what the
+reviewer then did: exact agreement, acceptable variation, material quality error and critical eligibility
+error; the proposed auto-approval and human-review rates; results by category; and scoring failures found in
+the worker logs (`%LOCALAPPDATA%\PortalBenvisi\logs\lote-*.log`, or `--logs=<dir>`) with whether each
+candidate was later scored. Target: about 100 reviewed candidates under one policy version before any
+automatic approval is considered. Candidates scored before the policy existed have no verdict and are
+excluded. Run batches through `iniciar-lote.cmd` so their output lands in the log folder.

@@ -132,7 +132,11 @@ test("disagreement framework: critical, material and acceptable variation", asyn
     comparison: { secondary },
   });
   assert.equal(classificarDivergencia(human, item(0, 1, "match")).cls, CLASSE.AGREE);
-  assert.equal(classificarDivergencia(human, item(0, null, "missing")).cls, CLASSE.MATERIAL);
+  // Omitting the plain back view the human used is acceptable (owner decision)...
+  assert.equal(classificarDivergencia(human, item(0, null, "missing")).cls, CLASSE.ACCEPTABLE);
+  // ...but not when it carries a distinctive feature.
+  const withFeature = { ...item(0, null, "missing"), features: { rear_crocodile: true } };
+  assert.equal(classificarDivergencia(human, withFeature).cls, CLASSE.MATERIAL);
   // A different but eligible, non-redundant view is an acceptable variation.
   assert.equal(classificarDivergencia(human, item(0, 2, "different")).cls, CLASSE.ACCEPTABLE);
   // A primary showing a person is critical.

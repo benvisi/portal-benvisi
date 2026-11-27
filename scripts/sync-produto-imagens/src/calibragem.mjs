@@ -130,19 +130,19 @@ export function escolherAmostra2(rows, n, { repeatKeys, baselineKeys }) {
 }
 
 /** Compares a fresh scoring result (validateScoring shape) with the human's decision. */
+/** How the AI's secondary compares with the human's final secondary. */
+export function compararSecundaria(humanUrl, aiUrl) {
+  const human = humanUrl ?? null;
+  const nw = aiUrl ?? null;
+  if (human === null && nw === null) return "both-none";
+  if (human === nw) return "match";
+  if (human && !nw) return "missing";
+  if (!human && nw) return "extra";
+  return "different";
+}
+
 export function compararNovo(row, result) {
-  const human = row.final_secondary_url ?? null;
-  const nw = result.secondary.url ?? null;
-  const secondary =
-    human === null && nw === null
-      ? "both-none"
-      : human === nw
-        ? "match"
-        : human && !nw
-          ? "missing"
-          : !human && nw
-            ? "extra"
-            : "different";
+  const secondary = compararSecundaria(row.final_secondary_url, result.secondary.url);
   const imgs = new Map(result.images.map((i) => [i.index, i]));
   const redundant =
     result.secondary.index !== null &&
@@ -251,7 +251,19 @@ export function classificarDivergencia(row, item) {
   }
 
   const sec = item.comparison?.secondary;
-  if (sec === "missing") add(CLASSE.MATERIAL, "omitted-secondary-the-human-used");
+  const hs = ix(row.final_secondary_url);
+  const he = hs === null || hs < 0 ? null : ev(hs);
+  const f = item.features ?? {};
+  // Owner decision: omitting a plain or redundant rear view is acceptable for garments
+  // (not when it carries a back print, back-neck or rear crocodile).
+  const plainRear =
+    he?.angle === "back" &&
+    !["cap", "sneaker"].includes(classifyCategory(row.lacoste_product_name)) &&
+    !f.back_print &&
+    !f.back_neck_crocodile &&
+    !f.rear_crocodile;
+  if (sec === "missing" && plainRear) add(CLASSE.ACCEPTABLE, "omitted-plain-rear");
+  else if (sec === "missing") add(CLASSE.MATERIAL, "omitted-secondary-the-human-used");
   else if (sec === "extra" || sec === "different") {
     const redundant =
       se &&
@@ -304,4 +316,40 @@ export function resumirClasses(entries) {
     }
   }
   return out;
+}
+
+// --- Production shadow mode ----------------------------------------------------
+
+/** Builds a comparable item from a candidate scored in production (scoring_notes). */
+export function itemDeSombra(row) {
+  const n = row.scoring_notes ?? {};
+  return {
+    key: `${row.produto}:${row.cor_codigo}`,
+    category: n.policy?.category ?? classifyCategory(row.lacoste_product_name),
+    newPrimaryUrl: row.primary_candidate_url,
+    newSecondaryUrl: row.secondary_candidate_url,
+    images: n.images,
+    diagnostics: n.diagnostics ?? [],
+    features: n.features ?? null,
+    rule: n.secondary_rule ?? null,
+    confidence: n.confidence,
+    storedDecision: n.policy?.decision ?? null,
+    comparison: {
+      secondary: compararSecundaria(row.final_secondary_url, row.secondary_candidate_url),
+    },
+  };
+}
+
+/** Scoring failures from worker logs: image download, malformed model output, API, other. */
+export function classificarErroScore(message) {
+  const m = String(message ?? "");
+  if (/page\.goto|image http|image too large|ERR_|net::/i.test(m)) return "image-download";
+  if (/credit|billing|authentication|x-api-key|permission/i.test(m)) return "api-fatal";
+  if (
+    /must be|missing reason|invalid|no tool_use|expected evaluations|out-of-range|duplicate|contradictory|flagged has_person|must differ|not null or a valid/i.test(
+      m,
+    )
+  )
+    return "malformed-response";
+  return "other";
 }
