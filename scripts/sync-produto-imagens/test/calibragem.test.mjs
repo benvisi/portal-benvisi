@@ -122,3 +122,36 @@ test("second sample: repeats first, then new candidates only, capped", async () 
   ];
   assert.deepEqual(chavesParaRepetir(items), ["b", "c"]);
 });
+
+test("disagreement framework: critical, material and acceptable variation", async () => {
+  const { classificarDivergencia, CLASSE } = await import("../src/calibragem.mjs");
+  const human = row("Polo X", 1, { final_secondary_url: url(1) });
+  const item = (p, s, secondary) => ({
+    newPrimaryUrl: url(p),
+    newSecondaryUrl: s === null ? null : url(s),
+    comparison: { secondary },
+  });
+  assert.equal(classificarDivergencia(human, item(0, 1, "match")).cls, CLASSE.AGREE);
+  assert.equal(classificarDivergencia(human, item(0, null, "missing")).cls, CLASSE.MATERIAL);
+  // A different but eligible, non-redundant view is an acceptable variation.
+  assert.equal(classificarDivergencia(human, item(0, 2, "different")).cls, CLASSE.ACCEPTABLE);
+  // A primary showing a person is critical.
+  const withPerson = {
+    ...item(0, 1, "match"),
+    images: [{ ...ev(0, "front"), has_person: true }, ev(1, "back")],
+  };
+  assert.equal(classificarDivergencia(human, withPerson).cls, CLASSE.CRITICAL);
+  // Back view as primary is a clearly inferior choice; same-angle secondary is redundant.
+  assert.equal(classificarDivergencia(human, item(1, null, "missing")).cls, CLASSE.MATERIAL);
+  const redundant = {
+    ...item(0, 2, "different"),
+    images: [ev(0, "front"), ev(1, "back"), ev(2, "front")],
+  };
+  assert.equal(classificarDivergencia(human, redundant).cls, CLASSE.MATERIAL);
+  // Any proposal for a candidate the human rejected counts as critical.
+  assert.equal(
+    classificarDivergencia(row("Polo X", 2, { status: "rejeitado" }), item(0, null, "both-none"))
+      .cls,
+    CLASSE.CRITICAL,
+  );
+});

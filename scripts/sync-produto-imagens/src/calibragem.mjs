@@ -200,3 +200,108 @@ export function resumirAmostra(items) {
 export const PRICE_PER_MTOK = { input: 2, output: 10 };
 export const custoEstimado = (t) =>
   (t.input * PRICE_PER_MTOK.input + t.output * PRICE_PER_MTOK.output) / 1_000_000;
+
+// --- Disagreement framework (owner decision) -----------------------------------
+// critical: eligibility violated (person, not product-only, cropped primary, or a
+//           candidate the human rejected); material: missing/redundant secondary or a
+//           clearly inferior primary view; acceptable: a different but equally useful
+//           eligible view or detail. Exact agreement is reported separately.
+
+export const CLASSE = Object.freeze({
+  AGREE: "agree",
+  ACCEPTABLE: "acceptable-variation",
+  MATERIAL: "material-quality-error",
+  CRITICAL: "critical-eligibility-error",
+});
+const RANK = [CLASSE.AGREE, CLASSE.ACCEPTABLE, CLASSE.MATERIAL, CLASSE.CRITICAL];
+const REPRESENTATIVE = ["three_quarter", "side", "front"];
+
+/**
+ * Classifies one rescored item against the human decision. `item.images` (the
+ * new run's per-image labels) is used when saved; otherwise the historical labels
+ * stored with the candidate are the evidence (model labels, not human-verified).
+ */
+export function classificarDivergencia(row, item) {
+  const gallery = normalizeGallery(row.gallery_json);
+  const ix = (u) => (u ? gallery.findIndex((g) => g.url === u) : null);
+  const evals = item.images ?? row.scoring_notes?.images ?? [];
+  const ev = (i) => evals.find((e) => e.index === i);
+  const findings = [];
+  const add = (cls, why) => findings.push({ cls, why });
+
+  const np = ix(item.newPrimaryUrl);
+  const ns = ix(item.newSecondaryUrl);
+  const hp = ix(row.final_primary_url);
+  const pe = np === null || np < 0 ? null : ev(np);
+  const se = ns === null || ns < 0 ? null : ev(ns);
+
+  if (row.status === "rejeitado") add(CLASSE.CRITICAL, "human-rejected-candidate");
+  if (!pe) add(CLASSE.MATERIAL, "no-primary");
+  else if (pe.has_person !== false || pe.product_only_still !== true)
+    add(CLASSE.CRITICAL, "primary-person-or-not-product-only");
+  else if (pe.shows_full_product === false || pe.is_crop_or_detail === true)
+    add(CLASSE.CRITICAL, "primary-cropped");
+  if (se && (se.has_person !== false || se.product_only_still !== true))
+    add(CLASSE.CRITICAL, "secondary-person-or-not-product-only");
+
+  if (pe && hp !== null && hp >= 0 && np !== hp) {
+    if (REPRESENTATIVE.includes(pe.angle))
+      add(CLASSE.ACCEPTABLE, "different-representative-primary");
+    else add(CLASSE.MATERIAL, `inferior-primary-view(${pe.angle})`);
+  }
+
+  const sec = item.comparison?.secondary;
+  if (sec === "missing") add(CLASSE.MATERIAL, "omitted-secondary-the-human-used");
+  else if (sec === "extra" || sec === "different") {
+    const redundant =
+      se &&
+      pe &&
+      ((se.angle === pe.angle && se.is_crop_or_detail !== true) || se.informative_detail === false);
+    if (redundant) add(CLASSE.MATERIAL, "redundant-secondary");
+    else
+      add(
+        CLASSE.ACCEPTABLE,
+        sec === "extra" ? "added-informative-secondary" : "different-informative-secondary",
+      );
+  }
+
+  const cls = findings.reduce(
+    (worst, f) => (RANK.indexOf(f.cls) > RANK.indexOf(worst) ? f.cls : worst),
+    CLASSE.AGREE,
+  );
+  return { cls, findings: findings.map((f) => `${f.cls}:${f.why}`) };
+}
+
+/**
+ * Re-runs the CURRENT policy on a saved item. Exact when the item saved its own
+ * per-image labels; approximate (historical labels) otherwise.
+ */
+export function decisaoAtual(row, item) {
+  const gallery = normalizeGallery(row.gallery_json);
+  const ix = (u) => (u ? gallery.findIndex((g) => g.url === u) : -1);
+  const images = item.images ?? row.scoring_notes?.images ?? [];
+  const p = ix(item.newPrimaryUrl);
+  const s = ix(item.newSecondaryUrl);
+  const result = {
+    images,
+    primary: { index: p >= 0 ? p : null },
+    secondary: { index: s >= 0 ? s : null, rule: item.rule ?? null },
+    confidence: item.confidence,
+    diagnostics: item.diagnostics ?? [],
+    features: item.features ?? null,
+  };
+  return { ...avaliarPolitica(result, row.lacoste_product_name), exact: !!item.images };
+}
+
+export function resumirClasses(entries) {
+  const out = { n: entries.length, auto: 0, byClassAuto: {}, byClassAll: {}, exactAgree: 0 };
+  for (const e of entries) {
+    out.byClassAll[e.cls] = (out.byClassAll[e.cls] ?? 0) + 1;
+    if (e.cls === CLASSE.AGREE) out.exactAgree += 1;
+    if (e.decision === "auto_approve") {
+      out.auto += 1;
+      out.byClassAuto[e.cls] = (out.byClassAuto[e.cls] ?? 0) + 1;
+    }
+  }
+  return out;
+}
