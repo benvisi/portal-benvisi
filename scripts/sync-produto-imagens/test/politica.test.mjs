@@ -234,41 +234,6 @@ const capGallery = () => [
   img(4, "lifestyle", { has_person: true, product_only_still: false }),
 ];
 
-for (const key of ["RK0342-23:031", "RK0342-23:HDE"]) {
-  test(`regression ${key}: cap with the front view as primary is sent to human review`, () => {
-    const wrong = verdict(
-      make({ images: capGallery(), p: 2, s: 1, rule: "alternate_angle" }),
-      "Boné Lacoste Sport",
-    );
-    assert.equal(wrong.decision, DECISION.REVIEW);
-    assert.ok(wrong.reasons.includes("preferred-primary-view-missed"));
-  });
-}
-
-test("caps: three-quarter primary plus rear secondary is auto-approved; no absolute requirement", () => {
-  const ok = verdict(
-    make({ images: capGallery(), p: 0, s: 1, rule: "alternate_angle" }),
-    "Boné Lacoste Sport",
-  );
-  assert.equal(ok.decision, DECISION.AUTO);
-  // Without a three-quarter image the front view is fine.
-  const noTq = capGallery()
-    .filter((i) => i.angle !== "three_quarter")
-    .map((i, n) => ({ ...i, index: n }));
-  const front = verdict(
-    make({ images: noTq, p: 1, s: 0, rule: "alternate_angle" }),
-    "Boné Lacoste Sport",
-  );
-  assert.ok(!front.reasons.includes("preferred-primary-view-missed"));
-  // A rear view exists but another angle was chosen: a person confirms.
-  const side = [img(0, "three_quarter"), img(1, "back"), img(2, "side")];
-  assert.ok(
-    verdict(make({ images: side, s: 2, rule: "alternate_angle" }), "Boné X").reasons.includes(
-      "secondary-not-preferred",
-    ),
-  );
-});
-
 const shirtGallery = (flag) => [
   img(0, "front"),
   img(1, "detail", { is_crop_or_detail: true, informative_detail: flag }),
@@ -324,31 +289,65 @@ test("legacy replay ignores the detail rule (older scores have no informative_de
   );
 });
 
-test("regression 41SMA0027BR:21G: sneaker with a side primary while a three-quarter exists goes to review", () => {
-  const images = [
-    img(0, "side"),
-    img(1, "three_quarter"),
-    img(2, "back"),
-    img(3, "top"),
-    img(4, "front"),
-    img(5, "detail", { is_crop_or_detail: true }),
-  ];
-  const wrong = verdict(
-    make({ images, p: 0, s: 2, rule: "alternate_angle" }),
-    "Tênis Lacoste L001",
+// --- Caps and sneakers: preferences, not requirements (owner decision) ------------
+
+for (const key of ["RK0342-23:031", "RK0342-23:HDE"]) {
+  test(`regression ${key}: front-view cap primary is an acceptable variation, recorded as advisory`, () => {
+    const r = verdict(
+      make({ images: capGallery(), p: 2, s: 1, rule: "alternate_angle" }),
+      "Boné Lacoste Sport",
+    );
+    assert.equal(r.decision, DECISION.AUTO);
+    assert.ok(r.advisories.includes("preferred-primary-view-not-used"));
+  });
+}
+
+test("caps: three-quarter primary plus rear secondary is auto-approved with no advisory", () => {
+  const r = verdict(make({ images: capGallery(), p: 0, s: 1, rule: "alternate_angle" }), "Boné X");
+  assert.equal(r.decision, DECISION.AUTO);
+  assert.deepEqual(r.advisories, []);
+});
+
+test("caps and sneakers: a non-representative primary (back/top) goes to human review", () => {
+  const images = [img(0, "three_quarter"), img(1, "back"), img(2, "top")];
+  for (const name of ["Boné X", "Tênis X"]) {
+    const r = verdict(make({ images, p: 1, s: 0, rule: "alternate_angle" }), name);
+    assert.equal(r.decision, DECISION.REVIEW);
+    assert.ok(r.reasons.includes("primary-view-not-representative"));
+  }
+});
+
+test("caps: another informative angle as secondary is acceptable when a rear view exists (advisory)", () => {
+  const images = [img(0, "three_quarter"), img(1, "back"), img(2, "side")];
+  const r = verdict(make({ images, s: 2, rule: "alternate_angle" }), "Boné X");
+  assert.equal(r.decision, DECISION.AUTO);
+  assert.ok(r.advisories.includes("preferred-secondary-view-not-used"));
+});
+
+const sneakerGallery = () => [
+  img(0, "side"),
+  img(1, "three_quarter"),
+  img(2, "back"),
+  img(3, "top"),
+  img(4, "front"),
+  img(5, "detail", { is_crop_or_detail: true }),
+];
+
+test("regression 41SMA0027BR:21G: side-view sneaker primary is an acceptable variation (advisory)", () => {
+  const r = verdict(
+    make({ images: sneakerGallery(), p: 0, s: 2, rule: "alternate_angle" }),
+    "Tênis L001",
   );
-  assert.equal(wrong.decision, DECISION.REVIEW);
-  assert.ok(wrong.reasons.includes("preferred-primary-view-missed"));
-  const ok = verdict(make({ images, p: 1, s: 2, rule: "alternate_angle" }), "Tênis Lacoste L001");
-  assert.equal(ok.decision, DECISION.AUTO);
-  // No three-quarter view in the gallery: nothing to prefer.
-  const noTq = images
-    .filter((i) => i.angle !== "three_quarter")
-    .map((i, n) => ({ ...i, index: n }));
-  assert.ok(
-    !verdict(
-      make({ images: noTq, p: 0, s: 1, rule: "alternate_angle" }),
-      "Tênis X",
-    ).reasons.includes("preferred-primary-view-missed"),
+  assert.equal(r.decision, DECISION.AUTO);
+  assert.ok(r.advisories.includes("preferred-primary-view-not-used"));
+  const best = verdict(
+    make({ images: sneakerGallery(), p: 1, s: 2, rule: "alternate_angle" }),
+    "Tênis L001",
   );
+  assert.deepEqual(best.advisories, []);
+});
+
+test("sneakers: missing secondary while an informative angle exists still goes to review", () => {
+  const r = verdict(make({ images: sneakerGallery(), p: 1 }), "Tênis L001");
+  assert.ok(r.reasons.includes("informative-secondary-missing"));
 });

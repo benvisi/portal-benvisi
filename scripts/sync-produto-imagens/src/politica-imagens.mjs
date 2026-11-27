@@ -34,6 +34,9 @@ export function classifyCategory(productName) {
 // Categories whose secondary rule depends on visual features the AI must report.
 const FEATURE_CATEGORIES = ["tshirt", "polo", "pants", "shirt", "other"];
 
+// Full views that can represent a cap or sneaker as the primary image.
+const REPRESENTATIVE_PRIMARY = ["three_quarter", "side", "front"];
+
 // Angles that are a materially different view of the product.
 const ALT_ANGLES = ["back", "side", "top", "three_quarter", "inside"];
 
@@ -57,7 +60,8 @@ const GARMENTS = ["polo", "tshirt", "shirt", "pants", "other"];
  *  - indices:  every image that is an acceptable secondary;
  *  - expected: the subset a human would normally pick; when it is non-empty,
  *    omitting a secondary or choosing outside it goes to human review.
- * Caps: rear view expected. Garments: an informative detail close-up (crocodile/
+ * Caps and sneakers: any informative alternative angle (the rear view is preferred,
+ * which is advisory only). Garments: an informative detail close-up (crocodile/
  * logo placement, embroidery, texture, construction) plus the specific back-print,
  * back-neck-crocodile and rear-crocodile rules. A close-up counts as informative
  * unless the model explicitly marked it informative_detail=false (an explicit
@@ -85,10 +89,7 @@ export function secondaryOptions(
 
   let expected = [];
   let acceptable = idx(alt);
-  if (category === "cap") {
-    expected = idx(back);
-    acceptable = idx([...alt, ...back]);
-  } else if (category === "sneaker") {
+  if (category === "cap" || category === "sneaker") {
     expected = acceptable;
   } else if (category === "accessory") {
     acceptable = idx([...alt, ...detail]);
@@ -114,6 +115,7 @@ export function secondaryOptions(
 export function avaliarPolitica(result, productName, { requireFeatures = true } = {}) {
   const category = classifyCategory(productName);
   const reasons = [];
+  const advisories = []; // non-blocking, for audit
   const images = result.images ?? [];
   const byIndex = new Map(images.map((i) => [i.index, i]));
   const features = result.features ?? null;
@@ -133,15 +135,25 @@ export function avaliarPolitica(result, productName, { requireFeatures = true } 
 
   if (p !== null && byIndex.has(p)) {
     const pim = byIndex.get(p);
-    // Caps and sneakers: a three-quarter primary is preferred (humans split between it and
-    // the side/front view, so any other choice is confirmed by a person; not absolute) when a clean one exists (not absolute:
-    // choosing otherwise is a judgement call, so a person confirms it).
-    if (
-      (category === "cap" || category === "sneaker") &&
-      pim.angle !== "three_quarter" &&
-      images.some((i) => i.index !== p && isPrimaryEligible(i) && i.angle === "three_quarter")
-    )
-      reasons.push("preferred-primary-view-missed");
+    // Caps and sneakers (owner decision): three-quarter primary and rear secondary are
+    // PREFERENCES. Another representative full view (side, front) is acceptable, so it is
+    // only recorded as an advisory; a non-representative primary (back, top, inside...)
+    // is a quality problem and goes to human review.
+    if (category === "cap" || category === "sneaker") {
+      if (!REPRESENTATIVE_PRIMARY.includes(pim.angle))
+        reasons.push("primary-view-not-representative");
+      else if (
+        pim.angle !== "three_quarter" &&
+        images.some((i) => i.index !== p && isPrimaryEligible(i) && i.angle === "three_quarter")
+      )
+        advisories.push("preferred-primary-view-not-used");
+      if (
+        s !== null &&
+        byIndex.get(s)?.angle !== "back" &&
+        images.some((i) => i.index !== p && isEligible(i) && i.angle === "back")
+      )
+        advisories.push("preferred-secondary-view-not-used");
+    }
 
     const opts = secondaryOptions(category, features, images, p, {
       assumeInformative: requireFeatures,
@@ -171,6 +183,7 @@ export function avaliarPolitica(result, productName, { requireFeatures = true } 
     category,
     decision: reasons.length === 0 ? DECISION.AUTO : DECISION.REVIEW,
     reasons,
+    advisories,
     // Routine approvals leave the internal observation blank.
     observacao: null,
   };

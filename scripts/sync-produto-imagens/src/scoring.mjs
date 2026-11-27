@@ -135,8 +135,9 @@ export const SYSTEM_PROMPT = `You evaluate retail product photo galleries. You a
 Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
 Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
 Secondary = optional, at most one, also with no person; never pick one merely to fill the slot, because another image exists, or because it repeats the primary view or an earlier detail. Otherwise index null, rule "none". Choose it by product category:
-- Caps: prefer a three-quarter view as primary when a clean product-only one exists (otherwise the front view), and an informative rear view as secondary (rule "alternate_angle"). These are preferences, not absolute: if you choose otherwise or are unsure, lower confidence.
-- Sneakers: an informative alternative angle (side, back, top, inside), rule "alternate_angle".
+- Caps: prefer a three-quarter view as primary and an informative rear view as secondary (rule "alternate_angle").
+- Sneakers: prefer a three-quarter view as primary and an informative rear or side view as secondary (rule "alternate_angle").
+- For caps and sneakers these are preferences: when the preferred view is missing or clearly inferior (cropped, blurred, poorly lit, partly hidden), use the best other full view (side or front) as primary, or another informative angle as secondary, and say why in the reason.
 - T-shirts with a back print: the back view showing the print, rule "front_and_back".
 - Polos with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
 - Pants with a crocodile on the back: the rear view or the close-up of that placement, rule "rear_view".
@@ -197,8 +198,14 @@ export function validateScoring(input, gallery) {
   if (input.secondary.index !== null && input.secondary.index === input.primary.index)
     throw new Error("secondary must differ from primary");
   if (!["high", "medium", "low"].includes(input.confidence)) throw new Error("invalid confidence");
+  // A lone non-empty string is the only tolerated deviation (wrapped into an array);
+  // anything else is malformed and rejected (fail closed).
+  if (typeof input.limitations === "string" && input.limitations.trim() !== "")
+    input = { ...input, limitations: [input.limitations] };
   if (!Array.isArray(input.limitations) || input.limitations.some((l) => typeof l !== "string"))
-    throw new Error("limitations must be string[]");
+    throw new Error(
+      `limitations must be string[] (got ${Array.isArray(input.limitations) ? "array with non-strings" : typeof input.limitations})`,
+    );
 
   let features = null;
   if (input.features !== undefined) {
