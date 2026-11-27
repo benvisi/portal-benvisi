@@ -1,5 +1,5 @@
 -- =============================================================================
--- ROLLBACK reference for supabase/migrations/20261003_001_add_observador_role.sql
+-- ROLLBACK reference for supabase/migrations/20261127_001_add_observador_role.sql
 --
 -- NOT a migration. Not picked up by Supabase migration tooling (lives outside
 -- supabase/migrations/). This file is a reference/rollback snapshot only — it
@@ -7,11 +7,11 @@
 --
 -- Captured from the LIVE project (ugfogsseikupsfqqznzi, "benvisi's Project")
 -- via pg_get_functiondef() / pg_get_constraintdef() immediately BEFORE
--- applying 20261003_001_add_observador_role.sql, during the pre-apply
+-- applying 20261127_001_add_observador_role.sql, during the pre-apply
 -- drift-verification pass that confirmed these were the exact pre-migration
 -- definitions with zero unexplained drift.
 --
--- Scope: narrowly reverses only what 20261003_001_add_observador_role.sql
+-- Scope: narrowly reverses only what 20261127_001_add_observador_role.sql
 -- introduces/changes. It does not touch any other table, function, or row.
 --
 -- Order of operations matters:

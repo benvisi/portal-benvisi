@@ -17,7 +17,7 @@ import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
  * PIN/session verify_pin flow as "/", reusing useLogin unchanged, just
  * backed by useObservadorQuery (list_observadores) instead of
  * useEmployeeQuery (list_active_employees) — the two selectors are always
- * disjoint server-side (see 20261003_001_add_observador_role.sql), so this
+ * disjoint server-side (see 20261127_001_add_observador_role.sql), so this
  * route can never show a normal employee and "/" can never show an
  * Observador. Everything after a successful PIN entry — session shape,
  * Dashboard, every other screen — is identical to a normal employee

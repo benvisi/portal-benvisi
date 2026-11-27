@@ -66,7 +66,7 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
   // Observador role: every Atendimento/Lista da Vez/checklist-avulso RPC
   // this map covers now rejects Observador server-side with this same
   // errcode/message convention (see assert_not_observador in
-  // 20261003_001_add_observador_role.sql).
+  // 20261127_001_add_observador_role.sql).
   OBSERVADOR_SOMENTE_LEITURA: OBSERVADOR_READONLY_MESSAGE,
 };
 

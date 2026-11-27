@@ -6,7 +6,7 @@ const OBSERVADOR_READONLY_SQLSTATE = "P0001";
 /**
  * Distinguishes the server's Observador mutation rejection (raised via
  * `perform public.assert_not_observador(v_ctx.cargo)` — see
- * 20261003_001_add_observador_role.sql — as `raise exception using errcode =
+ * 20261127_001_add_observador_role.sql — as `raise exception using errcode =
  * 'P0001', message = 'OBSERVADOR_SOMENTE_LEITURA'`) from every other RPC
  * error, using the same message+code convention as isInvalidSessionError.
  */
