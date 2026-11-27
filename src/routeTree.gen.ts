@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AtendimentoRouteImport } from './routes/atendimento'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as EstoqueRouteImport } from './routes/estoque'
+import { Route as ObservadorRouteImport } from './routes/observador'
 import { Route as TermosRouteImport } from './routes/termos'
 import { Route as AdministrativoIndexRouteImport } from './routes/administrativo/index'
 import { Route as AdministrativoAtendimentoRouteImport } from './routes/administrativo/atendimento'
@@ -49,6 +50,11 @@ const DashboardRoute = DashboardRouteImport.update({
 const EstoqueRoute = EstoqueRouteImport.update({
   id: '/estoque',
   path: '/estoque',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ObservadorRoute = ObservadorRouteImport.update({
+  id: '/observador',
+  path: '/observador',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermosRoute = TermosRouteImport.update({
@@ -152,6 +158,7 @@ export interface FileRoutesByFullPath {
   '/atendimento': typeof AtendimentoRoute
   '/dashboard': typeof DashboardRoute
   '/estoque': typeof EstoqueRoute
+  '/observador': typeof ObservadorRoute
   '/termos': typeof TermosRoute
   '/administrativo/atendimento': typeof AdministrativoAtendimentoRoute
   '/administrativo/escala': typeof AdministrativoEscalaRoute
@@ -175,6 +182,7 @@ export interface FileRoutesByTo {
   '/atendimento': typeof AtendimentoRoute
   '/dashboard': typeof DashboardRoute
   '/estoque': typeof EstoqueRoute
+  '/observador': typeof ObservadorRoute
   '/termos': typeof TermosRoute
   '/administrativo/atendimento': typeof AdministrativoAtendimentoRoute
   '/administrativo/escala': typeof AdministrativoEscalaRoute
@@ -199,6 +207,7 @@ export interface FileRoutesById {
   '/atendimento': typeof AtendimentoRoute
   '/dashboard': typeof DashboardRoute
   '/estoque': typeof EstoqueRoute
+  '/observador': typeof ObservadorRoute
   '/termos': typeof TermosRoute
   '/administrativo/atendimento': typeof AdministrativoAtendimentoRoute
   '/administrativo/escala': typeof AdministrativoEscalaRoute
@@ -224,6 +233,7 @@ export interface FileRouteTypes {
     | '/atendimento'
     | '/dashboard'
     | '/estoque'
+    | '/observador'
     | '/termos'
     | '/administrativo/atendimento'
     | '/administrativo/escala'
@@ -247,6 +257,7 @@ export interface FileRouteTypes {
     | '/atendimento'
     | '/dashboard'
     | '/estoque'
+    | '/observador'
     | '/termos'
     | '/administrativo/atendimento'
     | '/administrativo/escala'
@@ -270,6 +281,7 @@ export interface FileRouteTypes {
     | '/atendimento'
     | '/dashboard'
     | '/estoque'
+    | '/observador'
     | '/termos'
     | '/administrativo/atendimento'
     | '/administrativo/escala'
@@ -294,6 +306,7 @@ export interface RootRouteChildren {
   AtendimentoRoute: typeof AtendimentoRoute
   DashboardRoute: typeof DashboardRoute
   EstoqueRoute: typeof EstoqueRoute
+  ObservadorRoute: typeof ObservadorRoute
   TermosRoute: typeof TermosRoute
   AdministrativoAtendimentoRoute: typeof AdministrativoAtendimentoRoute
   AdministrativoEscalaRoute: typeof AdministrativoEscalaRoute
@@ -341,6 +354,13 @@ declare module '@tanstack/react-router' {
       path: '/estoque'
       fullPath: '/estoque'
       preLoaderRoute: typeof EstoqueRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/observador': {
+      id: '/observador'
+      path: '/observador'
+      fullPath: '/observador'
+      preLoaderRoute: typeof ObservadorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/termos': {
@@ -470,6 +490,7 @@ const rootRouteChildren: RootRouteChildren = {
   AtendimentoRoute: AtendimentoRoute,
   DashboardRoute: DashboardRoute,
   EstoqueRoute: EstoqueRoute,
+  ObservadorRoute: ObservadorRoute,
   TermosRoute: TermosRoute,
   AdministrativoAtendimentoRoute: AdministrativoAtendimentoRoute,
   AdministrativoEscalaRoute: AdministrativoEscalaRoute,

@@ -48,6 +48,7 @@ import {
   formatContagemDataHora,
   parseContagemInteiro,
 } from "@/lib/contagem";
+import { getObservadorReadOnlyMessage } from "@/lib/observador-error";
 import { formatManaus } from "@/lib/session";
 
 interface NovaContagemViewProps {
@@ -213,19 +214,29 @@ export function NovaContagemView({ sessionToken, apelido }: NovaContagemViewProp
   }
 
   if (catalogoQuery.isError || ativaQuery.isError || itens.length === 0) {
+    // get_or_start_contagem_ativa starts a new count as a side effect of
+    // opening this screen when none is active — exactly the mutation
+    // Observador is blocked from. Surface that as the concise read-only
+    // message, not the generic catalog-load error, so Observador still
+    // reads this screen normally whenever a count is already active.
+    const observadorMessage = getObservadorReadOnlyMessage(ativaQuery.error);
     return (
       <div className="flex flex-col items-center gap-4 py-10 text-center">
-        <p className="text-sm text-destructive">{CONTAGEM_CATALOGO_ERRO_MESSAGE}</p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            void catalogoQuery.refetch();
-            void ativaQuery.refetch();
-          }}
-        >
-          Tentar novamente
-        </Button>
+        <p className="text-sm text-destructive">
+          {observadorMessage ?? CONTAGEM_CATALOGO_ERRO_MESSAGE}
+        </p>
+        {!observadorMessage && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              void catalogoQuery.refetch();
+              void ativaQuery.refetch();
+            }}
+          >
+            Tentar novamente
+          </Button>
+        )}
       </div>
     );
   }

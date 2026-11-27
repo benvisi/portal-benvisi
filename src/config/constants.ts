@@ -12,6 +12,7 @@ export const KEYPAD_BUTTON_MIN_PX = 64;
 
 export const SESSION_STORAGE_KEY = "benvisi.session";
 export const EMPLOYEES_QUERY_KEY = ["employees"] as const;
+export const OBSERVADORES_QUERY_KEY = ["observadores"] as const;
 
 export const MANAUS_TIMEZONE = "America/Manaus";
 export const LOCALE_PT_BR = "pt-BR";
@@ -60,6 +61,15 @@ export const MODULE_IN_PROGRESS_DESCRIPTION =
 export const MODULE_IN_PROGRESS_ACK_LABEL = "Entendi";
 
 export const SESSION_EXPIRED_MESSAGE = "Sua sessão expirou. Faça login novamente.";
+
+// Observador role: shown in place of a mutation's normal error message
+// whenever the server rejects the action with OBSERVADOR_SOMENTE_LEITURA
+// (see src/lib/observador-error.ts) — Observador sessions can read
+// everything but the server authoritatively blocks every mutation except
+// sugerir_termo_busca.
+export const OBSERVADOR_READONLY_MESSAGE = "Acesso somente para visualização.";
+
+export const OBSERVER_CARGO = "Observador";
 
 // Small accessibility MVP: larger-text preference. Deliberately plain
 // PT-BR wording (no "escala tipográfica" / "font scaling" / "A11y") per
