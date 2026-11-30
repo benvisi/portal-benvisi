@@ -3,11 +3,27 @@ import { describe, expect, it } from "vitest";
 import { isEstoqueCodigoBarraResultado } from "@/integrations/supabase/contracts";
 import {
   filtrarMatrizPorCor,
+  calcularScrollParaRevelar,
   isCandidatoCodigoBarra,
   isCodigoBarraSomenteDigitos,
   normalizarCodigoBarra,
 } from "@/lib/codigoBarras";
 import { buildEstoqueMatriz } from "@/lib/estoque";
+
+describe("calcularScrollParaRevelar", () => {
+  const base = { scrollLeft: 0, larguraVisivel: 375, larguraFixa: 136 };
+  it("returns null when the cell is visible", () => {
+    expect(calcularScrollParaRevelar({ ...base, celulaInicio: 136, celulaFim: 188 })).toBeNull();
+  });
+  it("scrolls just enough to reveal a cell past the right edge", () => {
+    expect(calcularScrollParaRevelar({ ...base, celulaInicio: 708, celulaFim: 760 })).toBe(385);
+  });
+  it("keeps the cell clear of the sticky column when it is to the left", () => {
+    expect(
+      calcularScrollParaRevelar({ ...base, scrollLeft: 400, celulaInicio: 240, celulaFim: 292 }),
+    ).toBe(104);
+  });
+});
 
 describe("isCandidatoCodigoBarra", () => {
   it("accepts standard numeric barcodes (EAN-8/13, ITF-14)", () => {

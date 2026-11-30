@@ -62,6 +62,35 @@ export function isCodigoBarraSomenteDigitos(termo: string): boolean {
 }
 
 /**
+ * Horizontal scroll needed to reveal the scanned matrix cell, all values in
+ * the scroll container's content coordinates. The sticky colour column covers
+ * the first `larguraFixa` pixels of the viewport, so a cell is visible only
+ * between scrollLeft + larguraFixa and scrollLeft + larguraVisivel. Scrolls
+ * just enough; returns null when the cell is already visible.
+ */
+export function calcularScrollParaRevelar({
+  scrollLeft,
+  larguraVisivel,
+  larguraFixa,
+  celulaInicio,
+  celulaFim,
+}: {
+  scrollLeft: number;
+  larguraVisivel: number;
+  larguraFixa: number;
+  celulaInicio: number;
+  celulaFim: number;
+}): number | null {
+  if (celulaInicio < scrollLeft + larguraFixa) {
+    return Math.max(0, Math.floor(celulaInicio - larguraFixa));
+  }
+  if (celulaFim > scrollLeft + larguraVisivel) {
+    return Math.ceil(celulaFim - larguraVisivel);
+  }
+  return null;
+}
+
+/**
  * The scanned-colour view: the same matrix restricted to one colour, keeping
  * every applicable size column of the produto (zero-stock sizes included).
  * Returns null when the colour has no row in the current snapshot.

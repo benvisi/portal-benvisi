@@ -9,6 +9,7 @@ import { AuthUtilityBar } from "@/components/layout/AuthUtilityBar";
 import { Button } from "@/components/ui/button";
 import {
   CONSULTA_ESTOQUE_PAGE_SUBTITLE,
+  CONSULTA_ESTOQUE_PAGE_SUBTITLE_CAMERA,
   CONSULTA_ESTOQUE_TITLE,
   ESTOQUE_BUSCA_DEBOUNCE_MS,
   ESTOQUE_BUSCA_MAX_SUGESTOES,
@@ -225,7 +226,9 @@ function ConsultaEstoquePage() {
           <h1 className="text-xl font-semibold text-foreground">{CONSULTA_ESTOQUE_TITLE}</h1>
         </header>
 
-        <p className="text-sm text-muted-foreground">{CONSULTA_ESTOQUE_PAGE_SUBTITLE}</p>
+        <p className="text-sm text-muted-foreground">
+          {touch ? CONSULTA_ESTOQUE_PAGE_SUBTITLE_CAMERA : CONSULTA_ESTOQUE_PAGE_SUBTITLE}
+        </p>
 
         {renderConteudo()}
       </div>

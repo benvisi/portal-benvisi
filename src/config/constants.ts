@@ -612,8 +612,12 @@ export const CONSULTA_ESTOQUE_DASHBOARD_DESCRIPTION =
 // Termos de busca V1: the search understands codes AND natural vocabulary
 // (description, line, colour family/name, approved Benvisi terms), so the
 // copy invites both.
+// Barcode Slice 2: the camera sentence shows only where the camera button
+// does (touch devices).
 export const CONSULTA_ESTOQUE_PAGE_SUBTITLE =
-  "Busque pelo código, descrição, cor ou característica do produto para ver as cores e os tamanhos disponíveis no estoque atual.";
+  "Busque pela referência, código de barras, descrição, cor ou característica do produto.";
+export const CONSULTA_ESTOQUE_PAGE_SUBTITLE_CAMERA =
+  "Busque pela referência, código de barras, descrição, cor ou característica do produto. Você também pode escanear a etiqueta pela câmera.";
 
 export const ESTOQUE_BUSCA_PLACEHOLDER = "Buscar produto (ex.: PH4012, polo azul)...";
 export const ESTOQUE_BUSCA_MIN_CHARS = 2;
@@ -682,7 +686,6 @@ export const ESTOQUE_VER_OUTRAS_CORES_LABEL = "Ver outras cores disponíveis";
 export const ESTOQUE_ESCOPO_COR_ARIA_LABEL = "Cores exibidas";
 export const ESTOQUE_ESCOPO_ESTA_COR_LABEL = "Esta cor";
 export const ESTOQUE_ESCOPO_TODAS_CORES_LABEL = "Todas as cores";
-export const ESTOQUE_CODIGO_LIDO_LABEL = "Código lido";
 
 export function getEstoqueTamanhoDisponivelLabel(tamanho: string, quantidade: number): string {
   return `Tamanho ${tamanho}: ${quantidade === 1 ? "1 peça" : `${quantidade} peças`} em estoque`;

@@ -12,7 +12,6 @@ import {
   ESTOQUE_CODIGO_BARRA_ERRO_MESSAGE,
   ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_DICA,
   ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_MESSAGE,
-  ESTOQUE_CODIGO_LIDO_LABEL,
   ESTOQUE_COR_ESGOTADA_MESSAGE,
   ESTOQUE_ESCOPO_COR_ARIA_LABEL,
   ESTOQUE_ESCOPO_ESTA_COR_LABEL,
@@ -87,7 +86,6 @@ export function CodigoBarraResultadoView({
           {ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_MESSAGE}
         </p>
         <p className="text-sm text-muted-foreground">{ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_DICA}</p>
-        <CodigoLido codigo={codigo} />
       </div>
     );
   }
@@ -104,12 +102,11 @@ export function CodigoBarraResultadoView({
         <ProdutoEstoqueCabecalho produto={produto} descProduto={r.desc_produto} />
         <Aviso tom="esgotado">
           <p className="font-semibold">{ESTOQUE_PRODUTO_SEM_ESTOQUE_MESSAGE}</p>
-          <p className="text-xs">
+          <Detalhe>
             Cor {corCodigo} — {corNome}
             {tamanho && ` · Tamanho ${tamanho}`}
-          </p>
+          </Detalhe>
         </Aviso>
-        <CodigoLido codigo={r.codigo_barra} />
       </section>
     );
   }
@@ -122,10 +119,10 @@ export function CodigoBarraResultadoView({
       <div className="flex flex-col gap-3">
         <Aviso tom="esgotado">
           <p className="font-semibold">{ESTOQUE_COR_ESGOTADA_MESSAGE}</p>
-          <p className="text-xs">
+          <Detalhe>
             Cor {corCodigo} — {corNome}
             {outras > 0 && ` · ${getEstoqueOutrasCoresLabel(outras)}`}
-          </p>
+          </Detalhe>
         </Aviso>
         {seletor}
       </div>
@@ -149,7 +146,6 @@ export function CodigoBarraResultadoView({
             {ESTOQUE_VER_OUTRAS_CORES_LABEL}
           </Button>
         )}
-        <CodigoLido codigo={r.codigo_barra} />
       </section>
     );
   }
@@ -193,23 +189,29 @@ function AvisoTamanho({
           ? getEstoqueTamanhoDisponivelLabel(tamanho, resultado.quantidade_estoque ?? 0)
           : getEstoqueTamanhoEsgotadoLabel(tamanho)}
       </p>
-      <p className="text-xs">
-        Cor {corCodigo} — {corNome} · {ESTOQUE_CODIGO_LIDO_LABEL.toLowerCase()}{" "}
-        <span className="font-mono">{resultado.codigo_barra}</span>
-      </p>
+      <Detalhe>
+        Cor {corCodigo} — {corNome}
+      </Detalhe>
     </Aviso>
   );
 }
 
+/**
+ * Barcode result banner. The sold-out tone uses a darker, muted red
+ * (Tailwind red-800, ~7:1 on the tinted background) instead of the bright
+ * --destructive (below WCAG AA for small text); scoped to this view only, so
+ * global error styling is unchanged.
+ */
 function Aviso({ tom, children }: { tom: "disponivel" | "esgotado"; children: ReactNode }) {
   return (
     <div
       role="status"
+      data-tom={tom}
       className={cn(
         "flex flex-col gap-0.5 rounded-xl border px-3 py-2 text-sm",
         tom === "disponivel"
           ? "border-brand/25 bg-brand/5 text-foreground"
-          : "border-destructive/30 bg-destructive/5 text-destructive",
+          : "border-destructive/30 bg-destructive/5 text-red-800",
       )}
     >
       {children}
@@ -217,12 +219,13 @@ function Aviso({ tom, children }: { tom: "disponivel" | "esgotado"; children: Re
   );
 }
 
-function CodigoLido({ codigo }: { codigo: string }) {
-  return (
-    <p className="text-xs text-muted-foreground">
-      {ESTOQUE_CODIGO_LIDO_LABEL}: <span className="font-mono">{codigo}</span>
-    </p>
-  );
+/**
+ * Supporting details (colour, size, other colours) in neutral secondary text.
+ * --muted-foreground measures ~4.2:1 on the tinted banner (below WCAG AA for
+ * this small text), so the banner uses the one-step-darker slate-600 (~7:1).
+ */
+function Detalhe({ children }: { children: ReactNode }) {
+  return <p className="text-xs text-slate-600">{children}</p>;
 }
 
 function EscopoCorSeletor({

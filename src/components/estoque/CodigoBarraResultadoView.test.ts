@@ -213,7 +213,37 @@ describe("CodigoBarraResultadoView", () => {
     );
     renderView("0000000000000");
     expect(await screen.findByText("Código de barras não encontrado")).toBeTruthy();
-    expect(screen.getByText("0000000000000")).toBeTruthy();
+    // the code is already in the search field — not repeated in the result
+    expect(screen.queryByText("0000000000000")).toBeNull();
+  });
+
+  it.each([
+    ["DISPONIVEL", {}],
+    ["TAMANHO_ESGOTADO", { resultado: "TAMANHO_ESGOTADO", tamanho_key: 1, tamanho_venda: "P" }],
+    ["COR_ESGOTADA", { resultado: "COR_ESGOTADA", cor_codigo: "031", cor_nome_portal: "Vermelho" }],
+    ["REFERENCIA_ESGOTADA", { resultado: "REFERENCIA_ESGOTADA", outras_cores_disponiveis: 0 }],
+    [
+      "NAO_ENCONTRADO",
+      { resultado: "NAO_ENCONTRADO", produto: null, cor_codigo: null, tamanho_key: null },
+    ],
+  ])("%s: no repeated 'Código lido' line", async (_nome, over) => {
+    servir(barcode(over));
+    renderView("0012345678905");
+    await screen.findAllByRole("status");
+    expect(screen.queryByText(/Código lido/i)).toBeNull();
+    expect(screen.queryByText(/0012345678905/)).toBeNull();
+  });
+
+  it("sold-out banner uses the scoped muted red and secondary detail text", async () => {
+    servir(barcode({ resultado: "TAMANHO_ESGOTADO", tamanho_key: 1, tamanho_venda: "P" }));
+    renderView("0012345678912");
+    const titulo = await screen.findByText("Tamanho P esgotado nesta cor");
+    const banner = titulo.closest('[data-tom="esgotado"]') as HTMLElement;
+    expect(banner.className).toContain("text-red-800");
+    expect(banner.className).not.toContain("text-destructive");
+    expect(banner.className).toContain("bg-destructive/5");
+    const detalhe = within(banner).getByText(/Cor 001 — Branco/);
+    expect(detalhe.className).toContain("text-slate-600");
   });
 
   it("NAO_ENCONTRADO with an alphanumeric code falls back to the produto search result", async () => {
