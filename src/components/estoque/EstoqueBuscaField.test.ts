@@ -91,6 +91,20 @@ describe("EstoqueBuscaField barcode entry", () => {
     expect(onCodigoBarra).toHaveBeenCalledWith("PH4012001P2X", "PH4012");
   });
 
+  it("a Linx code with an internal space is looked up exactly, with search fallback", () => {
+    const { onSelect, onCodigoBarra, digitarEEnter } = montar({ sugestoes: [sugestao("L1212")] });
+    digitarEEnter("0ML 181200101\r");
+    expect(onCodigoBarra).toHaveBeenCalledWith("0ML 181200101", "L1212");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("pt-BR multiword description searches are unchanged", () => {
+    const { onSelect, onCodigoBarra, digitarEEnter } = montar({ sugestoes: [sugestao("PH4012")] });
+    digitarEEnter("camisa polo manga curta");
+    expect(onCodigoBarra).not.toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith("PH4012");
+  });
+
   it("without a barcode handler the previous behaviour is untouched", () => {
     const { onSelect, digitarEEnter } = montar({ comCodigo: false });
     digitarEEnter("0012345678905");

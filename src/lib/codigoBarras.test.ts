@@ -26,7 +26,17 @@ describe("isCandidatoCodigoBarra", () => {
     expect(isCandidatoCodigoBarra("PH4012")).toBe(false);
     expect(isCandidatoCodigoBarra("46SMA0045BR")).toBe(false); // 11 chars, longest reference
     expect(isCandidatoCodigoBarra("polo azul")).toBe(false);
-    expect(isCandidatoCodigoBarra("3614037 654321")).toBe(false);
+    expect(isCandidatoCodigoBarra("camisa polo manga curta")).toBe(false);
+    expect(isCandidatoCodigoBarra("bermuda de sarja masculina")).toBe(false);
+    expect(isCandidatoCodigoBarra("polo 42")).toBe(false); // short
+  });
+
+  it("tries long codes with internal spaces (live Linx: '0ML 181200101')", () => {
+    expect(isCandidatoCodigoBarra("0ML 181200101")).toBe(true);
+    expect(normalizarCodigoBarra(" 0ML 181200101\r\n")).toBe("0ML 181200101");
+    // never digits-only, so a miss falls back to the ordinary search
+    expect(isCodigoBarraSomenteDigitos("0ML 181200101")).toBe(false);
+    expect(isCodigoBarraSomenteDigitos("3614037 654321")).toBe(false);
   });
 
   it("accepts long alphanumeric single tokens (internal Linx codes)", () => {

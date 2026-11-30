@@ -27,20 +27,26 @@ export const CODIGO_BARRA_MIN_ALFANUMERICO = 12;
 
 const SOMENTE_DIGITOS = /^\d+$/;
 const TEM_ESPACO = /\s/;
+const TEM_DIGITO = /\d/;
 
 /**
  * Decides whether a SUBMITTED term (Enter / scanner) should first be resolved
  * as an exact barcode. Deliberately conservative — a numeric term is NOT
  * assumed to be a barcode:
  *   * short numbers (< 8 digits) keep the normal produto search;
- *   * multi-word terms are always text searches;
+ *   * a multi-word term is tried as a barcode only when it is long and
+ *     contains a digit (real Linx codes such as "0ML 181200101" have internal
+ *     spaces); it is never digits-only, so a miss falls back to the ordinary
+ *     search. Plain-text descriptions ("camisa polo azul") are never tried;
  *   * an exact produto match in the suggestions always wins (checked by the
  *     caller before this).
  */
 export function isCandidatoCodigoBarra(termo: string): boolean {
   const codigo = normalizarCodigoBarra(termo);
   if (codigo.length === 0 || codigo.length > CODIGO_BARRA_MAX_CHARS) return false;
-  if (TEM_ESPACO.test(codigo)) return false;
+  if (TEM_ESPACO.test(codigo)) {
+    return codigo.length >= CODIGO_BARRA_MIN_ALFANUMERICO && TEM_DIGITO.test(codigo);
+  }
   if (SOMENTE_DIGITOS.test(codigo)) return codigo.length >= CODIGO_BARRA_MIN_DIGITOS;
   return codigo.length >= CODIGO_BARRA_MIN_ALFANUMERICO;
 }
