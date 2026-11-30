@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  addDaysISO,
   agruparEntradasPorSecao,
   ESCALA_SECAO_ORDEM,
   formatHora,
   formatHoraFim,
+  isDiaDeMesPublicado,
 } from "@/lib/escala";
 
 describe("formatHoraFim", () => {
@@ -40,5 +42,36 @@ describe("feriado section", () => {
     expect(grupos.get("feriado")?.map((m) => m.apelido)).toEqual(["Amanda", "Vitor"]);
     expect(grupos.get("folga")).toEqual([]);
     expect(grupos.get("a_confirmar")).toEqual([]);
+  });
+});
+
+describe("isDiaDeMesPublicado — unpublished months are never shown as A confirmar", () => {
+  const publicados = new Set(["2026-11-01"]);
+
+  it("treats every day of an unpublished month (December before Publish) as not published", () => {
+    expect(isDiaDeMesPublicado(publicados, "2026-12-01")).toBe(false);
+    expect(isDiaDeMesPublicado(publicados, "2026-12-25")).toBe(false);
+  });
+
+  it("treats days of a published month as published", () => {
+    expect(isDiaDeMesPublicado(publicados, "2026-11-01")).toBe(true);
+    expect(isDiaDeMesPublicado(publicados, "2026-11-30")).toBe(true);
+  });
+
+  it("gates a Semana window crossing into an unpublished month day by day", () => {
+    const semana = Array.from({ length: 7 }, (_, i) => addDaysISO("2026-11-27", i));
+    expect(semana.map((dia) => isDiaDeMesPublicado(publicados, dia))).toEqual([
+      true, // 27/11
+      true, // 28/11
+      true, // 29/11
+      true, // 30/11
+      false, // 01/12
+      false, // 02/12
+      false, // 03/12
+    ]);
+  });
+
+  it("shows December once it is published", () => {
+    expect(isDiaDeMesPublicado(new Set(["2026-11-01", "2026-12-01"]), "2026-12-25")).toBe(true);
   });
 });

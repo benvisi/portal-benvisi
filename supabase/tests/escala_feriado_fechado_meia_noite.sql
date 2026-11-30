@@ -92,7 +92,8 @@ begin
     from generate_series('2026-12-01'::date, '2026-12-31'::date, interval '1 day') d
   ) t;
 
-  -- 1. Unpublished month: nothing derived yet, 25/12 stays A CONFIRMAR.
+  -- 1. Unpublished month: RPC-level only (the UI shows "não publicada" via
+  --    list_escala_meses_publicados) — no FERIADO is derived before publication.
   select secao into v_secao from public.get_minha_escala_mes(v_tok_a, '2026-12-01') where data = '2026-12-25';
   assert v_secao = 'a_confirmar', '1a unpublished month is not exposed: ' || v_secao;
 

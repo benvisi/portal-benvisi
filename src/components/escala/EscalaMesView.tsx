@@ -19,6 +19,7 @@ import {
   formatHora,
   formatHoraFim,
   formatMesAno,
+  isDiaDeMesPublicado,
   isSecaoComHorario,
   monthStartISO,
 } from "@/lib/escala";
@@ -45,15 +46,16 @@ export function EscalaMesView({
   // "Previous/current month always accessible; a future month only if
   // explicitly published" (section 18) — enforced here for the one control
   // that jumps a whole month forward. Hoje/Semana's day-by-day navigation
-  // has no equivalent hard gate: stepping past the published range just
-  // degrades gracefully to "A confirmar" rows, never a dead end.
+  // has no equivalent hard gate: stepping past the published range shows
+  // the "Escala não publicada" state for those days (never A confirmar
+  // rows), never a dead end.
   const proximoMesDisponivel = mesesPublicados.has(monthStartISO(proximoMes));
   // get_minha_escala_mes always returns one row per calendar day (never an
   // empty array) — an unpublished month would otherwise render as 28-31
   // identical "A confirmar" rows. Showing one clear message instead
   // satisfies "explain clearly if no schedule is currently published"
   // (section 20) better than that repetition would.
-  const mesPublicado = mesesPublicados.has(monthStartISO(mesSelecionado));
+  const mesPublicado = isDiaDeMesPublicado(mesesPublicados, mesSelecionado);
 
   return (
     <div className="flex flex-col gap-4">

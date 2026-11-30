@@ -93,6 +93,19 @@ export function formatHoraFim(hora: string | null): string {
   return formatada === ESCALA_HORA_FIM_MEIA_NOITE_SENTINELA ? "00:00" : formatada;
 }
 
+// Employee-facing publication gate. The read RPCs return a row for every
+// day even when the month has no active publication (all 'a_confirmar'),
+// so every Escala view must check this first and show the "não publicada"
+// state instead — A CONFIRMAR is only ever shown for a genuinely missing
+// entry inside a PUBLISHED month. Checked per day so a 7-day Semana window
+// spanning two months gates each day by its own month.
+export function isDiaDeMesPublicado(
+  mesesPublicados: ReadonlySet<string>,
+  dataISO: string,
+): boolean {
+  return mesesPublicados.has(monthStartISO(dataISO));
+}
+
 export function isSecaoComHorario(secao: EscalaSecao): boolean {
   return secao === "manha" || secao === "intermediario" || secao === "tarde";
 }

@@ -32,8 +32,10 @@ begin;
 --    sits before the missing-row => 'a_confirmar' fallback, so:
 --      - an explicit persisted row (trabalho/folga/ferias) still wins;
 --      - an OPEN holiday keeps showing each employee's real schedule;
---      - an UNPUBLISHED month still shows everything as a_confirmar
---        (seeding feriados/exceptions never exposes an unpublished month).
+--      - an UNPUBLISHED month is still returned as a_confirmar at the RPC
+--        level (internal only — every employee-facing view gates on
+--        list_escala_meses_publicados and shows "não publicada" instead),
+--        so seeding feriados/exceptions never exposes an unpublished month.
 --    Only the secao CASE changes; session/visibility/gerência logic, grants
 --    and output columns are identical to 20260826_002.
 --
