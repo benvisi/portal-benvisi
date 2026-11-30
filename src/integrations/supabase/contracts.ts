@@ -283,7 +283,11 @@ export function isChecklistPolicy(value: unknown): value is ChecklistPolicy {
 // gerência employees are now classified into the normal shift buckets
 // (20260826_002_bucket_gestao_into_normal_sections.sql). Their hours come
 // back null from the RPC, so their rows render name-only.
-export type EscalaSecao = "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "a_confirmar";
+// "feriado" is derived (never stored) for a registered holiday on which the
+// store is closed, in a published month — see
+// 20261130_001_escala_feriado_fechado_e_configuracao_dezembro_2026.sql.
+export type EscalaSecao =
+  "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "feriado" | "a_confirmar";
 
 const ESCALA_SECOES: readonly EscalaSecao[] = [
   "manha",
@@ -291,6 +295,7 @@ const ESCALA_SECOES: readonly EscalaSecao[] = [
   "tarde",
   "folga",
   "ferias",
+  "feriado",
   "a_confirmar",
 ];
 

@@ -12,9 +12,14 @@
 // MANHÃ/TARDE are deliberately NOT resolved to concrete hours here — that
 // requires the store's actual operating hours for the date (loja_horario_do_dia),
 // a business rule that lives in the database, not hard-coded client-side.
+// Likewise FERIADO is only *recognized* here: whether it is valid (the date
+// is a registered holiday AND the store is closed) is decided by the RPC
+// against feriados/loja_horario_do_dia
+// (20261130_001_escala_feriado_fechado_e_configuracao_dezembro_2026.sql).
 export type EscalaValorClassificado =
   | { tipo: "folga" }
   | { tipo: "ferias" }
+  | { tipo: "feriado" }
   | { tipo: "trabalho"; horaInicio: string; horaFim: string }
   | { tipo: "turno_abstrato"; turno: "manha" | "tarde" }
   | { tipo: "invalido"; motivo: "horario_incoerente" | "valor_nao_reconhecido" };
@@ -30,6 +35,7 @@ export function classificarValorEscala(valorBruto: string): EscalaValorClassific
 
   if (valor === "FOLGA") return { tipo: "folga" };
   if (valor === "FÉRIAS" || valor === "FERIAS") return { tipo: "ferias" };
+  if (valor === "FERIADO") return { tipo: "feriado" };
   if (valor === "MANHÃ" || valor === "MANHA") return { tipo: "turno_abstrato", turno: "manha" };
   if (valor === "TARDE") return { tipo: "turno_abstrato", turno: "tarde" };
 

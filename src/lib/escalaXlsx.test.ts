@@ -246,6 +246,153 @@ describe("buildImportPayload", () => {
   });
 });
 
+// Mirrors the final December 2026 workbook (`escala dez 2026 v4.xlsx`): the
+// real Excel dates sit on the FUNCIONÁRIO/FUNÇÃO header row itself (row N,
+// followed by a "Folgas" column), row N+1 is "Horário da loja", employees
+// start at N+2, then coverage/summary rows. Five blocks span 30/11–03/01,
+// and a compensatory-folga note section sits below the last block.
+describe("buildImportPayload — final December 2026 layout (no parser changes)", () => {
+  const HORARIO_LOJA = [
+    "10:00-22:00",
+    "10:00-22:00",
+    "10:00-22:00",
+    "10:00-22:00",
+    "10:00-22:00",
+    "10:00-22:00",
+    "14:00-21:00",
+  ];
+
+  function valorAmanda(data: Date): string {
+    const iso = data.toISOString().slice(0, 10);
+    if (iso === "2026-12-25") return "FERIADO";
+    if (iso === "2026-12-10") return "FÉRIAS";
+    if (data.getUTCDay() === 0) return "FOLGA";
+    return "10:00-16:00";
+  }
+
+  function valorVitor(data: Date): string {
+    const iso = data.toISOString().slice(0, 10);
+    if (iso === "2026-12-25") return "FERIADO";
+    if (iso === "2026-12-23") return "18:00-23:59";
+    return "16:00-22:00";
+  }
+
+  function escreverBlocoFinal(worksheet: ExcelJS.Worksheet, linha: number, segunda: Date): number {
+    const datas = Array.from({ length: 7 }, (_, k) => addDias(segunda, k));
+
+    const header = worksheet.getRow(linha);
+    header.getCell(1).value = "FUNCIONÁRIO";
+    header.getCell(2).value = "FUNÇÃO";
+    datas.forEach((data, k) => {
+      header.getCell(3 + k).value = data;
+    });
+    header.getCell(10).value = "Folgas";
+
+    const horario = worksheet.getRow(linha + 1);
+    horario.getCell(1).value = "Horário da loja";
+    HORARIO_LOJA.forEach((h, k) => {
+      horario.getCell(3 + k).value = h;
+    });
+
+    let atual = linha + 2;
+    for (const [nome, funcao, valor] of [
+      ["AMANDA", "Vendedor", valorAmanda],
+      ["VITOR", "Vendedor", valorVitor],
+    ] as const) {
+      const row = worksheet.getRow(atual);
+      row.getCell(1).value = nome;
+      row.getCell(2).value = funcao;
+      datas.forEach((data, k) => {
+        row.getCell(3 + k).value = valor(data);
+      });
+      atual += 1;
+    }
+
+    for (const rotulo of [
+      "Vendedor diurno",
+      "Vendedor noturno",
+      "Caixa diurno",
+      "Caixa noturno",
+      "Sinal de cobertura",
+      "Controle",
+    ]) {
+      const row = worksheet.getRow(atual);
+      row.getCell(1).value = rotulo;
+      row.getCell(3).value = 1;
+      atual += 1;
+    }
+
+    return atual + 2; // two blank separator rows
+  }
+
+  function escreverPlanilhaFinal(worksheet: ExcelJS.Worksheet): void {
+    worksheet.getRow(1).getCell(1).value = "BENVISI | ESCALA DE DEZEMBRO 2026";
+    let linha = 3;
+    for (let semana = 0; semana < 5; semana++) {
+      linha = escreverBlocoFinal(worksheet, linha, addDias(utcDate(2026, 10, 30), semana * 7));
+    }
+    // Explanatory compensatory-folga section — documentation, not schedule.
+    worksheet.getRow(linha).getCell(1).value = "FOLGAS COMPENSATÓRIAS — FERIADO 08/12";
+    worksheet.getRow(linha + 1).getCell(1).value = "Funcionário";
+    worksheet.getRow(linha + 1).getCell(3).value = "Folga compensatória";
+    worksheet.getRow(linha + 2).getCell(1).value = "RENAN";
+    worksheet.getRow(linha + 2).getCell(3).value = "09/12/2026";
+  }
+
+  function criarWorkbookFinal(): ExcelJS.Workbook {
+    const workbook = new ExcelJS.Workbook();
+    escreverPlanilhaFinal(workbook.addWorksheet("novembro 2026"));
+    escreverPlanilhaFinal(workbook.addWorksheet("não válida  teste dezembro 2026"));
+    escreverPlanilhaFinal(workbook.addWorksheet("dezembro 2026"));
+    workbook.addWorksheet("Feriados 2026");
+    return workbook;
+  }
+
+  it("offers 'dezembro 2026' as the December candidate and never the noncanonical test tab", () => {
+    const candidatas = findCandidateSheets(criarWorkbookFinal());
+    const dezembro = candidatas.filter((c) => c.ano === 2026 && c.mes === 12);
+    expect(dezembro.map((c) => c.sheetName)).toEqual(["dezembro 2026"]);
+    expect(candidatas.map((c) => c.sheetName)).not.toContain("não válida  teste dezembro 2026");
+  });
+
+  it("extracts only 01/12–31/12 employee cells from all five blocks", () => {
+    const payload = buildImportPayload(criarWorkbookFinal(), "dezembro 2026", 2026, 12);
+
+    expect(payload.funcionariosPlanilha).toEqual(["AMANDA", "VITOR"]);
+    expect(payload.entradas).toHaveLength(2 * 31);
+
+    const datas = [...new Set(payload.entradas.map((e) => e.data))].sort();
+    expect(datas).toHaveLength(31);
+    expect(datas[0]).toBe("2026-12-01");
+    expect(datas[30]).toBe("2026-12-31");
+    expect(datas).not.toContain("2026-11-30");
+    expect(datas).not.toContain("2027-01-01");
+  });
+
+  it("skips 'Horário da loja', coverage rows and the compensatory-folga section", () => {
+    const payload = buildImportPayload(criarWorkbookFinal(), "dezembro 2026", 2026, 12);
+    const nomes = new Set(payload.entradas.map((e) => e.nome_planilha));
+
+    expect(nomes).toEqual(new Set(["AMANDA", "VITOR"]));
+    expect(payload.entradas.some((e) => e.valor === "Folga compensatória")).toBe(false);
+    expect(payload.entradas.some((e) => e.valor === "09/12/2026")).toBe(false);
+    expect(payload.entradas.some((e) => e.valor === "14:00-21:00")).toBe(false);
+  });
+
+  it("passes FOLGA, FÉRIAS, FERIADO, work windows and 18:00-23:59 through verbatim", () => {
+    const payload = buildImportPayload(criarWorkbookFinal(), "dezembro 2026", 2026, 12);
+    const valor = (nome: string, data: string) =>
+      payload.entradas.find((e) => e.nome_planilha === nome && e.data === data)?.valor;
+
+    expect(valor("AMANDA", "2026-12-06")).toBe("FOLGA");
+    expect(valor("AMANDA", "2026-12-10")).toBe("FÉRIAS");
+    expect(valor("AMANDA", "2026-12-01")).toBe("10:00-16:00");
+    expect(valor("VITOR", "2026-12-23")).toBe("18:00-23:59");
+    expect(valor("AMANDA", "2026-12-25")).toBe("FERIADO");
+    expect(valor("VITOR", "2026-12-25")).toBe("FERIADO");
+  });
+});
+
 describe("parseFilenameMonth", () => {
   it("finds an abbreviated month + year in a real-shaped file name", () => {
     expect(parseFilenameMonth("ESCALA DE TRABALHO set 2026 final.xlsx")).toEqual({

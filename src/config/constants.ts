@@ -400,7 +400,7 @@ export const ESCALA_TAB_SEMANA_LABEL = "Semana";
 export const ESCALA_TAB_MES_LABEL = "Mês";
 
 export const ESCALA_SECAO_LABELS: Record<
-  "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "a_confirmar",
+  "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "feriado" | "a_confirmar",
   string
 > = {
   manha: "Manhã",
@@ -408,6 +408,7 @@ export const ESCALA_SECAO_LABELS: Record<
   tarde: "Tarde",
   folga: "Folga",
   ferias: "Férias",
+  feriado: "Feriado",
   a_confirmar: "A confirmar",
 };
 
