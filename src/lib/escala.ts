@@ -83,12 +83,23 @@ export function formatHora(hora: string | null): string {
   return hora ? hora.slice(0, 5) : "";
 }
 
+// Escala stores "until midnight" as the 23:59 sentinel (no overnight-shift
+// support exists). Employee-facing displays show that END time as 00:00.
+// Only end times are mapped: a start time of 23:59 stays 23:59.
+export const ESCALA_HORA_FIM_MEIA_NOITE_SENTINELA = "23:59";
+
+export function formatHoraFim(hora: string | null): string {
+  const formatada = formatHora(hora);
+  return formatada === ESCALA_HORA_FIM_MEIA_NOITE_SENTINELA ? "00:00" : formatada;
+}
+
 export function isSecaoComHorario(secao: EscalaSecao): boolean {
   return secao === "manha" || secao === "intermediario" || secao === "tarde";
 }
 
 // Display order (Milestone 4C.2 browser QA): shift sections first in
-// chronological order, then absences, then the incomplete-data fallback.
+// chronological order, then absences (including a closed holiday), then the
+// incomplete-data fallback.
 // Gerência employees are bucketed into these same sections — there is no
 // separate Gestão block. Sections with zero members for a given day are
 // omitted by the caller, never rendered empty.
@@ -98,6 +109,7 @@ export const ESCALA_SECAO_ORDEM: readonly EscalaSecao[] = [
   "tarde",
   "folga",
   "ferias",
+  "feriado",
   "a_confirmar",
 ];
 

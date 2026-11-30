@@ -17,6 +17,7 @@ import {
   addMonthsISO,
   formatEscalaDiaCompacto,
   formatHora,
+  formatHoraFim,
   formatMesAno,
   isSecaoComHorario,
   monthStartISO,
@@ -123,7 +124,7 @@ export function EscalaMesView({
                   </span>
                   <span className="shrink-0 text-sm font-medium" style={{ color: pal.text }}>
                     {mostrarHora
-                      ? `${formatHora(entrada.hora_inicio)}–${formatHora(entrada.hora_fim)}`
+                      ? `${formatHora(entrada.hora_inicio)}–${formatHoraFim(entrada.hora_fim)}`
                       : ESCALA_SECAO_LABELS[entrada.secao]}
                   </span>
                 </button>
