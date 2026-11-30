@@ -177,7 +177,7 @@ counts every drop reason, ambiguity and positive-stock coverage.
 
 Live validation 2026-11-27 (1.71 s): 5,825 produto+cor (1,354 positive, 4,469 zero, 2 negative), 44,361 source barcode records, 4 placeholder-size exclusions and no other drops, 44,357 publishable barcodes, 0 duplicates, 0 ambiguous, 44,181 SKUs mapped (176 with aliases), 5 leading-zero barcodes, positive-stock SKU coverage 3,476 / 3,476, 0 negative size quantities in positive-stock produto+cor.
 
-Format check 2026-11-30 (0.527 s, 45,053 scoped records before grade-label exclusions): 44,775 numeric 13-digit; 277 alphanumeric 13–16 characters, some with internal spaces (e.g. `0ML 181200101` — preserved as-is, only surrounding whitespace is trimmed); one anomalous `00` (under investigation, not excluded); 0 twelve-digit codes and 0 UPC-A/EAN-13 collisions (no UPC-A normalization); 7 leading-zero codes. Barcodes stay exact strings.
+Format check 2026-11-30 (0.527 s, 45,053 scoped records before grade-label exclusions): 44,775 numeric 13-digit; 277 alphanumeric 13–16 characters, some with internal spaces (e.g. `0ML 181200101` — preserved as-is, only surrounding whitespace is trimmed); one `00` (closed 2026-11-30: sole barcode of produto `41060000999` LENTE DE OCULOS, cor `999`, size ONE, zero stock; accepted edge case — kept in the sync, not routed by manual search, no special-case filtering); 0 twelve-digit codes and 0 UPC-A/EAN-13 collisions (no UPC-A normalization); 7 leading-zero codes. Barcodes stay exact strings.
 
 ## Barcode QA tests
 
