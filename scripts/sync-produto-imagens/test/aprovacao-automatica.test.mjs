@@ -21,7 +21,7 @@ const SERVICE_ONLY = [
   "aprovar_candidato_imagem_automatico(uuid)",
   "get_aprovacao_automatica_status()",
   "iniciar_tentativa_pontuacao(uuid)",
-  "encerrar_tentativa_pontuacao(uuid, text, text)",
+  "encerrar_tentativa_pontuacao(uuid, uuid, text, text)",
   "redefinir_tentativas_pontuacao(uuid)",
 ];
 
@@ -107,7 +107,14 @@ test("scoring retry limit: 3 attempts, reserved before paying, reset on success"
   const reserve = score.indexOf("await iniciarTentativaPontuacao(");
   const paid = score.indexOf("await scoreCandidate(anthropic");
   assert.ok(reserve > 0 && reserve < paid, "attempt must be reserved before the paid call");
-  assert.match(score, /if \(e\.code !== ESGOTADAS\) throw e;/); // anything else fails closed
+  // Exhausted or in-progress candidates are skipped; any other reservation error fails closed.
+  assert.match(score, /if \(e\.code === ESGOTADAS\)/);
+  assert.match(score, /if \(e\.code === EM_ANDAMENTO\)/);
+  assert.match(score, /continue;\s*\}\s*throw e;\s*\}\s*\}\s*try \{/);
+  // The close carries the attempt id, so a refund applies at most once.
+  assert.match(score, /encerrarTentativaPontuacao\(\s*supabase,\s*data\.id,\s*tentativaId,/);
+  assert.match(sql, /and pontuacao_tentativa_id = p_tentativa_id;/);
+  assert.match(sql, /message = 'PONTUACAO_EM_ANDAMENTO'/);
   for (const f of ["lote.mjs"])
     assert.doesNotMatch(src(f), /ScoreAttempts|registrarTentativasScore/);
 });

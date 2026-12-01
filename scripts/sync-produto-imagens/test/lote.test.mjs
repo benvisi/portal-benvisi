@@ -24,12 +24,23 @@ const row = (produto, cor, total) => ({
 });
 
 test("parseLoteArgs: dry-run by default, bounded target and round", () => {
-  assert.deepEqual(parseLoteArgs([]), { persist: false, limit: 25, round: 25, scoreOnly: false });
+  assert.deepEqual(parseLoteArgs([]), {
+    persist: false,
+    limit: 25,
+    round: 25,
+    scoreOnly: false,
+    maxPontuacoes: null,
+    maxMinutos: null,
+    resumoJson: null,
+  });
   assert.deepEqual(parseLoteArgs(["--persist", "--limit=250"]), {
     persist: true,
     limit: 250,
     round: 25,
     scoreOnly: false,
+    maxPontuacoes: null,
+    maxMinutos: null,
+    resumoJson: null,
   });
   assert.equal(parseLoteArgs(["--score-only"]).scoreOnly, true);
   assert.equal(parseLoteArgs(["--limit=10", "--round=5"]).round, 5);
@@ -38,6 +49,16 @@ test("parseLoteArgs: dry-run by default, bounded target and round", () => {
   assert.throws(() => parseLoteArgs(["--limit=abc"]));
   assert.throws(() => parseLoteArgs(["--round=51"]));
   assert.throws(() => parseLoteArgs(["--persist", "--dry-run"]));
+  const p = parseLoteArgs([
+    "--max-pontuacoes=0",
+    "--max-minutos=30",
+    "--resumo-json=C:/logs/lote=1.json",
+  ]);
+  assert.equal(p.maxPontuacoes, 0);
+  assert.equal(p.maxMinutos, 30);
+  assert.equal(p.resumoJson, "C:/logs/lote=1.json"); // only the first "=" splits
+  assert.throws(() => parseLoteArgs(["--max-minutos=0"]));
+  assert.throws(() => parseLoteArgs(["--max-pontuacoes=2.5"]));
 });
 
 test("avaliarFrescor: fresh within the window, stale beyond it or when unparseable", () => {

@@ -9,6 +9,7 @@ import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
 import {
+  EM_ANDAMENTO,
   ESGOTADAS,
   createWorkerClient,
   encerrarTentativaPontuacao,
@@ -114,19 +115,27 @@ async function main() {
         console.log(JSON.stringify({ produto, cor, skipped: "already scored" }));
         continue;
       }
+      let tentativa = null;
+      let tentativaId = null;
       if (persist) {
         // Durable retry limit: reserve the attempt BEFORE any paid work, so an
         // interrupted or concurrent run cannot exceed it. Any other reservation
         // error (e.g. migration not applied) stops the run: fail closed.
         try {
-          const n = await iniciarTentativaPontuacao(supabase, data.id);
-          console.log(JSON.stringify({ produto, cor, attempt: n }));
+          ({ tentativa, tentativaId } = await iniciarTentativaPontuacao(supabase, data.id));
+          console.log(JSON.stringify({ produto, cor, attempt: tentativa }));
         } catch (e) {
-          if (e.code !== ESGOTADAS) throw e;
-          console.log(
-            JSON.stringify({ produto, cor, skipped: "score attempts exhausted (human review)" }),
-          );
-          continue;
+          if (e.code === ESGOTADAS) {
+            console.log(
+              JSON.stringify({ produto, cor, skipped: "score attempts exhausted (human review)" }),
+            );
+            continue;
+          }
+          if (e.code === EM_ANDAMENTO) {
+            console.log(JSON.stringify({ produto, cor, skipped: "being scored by another run" }));
+            continue;
+          }
+          throw e;
         }
       }
       try {
@@ -148,9 +157,14 @@ async function main() {
       } catch (e) {
         console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300) }));
         if (persist) {
-          await encerrarTentativaPontuacao(supabase, data.id, resultadoDaFalha(e), e.message).catch(
-            (closeErr) =>
-              console.log(JSON.stringify({ produto, cor, error: String(closeErr.message) })),
+          await encerrarTentativaPontuacao(
+            supabase,
+            data.id,
+            tentativaId,
+            resultadoDaFalha(e),
+            e.message,
+          ).catch((closeErr) =>
+            console.log(JSON.stringify({ produto, cor, error: String(closeErr.message) })),
           );
         }
         if (isFatalApiError(e)) {

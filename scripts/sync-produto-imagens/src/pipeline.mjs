@@ -1,0 +1,204 @@
+// End-to-end product-image pipeline (thin orchestrator).
+//
+//   npm run pipeline                       read-only preview (default)
+//   npm run pipeline -- --persist          acquire, score (PAID), auto-approve, publish
+//   options: --max-candidatos=N (1-500, default 10)   scored candidates to aim for
+//            --max-chamadas=N   (0-500, default 20)   candidates sent to scoring (paid-call cap)
+//            --max-minutos=N    (5-600, default 120)  whole-run time limit
+//            --max-publicacoes=N (0-20, default 5)    publications processed; 0 skips the step
+//
+// Reuses lote.mjs (selection, acquisition, scoring), the database RPC
+// aprovar_candidato_imagem_automatico (approval rules, daily cap, kill switch)
+// and publish.mjs (publication). See pipeline-core.mjs for the sequencing and
+// the outcome model. Writes a JSON summary to the worker log folder.
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
+
+import { createWorkerClient } from "./supabase-client.mjs";
+import { LOCKS_HERDADOS_ENV, acquireRunLock, descreverLocksHerdados } from "./runlock.mjs";
+import { defaultLoteLockFile, keyOf } from "./lote-selecao.mjs";
+import { readRuntimeConfig } from "./runtime.mjs";
+import { runWorker } from "./lote.mjs";
+import { codigoSaida, executarPipeline, parsePipelineArgs } from "./pipeline-core.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.join(here, "..", ".env") });
+
+const stamp = (msg) => console.log(`${new Date().toISOString()} [pipeline] ${msg}`);
+const logDir = () => path.join(process.env.LOCALAPPDATA || os.tmpdir(), "PortalBenvisi", "logs");
+
+function lerJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Columns and RPCs of migration 20261201_001 (current version), checked read-only. */
+async function verificarCompatibilidade(supabase) {
+  const faltando = [];
+  const { data, error } = await supabase.rpc("get_aprovacao_automatica_status");
+  const row = Array.isArray(data) ? data[0] : data;
+  if (error || !row || !("publicacoes_automaticas_pendentes" in row))
+    faltando.push("get_aprovacao_automatica_status()");
+  const cols = await supabase
+    .from("produto_imagem_candidatos")
+    .select("aprovacao_automatica,pontuacao_tentativas,pontuacao_tentativa_id")
+    .limit(1);
+  if (cols.error)
+    faltando.push("produto_imagem_candidatos.{aprovacao_automatica,pontuacao_tentativa_id}");
+  return { ok: faltando.length === 0, faltando };
+}
+
+function criarDeps(supabase) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-"));
+  const lockFiles = [defaultLoteLockFile(), readRuntimeConfig().lockFile];
+  let envFilhos = process.env;
+
+  return {
+    now: () => Date.now(),
+    uuid: () => crypto.randomUUID(),
+    verificarCompatibilidade: () => verificarCompatibilidade(supabase),
+
+    // Pipeline holds both worker locks; its children inherit them (see runlock.mjs).
+    // Non-blocking: a held lock is a refusal, never a wait, so nothing can deadlock.
+    adquirirLocks: async () => {
+      const held = [];
+      for (const file of lockFiles) {
+        const lock = acquireRunLock(file);
+        if (!lock.acquired) {
+          for (const h of held) h.release();
+          return { ok: false, holder: lock.holder, release: () => {} };
+        }
+        held.push(lock);
+      }
+      envFilhos = { ...process.env, [LOCKS_HERDADOS_ENV]: descreverLocksHerdados(lockFiles) };
+      return {
+        ok: true,
+        release: () => {
+          for (const h of held.reverse()) h.release();
+          envFilhos = process.env;
+        },
+      };
+    },
+
+    statusAprovacao: async () => {
+      const { data, error } = await supabase.rpc("get_aprovacao_automatica_status");
+      if (error) throw new Error(`get_aprovacao_automatica_status: ${error.message}`);
+      return Array.isArray(data) ? data[0] : data;
+    },
+
+    previaLote: async ({ limit }) => {
+      const file = path.join(tmp, "lote-previa.json");
+      await runWorker("lote.mjs", [`--limit=${limit}`, `--resumo-json=${file}`]);
+      return lerJson(file) ?? { codigo: "erro", motivo: "prévia do lote sem resumo" };
+    },
+
+    previaPublicacao: async () => {
+      const { data, error } = await supabase.rpc("listar_publicacoes_imagem_pendentes", {
+        p_limite: 20,
+      });
+      if (error) throw new Error(`listar_publicacoes_imagem_pendentes: ${error.message}`);
+      return { fila: data.length };
+    },
+
+    executarLote: async ({ limit, maxChamadas, maxMinutos }) => {
+      const file = path.join(tmp, "lote.json");
+      const code = await runWorker(
+        "lote.mjs",
+        [
+          "--persist",
+          `--limit=${limit}`,
+          `--max-pontuacoes=${maxChamadas}`,
+          `--max-minutos=${maxMinutos}`,
+          `--resumo-json=${file}`,
+        ],
+        // lote checks its own limit between blocks; one block may still need ~25 min.
+        { timeoutMs: (maxMinutos + 30) * 60_000, env: envFilhos },
+      );
+      return (
+        lerJson(file) ?? { codigo: "erro", motivo: `lote.mjs terminou (código ${code}) sem resumo` }
+      );
+    },
+
+    lerCandidatos: async (keys) => {
+      const rows = [];
+      for (const key of keys) {
+        const [produto, cor] = key.split(":");
+        const { data, error } = await supabase
+          .from("produto_imagem_candidatos")
+          .select("id,produto,cor_codigo,status,scoring_notes")
+          .eq("produto", produto)
+          .eq("cor_codigo", cor)
+          .eq("status", "pendente")
+          .maybeSingle();
+        if (error) throw new Error(`select candidato ${key}: ${error.message}`);
+        if (data && keyOf(data.produto, data.cor_codigo) === key) rows.push(data);
+      }
+      return rows;
+    },
+
+    // Business refusals (P0001 codes) are results; anything else is systemic.
+    aprovar: async (id) => {
+      const { data, error } = await supabase.rpc("aprovar_candidato_imagem_automatico", {
+        p_candidato_id: id,
+      });
+      if (!error) return { ok: true, publicacaoId: data };
+      if (/^[A-Z_]+$/.test(error.message ?? "")) return { ok: false, codigo: error.message };
+      throw new Error(`aprovar_candidato_imagem_automatico: ${error.message}`);
+    },
+
+    executarPublicacao: async ({ limit, maxMinutos }) => {
+      const file = path.join(tmp, "publicar.json");
+      const code = await runWorker(
+        "publish.mjs",
+        ["--persist", `--limit=${limit}`, `--resumo-json=${file}`],
+        {
+          timeoutMs: (maxMinutos + 5) * 60_000,
+          env: { ...envFilhos, PUBLICAR_MAX_RUNTIME_MIN: String(maxMinutos) },
+        },
+      );
+      return (
+        lerJson(file) ?? {
+          codigo: "erro",
+          erro: `publish.mjs terminou (código ${code}) sem resumo`,
+        }
+      );
+    },
+  };
+}
+
+async function main() {
+  const opts = parsePipelineArgs(process.argv.slice(2));
+  stamp(
+    `modo=${opts.persist ? "PERSIST" : "prévia (somente leitura)"} max-candidatos=${opts.maxCandidatos} ` +
+      `max-chamadas=${opts.maxChamadas} max-minutos=${opts.maxMinutos} max-publicacoes=${opts.maxPublicacoes}`,
+  );
+  const supabase = createWorkerClient();
+  const resumo = await executarPipeline(opts, criarDeps(supabase));
+
+  console.log(JSON.stringify(resumo, null, 2));
+  if (opts.persist) {
+    const dir = logDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const nome = `pipeline-${resumo.inicio.replace(/[-:]/g, "").replace(/\..*$/, "")}.json`;
+    fs.writeFileSync(path.join(dir, nome), JSON.stringify(resumo, null, 2));
+    stamp(`resumo gravado em ${path.join(dir, nome)}`);
+  }
+  stamp(
+    `RESULTADO: ${resumo.resultado} (${resumo.codigoParada})${resumo.precisaAtencao ? " — PRECISA DE ATENÇÃO" : ""}`,
+  );
+  process.exitCode = codigoSaida(resumo);
+}
+
+if (process.argv[1]?.endsWith("pipeline.mjs"))
+  main().catch((e) => {
+    console.error(`${new Date().toISOString()} [pipeline] ERRO: ${e.message}`);
+    process.exit(1);
+  });

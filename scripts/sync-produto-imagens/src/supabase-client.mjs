@@ -96,9 +96,12 @@ export async function insertCandidate(supabase, { execucaoId, produto, corCodigo
 // Persists advisory scoring via the narrow SECURITY DEFINER RPC (Slice 4A);
 // service_role has no table-level UPDATE on candidates by design.
 // Durable scoring retry limit (migration 20261201_001). An attempt is reserved
-// before any paid call; the database refuses a 4th consecutive attempt with
-// TENTATIVAS_PONTUACAO_ESGOTADAS. Success (registrar_pontuacao_candidato) resets it.
+// before any paid call as a 15-minute lease with its own id; the database
+// refuses a 4th consecutive attempt (TENTATIVAS_PONTUACAO_ESGOTADAS) and a
+// candidate another run is scoring right now (PONTUACAO_EM_ANDAMENTO). Success
+// (registrar_pontuacao_candidato) resets it.
 export const ESGOTADAS = "TENTATIVAS_PONTUACAO_ESGOTADAS";
+export const EM_ANDAMENTO = "PONTUACAO_EM_ANDAMENTO";
 
 export async function iniciarTentativaPontuacao(supabase, candidatoId) {
   const { data, error } = await supabase.rpc("iniciar_tentativa_pontuacao", {
@@ -109,13 +112,26 @@ export async function iniciarTentativaPontuacao(supabase, candidatoId) {
     err.code = error.message;
     throw err;
   }
-  return data;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row?.tentativa_id) throw new Error("iniciar_tentativa_pontuacao: resposta sem tentativa_id");
+  return { tentativa: row.tentativa, tentativaId: row.tentativa_id };
 }
 
-/** resultado: 'falha' (counted) or 'falha_sistemica' (credits/auth outage, refunded). */
-export async function encerrarTentativaPontuacao(supabase, candidatoId, resultado, erro) {
+/**
+ * Closes the attempt `tentativaId` that did not score. resultado: 'falha'
+ * (counted) or 'falha_sistemica' (credits/auth outage, refunded). The database
+ * accepts each attempt id once, so a refund can never be applied twice.
+ */
+export async function encerrarTentativaPontuacao(
+  supabase,
+  candidatoId,
+  tentativaId,
+  resultado,
+  erro,
+) {
   const { error } = await supabase.rpc("encerrar_tentativa_pontuacao", {
     p_candidato_id: candidatoId,
+    p_tentativa_id: tentativaId,
     p_resultado: resultado,
     p_erro: String(erro ?? "").slice(0, 500),
   });

@@ -34,6 +34,15 @@
 --    resets it; a systemic credit/auth outage is refunded
 --    (encerrar_tentativa_pontuacao 'falha_sistemica'). Exhausted candidates
 --    stay 'pendente' for human review. Recovery: redefinir_tentativas_pontuacao.
+--    Each reservation is a 15-minute lease with its own id: a second run
+--    cannot score the same candidate while the lease is open, and an attempt
+--    can be closed (and refunded) only once, by the id it was reserved with.
+--
+-- 5. Kill switch for queued work: while habilitada = false, publications of
+--    automatically approved candidates are held (not listed for the
+--    publication worker, and activation refuses them). They resume when
+--    re-enabled, or an employee revokes them. Human-approved publications are
+--    never affected.
 --
 -- Access model unchanged: RLS on, zero policies, no new table grants. New
 -- functions are SECURITY DEFINER with an empty search_path and are granted
@@ -43,7 +52,10 @@
 --   drop function public.aprovar_candidato_imagem_automatico(uuid);
 --   drop function public.get_aprovacao_automatica_status();
 --   drop function public.iniciar_tentativa_pontuacao(uuid);
---   drop function public.encerrar_tentativa_pontuacao(uuid, text, text);
+--   drop function public.encerrar_tentativa_pontuacao(uuid, uuid, text, text);
+--   drop function public.produto_imagem_aprovacao_automatica_ativa();
+--   re-create listar_publicacoes_imagem_pendentes from 20261103_001 and
+--     ativar_publicacao_imagem from 20261030_001;
 --   drop function public.redefinir_tentativas_pontuacao(uuid);
 --   drop table public.produto_imagem_aprovacao_automatica_config;
 --   drop function public.produto_imagem_aprovacao_config_touch();
@@ -53,7 +65,8 @@
 --     produto_imagem_candidatos_aprovacao_automatica_check, add check
 --     ((status = 'pendente') = (revisado_por is null)), drop column
 --     aprovacao_automatica, aprovacao_politica_versao, aprovacao_motivo,
---     pontuacao_tentativas, pontuacao_ultima_tentativa_em, pontuacao_ultimo_erro;
+--     pontuacao_tentativas, pontuacao_ultima_tentativa_em, pontuacao_ultimo_erro,
+--     pontuacao_tentativa_id, pontuacao_tentativa_expira_em;
 -- =============================================================================
 
 begin;
@@ -67,7 +80,9 @@ alter table public.produto_imagem_candidatos
   add column aprovacao_motivo text,
   add column pontuacao_tentativas integer not null default 0,
   add column pontuacao_ultima_tentativa_em timestamptz,
-  add column pontuacao_ultimo_erro text;
+  add column pontuacao_ultimo_erro text,
+  add column pontuacao_tentativa_id uuid,
+  add column pontuacao_tentativa_expira_em timestamptz;
 
 -- Replace "(status = 'pendente') = (revisado_por is null)" (unnamed, from
 -- 20261007_001): an automatic approval is the one non-pending state without a
@@ -103,6 +118,9 @@ alter table public.produto_imagem_candidatos
   ),
   add constraint produto_imagem_candidatos_pontuacao_tentativas_check check (
     pontuacao_tentativas between 0 and 3
+  ),
+  add constraint produto_imagem_candidatos_pontuacao_lease_check check (
+    (pontuacao_tentativa_id is null) = (pontuacao_tentativa_expira_em is null)
   );
 
 -- Daily-cap count.
@@ -355,7 +373,8 @@ returns table (
   limite_diario integer,
   usadas_hoje integer,
   categorias_permitidas text[],
-  versoes_politica_aceitas text[]
+  versoes_politica_aceitas text[],
+  publicacoes_automaticas_pendentes integer
 )
 language sql
 stable
@@ -366,7 +385,11 @@ as $$
          (select pg_catalog.count(*)::integer from public.produto_imagem_candidatos c
            where c.aprovacao_automatica
              and c.revisado_em >= public.produto_imagem_inicio_dia_operacional()),
-         k.categorias_permitidas, k.versoes_politica_aceitas
+         k.categorias_permitidas, k.versoes_politica_aceitas,
+         (select pg_catalog.count(*)::integer
+            from public.produto_imagem_publicacoes p
+            join public.produto_imagem_candidatos c on c.id = p.candidato_id
+           where p.status = 'pendente' and c.aprovacao_automatica)
     from public.produto_imagem_aprovacao_automatica_config k
    where k.id;
 $$;
@@ -375,18 +398,23 @@ $$;
 -- Durable scoring retry limit
 -- -----------------------------------------------------------------------------
 
--- Reserves one scoring attempt before any paid call. Returns the attempt
--- number (1..3). Refuses an exhausted, already-scored or non-pending candidate.
+-- Reserves one scoring attempt before any paid call, as a 15-minute lease.
+-- Returns the attempt number (1..3) and the attempt id needed to close it.
+-- Refuses an exhausted, already-scored or non-pending candidate, and one whose
+-- previous attempt is still open (another run is scoring it). An expired
+-- lease (interrupted run) stays counted and is replaced.
 create or replace function public.iniciar_tentativa_pontuacao(p_candidato_id uuid)
-returns integer
+returns table (tentativa integer, tentativa_id uuid)
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   v_c record;
+  v_id uuid := pg_catalog.gen_random_uuid();
 begin
-  select c.status, c.scoring_notes, c.pontuacao_tentativas into v_c
+  select c.status, c.scoring_notes, c.pontuacao_tentativas, c.pontuacao_tentativa_id,
+         c.pontuacao_tentativa_expira_em into v_c
     from public.produto_imagem_candidatos c where c.id = p_candidato_id for update;
   if not found then
     raise exception using errcode = 'P0001', message = 'CANDIDATO_NAO_ENCONTRADO';
@@ -397,22 +425,30 @@ begin
   if v_c.scoring_notes is not null then
     raise exception using errcode = 'P0001', message = 'JA_PONTUADO';
   end if;
+  if v_c.pontuacao_tentativa_id is not null and v_c.pontuacao_tentativa_expira_em > pg_catalog.now() then
+    raise exception using errcode = 'P0001', message = 'PONTUACAO_EM_ANDAMENTO';
+  end if;
   if v_c.pontuacao_tentativas >= 3 then
     raise exception using errcode = 'P0001', message = 'TENTATIVAS_PONTUACAO_ESGOTADAS';
   end if;
 
   update public.produto_imagem_candidatos
      set pontuacao_tentativas = pontuacao_tentativas + 1,
-         pontuacao_ultima_tentativa_em = pg_catalog.now()
+         pontuacao_ultima_tentativa_em = pg_catalog.now(),
+         pontuacao_tentativa_id = v_id,
+         pontuacao_tentativa_expira_em = pg_catalog.now() + interval '15 minutes'
    where id = p_candidato_id;
-  return v_c.pontuacao_tentativas + 1;
+  return query select v_c.pontuacao_tentativas + 1, v_id;
 end;
 $$;
 
--- Closes a reserved attempt that did not score. 'falha' keeps it counted;
--- 'falha_sistemica' (Anthropic credits/auth outage) refunds it.
+-- Closes the reserved attempt p_tentativa_id when it did not score: 'falha'
+-- keeps it counted; 'falha_sistemica' (Anthropic credits/auth outage) refunds
+-- it. Works once per attempt: a second close, or a close with a stale id,
+-- raises TENTATIVA_NAO_ABERTA.
 create or replace function public.encerrar_tentativa_pontuacao(
   p_candidato_id uuid,
+  p_tentativa_id uuid,
   p_resultado text,
   p_erro text
 )
@@ -430,37 +466,51 @@ begin
      set pontuacao_tentativas = case when p_resultado = 'falha_sistemica'
                                      then greatest(pontuacao_tentativas - 1, 0)
                                      else pontuacao_tentativas end,
-         pontuacao_ultimo_erro = pg_catalog.left(nullif(pg_catalog.btrim(p_erro), ''), 500)
+         pontuacao_ultimo_erro = pg_catalog.left(nullif(pg_catalog.btrim(p_erro), ''), 500),
+         pontuacao_tentativa_id = null,
+         pontuacao_tentativa_expira_em = null
    where id = p_candidato_id
      and status = 'pendente'
-     and scoring_notes is null;
+     and scoring_notes is null
+     and p_tentativa_id is not null
+     and pontuacao_tentativa_id = p_tentativa_id;
   if not found then
-    raise exception using errcode = 'P0001', message = 'CANDIDATO_NAO_PENDENTE_SEM_PONTUACAO';
+    raise exception using errcode = 'P0001', message = 'TENTATIVA_NAO_ABERTA';
   end if;
 end;
 $$;
 
 -- Controlled recovery after the cause was fixed: allows 3 new attempts.
+-- Refused while an attempt is in progress.
 create or replace function public.redefinir_tentativas_pontuacao(p_candidato_id uuid)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_c record;
 begin
-  update public.produto_imagem_candidatos
-     set pontuacao_tentativas = 0,
-         pontuacao_ultimo_erro = null
-   where id = p_candidato_id
-     and status = 'pendente'
-     and scoring_notes is null;
-  if not found then
+  select c.status, c.scoring_notes, c.pontuacao_tentativa_id, c.pontuacao_tentativa_expira_em
+    into v_c
+    from public.produto_imagem_candidatos c where c.id = p_candidato_id for update;
+  if not found or v_c.status <> 'pendente' or v_c.scoring_notes is not null then
     raise exception using errcode = 'P0001', message = 'CANDIDATO_NAO_PENDENTE_SEM_PONTUACAO';
   end if;
+  if v_c.pontuacao_tentativa_id is not null and v_c.pontuacao_tentativa_expira_em > pg_catalog.now() then
+    raise exception using errcode = 'P0001', message = 'PONTUACAO_EM_ANDAMENTO';
+  end if;
+
+  update public.produto_imagem_candidatos
+     set pontuacao_tentativas = 0,
+         pontuacao_ultimo_erro = null,
+         pontuacao_tentativa_id = null,
+         pontuacao_tentativa_expira_em = null
+   where id = p_candidato_id;
 end;
 $$;
 
--- Same as 20261007_002 plus the success reset of the retry counter.
+-- Same as 20261007_002 plus the success reset of the retry counter and lease.
 create or replace function public.registrar_pontuacao_candidato(
   p_candidato_id uuid,
   p_primary_url text,
@@ -528,9 +578,134 @@ begin
          scoring_notes             = p_scoring_notes,
          limitacoes                = coalesce(p_limitacoes, '{}'),
          pontuacao_tentativas      = 0,
-         pontuacao_ultimo_erro     = null
+         pontuacao_ultimo_erro     = null,
+         pontuacao_tentativa_id    = null,
+         pontuacao_tentativa_expira_em = null
    where id = p_candidato_id
      and status = 'pendente';
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- Kill switch for queued automatic publications
+-- -----------------------------------------------------------------------------
+
+-- True when automatic approval is enabled (queued automatic work may proceed).
+create or replace function public.produto_imagem_aprovacao_automatica_ativa()
+returns boolean
+language sql
+stable
+set search_path = ''
+as $$
+  select coalesce((select k.habilitada from public.produto_imagem_aprovacao_automatica_config k
+                    where k.id), false);
+$$;
+
+revoke all on function public.produto_imagem_aprovacao_automatica_ativa()
+  from public, anon, authenticated, service_role;
+
+-- Same as 20261103_001 plus: automatic publications are held while disabled.
+create or replace function public.listar_publicacoes_imagem_pendentes(p_limite integer default 5)
+returns table (
+  publicacao_id uuid,
+  candidato_id uuid,
+  produto text,
+  cor_codigo text,
+  tentativas integer,
+  arquivos jsonb
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if p_limite is null or p_limite < 1 or p_limite > 20 then
+    raise exception using errcode = 'P0001', message = 'LIMITE_INVALIDO';
+  end if;
+
+  return query
+  select p.id, p.candidato_id, p.produto, p.cor_codigo, p.tentativas,
+         (select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+                   'arquivo_id', a.id,
+                   'slot', a.slot,
+                   'source_url', a.source_url,
+                   'storage_path', a.storage_path,
+                   'content_sha256', a.content_sha256) order by a.slot)
+            from public.produto_imagem_publicacao_arquivos a
+           where a.publicacao_id = p.id)
+    from public.produto_imagem_publicacoes p
+    join public.produto_imagem_candidatos c on c.id = p.candidato_id
+   where p.status = 'pendente'
+     and c.status = 'aprovado'
+     and (not c.aprovacao_automatica or public.produto_imagem_aprovacao_automatica_ativa())
+     and p.falha_permanente_em is null
+     and (p.proxima_tentativa_em is null or p.proxima_tentativa_em <= pg_catalog.now())
+   order by p.criado_em
+   limit p_limite;
+end;
+$$;
+
+-- Same as 20261030_001 plus: refuses an automatic publication while disabled.
+create or replace function public.ativar_publicacao_imagem(p_publicacao_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_produto text;
+  v_cor text;
+  v_status text;
+  v_candidato_id uuid;
+begin
+  select p.produto, p.cor_codigo into v_produto, v_cor
+    from public.produto_imagem_publicacoes p where p.id = p_publicacao_id;
+  if not found then
+    raise exception using errcode = 'P0001', message = 'PUBLICACAO_NAO_ENCONTRADA';
+  end if;
+
+  perform public.produto_imagem_lock(v_produto, v_cor);
+
+  select p.status, p.candidato_id into v_status, v_candidato_id
+    from public.produto_imagem_publicacoes p where p.id = p_publicacao_id for update;
+  if v_status = 'ativa' then
+    return;
+  end if;
+  if v_status <> 'pendente' then
+    raise exception using errcode = 'P0001', message = 'PUBLICACAO_NAO_PENDENTE';
+  end if;
+
+  if not exists (select 1 from public.produto_imagem_candidatos c
+                  where c.id = v_candidato_id and c.status = 'aprovado') then
+    raise exception using errcode = 'P0001', message = 'CANDIDATO_NAO_APROVADO';
+  end if;
+  if exists (select 1 from public.produto_imagem_candidatos c
+              where c.id = v_candidato_id and c.aprovacao_automatica)
+     and not public.produto_imagem_aprovacao_automatica_ativa() then
+    raise exception using errcode = 'P0001', message = 'APROVACAO_AUTOMATICA_DESATIVADA';
+  end if;
+
+  if not exists (select 1 from public.produto_imagem_publicacao_arquivos a
+                  where a.publicacao_id = p_publicacao_id and a.slot = 'principal')
+     or exists (select 1 from public.produto_imagem_publicacao_arquivos a
+                 where a.publicacao_id = p_publicacao_id and a.enviado_em is null) then
+    raise exception using errcode = 'P0001', message = 'ARQUIVOS_INCOMPLETOS';
+  end if;
+
+  update public.produto_imagem_publicacoes
+     set status = 'substituida',
+         substituida_por = p_publicacao_id,
+         encerrado_em = pg_catalog.now(),
+         motivo_encerramento = 'Substituída por nova publicação'
+   where produto = v_produto and cor_codigo = v_cor and status = 'ativa';
+
+  update public.produto_imagem_publicacoes
+     set status = 'ativa',
+         publicado_em = pg_catalog.now(),
+         ultimo_erro = null,
+         ultimo_erro_em = null
+   where id = p_publicacao_id;
 end;
 $$;
 
@@ -540,14 +715,14 @@ $$;
 revoke all on function public.aprovar_candidato_imagem_automatico(uuid) from public, anon, authenticated;
 revoke all on function public.get_aprovacao_automatica_status() from public, anon, authenticated;
 revoke all on function public.iniciar_tentativa_pontuacao(uuid) from public, anon, authenticated;
-revoke all on function public.encerrar_tentativa_pontuacao(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.encerrar_tentativa_pontuacao(uuid, uuid, text, text) from public, anon, authenticated;
 revoke all on function public.redefinir_tentativas_pontuacao(uuid) from public, anon, authenticated;
 revoke all on function public.registrar_pontuacao_candidato(uuid, text, text, text, text, jsonb, text[]) from public, anon, authenticated;
 
 grant execute on function public.aprovar_candidato_imagem_automatico(uuid) to service_role;
 grant execute on function public.get_aprovacao_automatica_status() to service_role;
 grant execute on function public.iniciar_tentativa_pontuacao(uuid) to service_role;
-grant execute on function public.encerrar_tentativa_pontuacao(uuid, text, text) to service_role;
+grant execute on function public.encerrar_tentativa_pontuacao(uuid, uuid, text, text) to service_role;
 grant execute on function public.redefinir_tentativas_pontuacao(uuid) to service_role;
 grant execute on function public.registrar_pontuacao_candidato(uuid, text, text, text, text, jsonb, text[]) to service_role;
 

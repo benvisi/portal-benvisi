@@ -8,6 +8,8 @@
 //                                   WebP and uploads it to the public bucket,
 //                                   then activates the set atomically.
 //   --limit=N                       1–20, default 5.
+//   --resumo-json=<file>            also write a machine-readable run summary
+//                                   (used by the pipeline).
 //
 // Scheduled runs (persist mode only; dry-run stays lock-free and read-only):
 //   * single instance per machine (lock file, PUBLICAR_LOCK_FILE);
@@ -17,15 +19,19 @@
 //     2 at least one publication failed (recorded; retried with backoff),
 //     124 run limit hit, 130 interrupted.
 //
-// Nothing here approves anything: the queue only contains sets a human
-// approved through aprovar_candidato_imagem.
+// Nothing here approves anything: the queue contains sets a human approved
+// (aprovar_candidato_imagem) and, once enabled, sets approved automatically
+// (aprovar_candidato_imagem_automatico). While automatic approval is switched
+// off, the database holds the automatic ones back from this queue.
 
 import "dotenv/config";
+import fs from "node:fs";
+import path from "node:path";
 import { parseFlags } from "./args.mjs";
 import { createWorkerClient, createExecucao, completeExecucao } from "./supabase-client.mjs";
 import { launchSession, closeSession, fetchImageBytes } from "./lacoste.mjs";
 import { BUCKET, publishPublication, planPublication } from "./publishing.mjs";
-import { acquireRunLock } from "./runlock.mjs";
+import { acquireOrInheritRunLock } from "./runlock.mjs";
 import { readRuntimeConfig, startRunDeadline, TimeoutError, withTimeout } from "./runtime.mjs";
 
 const stamp = (msg) => `${new Date().toISOString()} ${msg}`;
@@ -42,11 +48,21 @@ export function parsePublishArgs(argv) {
       throw new Error(`--limit must be an integer between 1 and 20, got "${flags.limit}"`);
     }
   }
-  return { persist, limit };
+  const resumoJson = typeof flags["resumo-json"] === "string" ? flags["resumo-json"] : null;
+  return { persist, limit, resumoJson };
+}
+
+// Machine-readable run summary (pipeline). codigo: ok | fila_vazia | bloqueado |
+// falhas (some publications failed, recorded and retried later) | tempo_limite | erro.
+const resumo = { codigo: "ok", fila: 0, processadas: 0, ativadas: 0, falhas: 0, erro: null };
+function escreverResumo(file) {
+  if (!file) return;
+  fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...resumo, exitCode: process.exitCode ?? 0 }, null, 2));
 }
 
 async function main() {
-  const { persist, limit } = parsePublishArgs(process.argv.slice(2));
+  const { persist, limit, resumoJson } = parsePublishArgs(process.argv.slice(2));
   console.log(
     persist
       ? "MODE: PERSIST (uploads + activation)"
@@ -62,13 +78,15 @@ async function main() {
     return;
   }
 
-  const lock = acquireRunLock(config.lockFile);
+  const lock = acquireOrInheritRunLock(config.lockFile);
   if (!lock.acquired) {
     console.log(
       stamp(
         `outra execução em andamento (pid ${lock.holder?.pid}); nada a fazer. Lock: ${lock.file}`,
       ),
     );
+    resumo.codigo = "bloqueado";
+    escreverResumo(resumoJson);
     return;
   }
 
@@ -94,6 +112,9 @@ async function main() {
     },
     onHard: () => {
       console.error(stamp("o encerramento limpo não terminou; saindo à força"));
+      resumo.codigo = "tempo_limite";
+      process.exitCode = 124;
+      escreverResumo(resumoJson);
       lock.release();
       process.exit(124);
     },
@@ -101,9 +122,17 @@ async function main() {
 
   try {
     await runPersist({ supabase, limit, config, setSession: (s) => (session = s) });
-    if (timedOut) process.exitCode = 124;
+    if (timedOut) {
+      process.exitCode = 124;
+      resumo.codigo = "tempo_limite";
+    }
+  } catch (err) {
+    Object.assign(resumo, { codigo: "erro", erro: String(err.message).slice(0, 500) });
+    process.exitCode = 1;
+    throw err;
   } finally {
     stopDeadline();
+    escreverResumo(resumoJson);
     await cleanup();
   }
 }
@@ -119,7 +148,11 @@ async function listarFila(supabase, limit) {
 
 async function runPersist({ supabase, limit, config, setSession }) {
   const fila = await listarFila(supabase, limit);
-  if (fila.length === 0) return;
+  resumo.fila = fila.length;
+  if (fila.length === 0) {
+    resumo.codigo = "fila_vazia";
+    return;
+  }
 
   // The read path builds public URLs, so a missing or private bucket is a
   // configuration error, not something to work around here.
@@ -183,6 +216,7 @@ async function runPersist({ supabase, limit, config, setSession }) {
 
   const ativadas = reports.filter((r) => r.status === "ativada").length;
   const falhas = reports.filter((r) => r.status === "falha").length;
+  Object.assign(resumo, { processadas: reports.length, ativadas, falhas });
   await completeExecucao(supabase, execucaoId, {
     status: fatal ? "erro" : "sucesso",
     produtosProcessados: reports.length,
@@ -192,6 +226,7 @@ async function runPersist({ supabase, limit, config, setSession }) {
 
   if (fatal) {
     console.error(stamp(`FATAL (run-level): ${fatal.message}`));
+    Object.assign(resumo, { codigo: "erro", erro: String(fatal.message).slice(0, 500) });
     process.exitCode = 1;
   } else {
     console.log(
@@ -199,7 +234,10 @@ async function runPersist({ supabase, limit, config, setSession }) {
         `Run complete. ${ativadas} of ${reports.length} publication(s) activated; ${falhas} failed.`,
       ),
     );
-    if (falhas > 0) process.exitCode = 2;
+    if (falhas > 0) {
+      resumo.codigo = "falhas";
+      process.exitCode = 2;
+    }
   }
 }
 

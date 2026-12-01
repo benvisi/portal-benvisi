@@ -46,7 +46,26 @@ export function parseLoteArgs(argv) {
         `--round must be an integer between 1 and ${MAX_ROUND}, got "${flags.round}"`,
       );
   }
-  return { persist, limit, round, scoreOnly };
+  const inteiro = (name, min, max) => {
+    if (flags[name] === undefined) return null;
+    const n = Number.parseInt(flags[name], 10);
+    if (!Number.isInteger(n) || n < min || n > max || String(n) !== String(flags[name]))
+      throw new Error(
+        `--${name} must be an integer between ${min} and ${max}, got "${flags[name]}"`,
+      );
+    return n;
+  };
+  // Optional limits (used by the pipeline): candidates sent to scoring (an upper
+  // bound on paid calls) and wall-clock minutes; checked between blocks.
+  const maxPontuacoes = inteiro("max-pontuacoes", 0, MAX_LIMIT);
+  const maxMinutos = inteiro("max-minutos", 1, 600);
+  const resumoJson = typeof flags["resumo-json"] === "string" ? flags["resumo-json"] : null;
+  return { persist, limit, round, scoreOnly, maxPontuacoes, maxMinutos, resumoJson };
+}
+
+/** Lock file shared by every lote run (and held by the pipeline). */
+export function defaultLoteLockFile(env = process.env) {
+  return env.LOTE_LOCK_FILE || path.join(env.TEMP || "/tmp", "portal-benvisi-lote.lock");
 }
 
 /** Returns { fresh, ageHours } for the stock snapshot completion time. */

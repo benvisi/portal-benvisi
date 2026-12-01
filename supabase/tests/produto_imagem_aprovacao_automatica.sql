@@ -9,7 +9,7 @@ declare
   v_gestor uuid;
   v_tok text;
   v_a uuid; v_b uuid; v_c uuid; v_d uuid; v_e uuid; v_f uuid; v_h uuid; v_x uuid;
-  v_pub uuid; v_pub2 uuid;
+  v_pub uuid; v_pub2 uuid; v_t uuid; v_t2 uuid;
   v_n integer;
   v_err text;
   v_row record;
@@ -71,6 +71,15 @@ begin
     return sqlerrm;
   end $f$;
 
+  create function pg_temp.encerrar(p_id uuid, p_t uuid, p_res text, p_erro text default 'x')
+  returns text language plpgsql as $f$
+  begin
+    perform public.encerrar_tentativa_pontuacao(p_id, p_t, p_res, p_erro);
+    return 'OK';
+  exception when others then
+    return sqlerrm;
+  end $f$;
+
   create function pg_temp.expect(p_case text, p_got text, p_want text) returns void
   language plpgsql as $f$
   begin
@@ -86,7 +95,7 @@ begin
     'public.aprovar_candidato_imagem_automatico(uuid)',
     'public.get_aprovacao_automatica_status()',
     'public.iniciar_tentativa_pontuacao(uuid)',
-    'public.encerrar_tentativa_pontuacao(uuid, text, text)',
+    'public.encerrar_tentativa_pontuacao(uuid, uuid, text, text)',
     'public.redefinir_tentativas_pontuacao(uuid)',
     'public.registrar_pontuacao_candidato(uuid, text, text, text, text, jsonb, text[])'] loop
     if has_function_privilege('anon', fn, 'execute')
@@ -97,7 +106,7 @@ begin
       raise exception 'FAIL privileges: service_role cannot execute %', fn;
     end if;
   end loop;
-  foreach fn in array array['public.produto_imagem_inicio_dia_operacional()',
+  foreach fn in array array['public.produto_imagem_inicio_dia_operacional()', 'public.produto_imagem_aprovacao_automatica_ativa()',
                             'public.produto_imagem_aprovacao_config_touch()'] loop
     if has_function_privilege('anon', fn, 'execute') or has_function_privilege('service_role', fn, 'execute') then
       raise exception 'FAIL privileges: internal helper executable: %', fn;
@@ -266,7 +275,29 @@ begin
   perform pg_temp.expect('kill switch', pg_temp.erro(v_e), 'APROVACAO_AUTOMATICA_DESATIVADA');
   perform pg_temp.expect('kill switch also stops idempotent replays', pg_temp.erro(v_a),
     'APROVACAO_AUTOMATICA_DESATIVADA');
+  -- Queued automatic publications are held; human ones are not.
+  select count(*) into v_n from public.listar_publicacoes_imagem_pendentes(20) l
+    join public.produto_imagem_candidatos c on c.id = l.candidato_id where c.aprovacao_automatica;
+  perform pg_temp.expect('automatic publications held', v_n::text, '0');
+  select count(*) into v_n from public.listar_publicacoes_imagem_pendentes(20) where candidato_id = v_h;
+  perform pg_temp.expect('human publication still listed', v_n::text, '1');
+  perform pg_temp.expect('held publications counted',
+    (select publicacoes_automaticas_pendentes from public.get_aprovacao_automatica_status())::text, '3');
+  v_err := null;
+  begin
+    perform public.ativar_publicacao_imagem(v_pub);
+  exception when others then v_err := sqlerrm;
+  end;
+  perform pg_temp.expect('activation refuses held publication', v_err, 'APROVACAO_AUTOMATICA_DESATIVADA');
   update public.produto_imagem_aprovacao_automatica_config set habilitada = true;
+  select count(*) into v_n from public.listar_publicacoes_imagem_pendentes(20) where publicacao_id = v_pub;
+  perform pg_temp.expect('re-enabled: released', v_n::text, '1');
+  v_err := null;
+  begin
+    perform public.ativar_publicacao_imagem(v_pub);
+  exception when others then v_err := sqlerrm;
+  end;
+  perform pg_temp.expect('re-enabled: normal activation rules apply', v_err, 'ARQUIVOS_INCOMPLETOS');
 
   -- 11. Administrator revocation still works on automatic publications ---------------------------
   perform public.revogar_publicacao_imagem(v_tok, v_pub, 'Revisão administrativa');
@@ -308,20 +339,50 @@ begin
 
   -- 13. Durable scoring retry limit ----------------------------------------------------------------
   v_f := pg_temp.mk('G1', null, null, null);
-  perform pg_temp.expect('attempt 1', public.iniciar_tentativa_pontuacao(v_f)::text, '1');
-  perform public.encerrar_tentativa_pontuacao(v_f, 'falha', 'limitations must be string[]');
-  perform pg_temp.expect('attempt 2', public.iniciar_tentativa_pontuacao(v_f)::text, '2');
-  -- Systemic outage is refunded.
-  perform public.encerrar_tentativa_pontuacao(v_f, 'falha_sistemica', 'credit balance is too low');
-  perform pg_temp.expect('refunded',
+  select tentativa, tentativa_id into v_n, v_t from public.iniciar_tentativa_pontuacao(v_f);
+  perform pg_temp.expect('attempt 1', v_n::text, '1');
+  -- Lease: a second (concurrent) run cannot score the same candidate.
+  perform pg_temp.expect('no duplicate concurrent scoring', pg_temp.erro_tentativa(v_f),
+    'PONTUACAO_EM_ANDAMENTO');
+  v_err := null;
+  begin
+    perform public.redefinir_tentativas_pontuacao(v_f);
+  exception when others then v_err := sqlerrm;
+  end;
+  perform pg_temp.expect('no reset during an open attempt', v_err, 'PONTUACAO_EM_ANDAMENTO');
+  perform pg_temp.expect('close with a foreign id', pg_temp.encerrar(v_f, gen_random_uuid(), 'falha'),
+    'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('close with a null id', pg_temp.encerrar(v_f, null, 'falha_sistemica'),
+    'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('close attempt 1', pg_temp.encerrar(v_f, v_t, 'falha'), 'OK');
+  perform pg_temp.expect('close twice', pg_temp.encerrar(v_f, v_t, 'falha'), 'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('refund a closed attempt', pg_temp.encerrar(v_f, v_t, 'falha_sistemica'),
+    'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('closed failure stays counted',
     (select pontuacao_tentativas from public.produto_imagem_candidatos where id = v_f)::text, '1');
-  perform pg_temp.expect('attempt 2 again', public.iniciar_tentativa_pontuacao(v_f)::text, '2');
-  -- An interrupted run never closes its reservation: it stays counted.
-  perform pg_temp.expect('attempt 3', public.iniciar_tentativa_pontuacao(v_f)::text, '3');
+
+  -- Systemic outage is refunded exactly once.
+  select tentativa, tentativa_id into v_n, v_t from public.iniciar_tentativa_pontuacao(v_f);
+  perform pg_temp.expect('attempt 2', v_n::text, '2');
+  perform pg_temp.expect('refund', pg_temp.encerrar(v_f, v_t, 'falha_sistemica', 'credit balance is too low'), 'OK');
+  perform pg_temp.expect('refund twice', pg_temp.encerrar(v_f, v_t, 'falha_sistemica'), 'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('refunded once',
+    (select pontuacao_tentativas from public.produto_imagem_candidatos where id = v_f)::text, '1');
+
+  -- An interrupted run never closes its lease: once expired it stays counted
+  -- and its stale id can no longer close (or refund) anything.
+  select tentativa, tentativa_id into v_n, v_t from public.iniciar_tentativa_pontuacao(v_f);
+  perform pg_temp.expect('attempt 2 again', v_n::text, '2');
+  update public.produto_imagem_candidatos
+     set pontuacao_tentativa_expira_em = now() - interval '1 second' where id = v_f;
+  select tentativa, tentativa_id into v_n, v_t2 from public.iniciar_tentativa_pontuacao(v_f);
+  perform pg_temp.expect('expired lease counted, attempt 3', v_n::text, '3');
+  perform pg_temp.expect('stale id cannot refund', pg_temp.encerrar(v_f, v_t, 'falha_sistemica'),
+    'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('close attempt 3', pg_temp.encerrar(v_f, v_t2, 'falha'), 'OK');
   perform pg_temp.expect('exhausted', pg_temp.erro_tentativa(v_f), 'TENTATIVAS_PONTUACAO_ESGOTADAS');
   select * into v_row from public.produto_imagem_candidatos where id = v_f;
-  if v_row.status <> 'pendente' or v_row.pontuacao_tentativas <> 3
-     or v_row.pontuacao_ultimo_erro <> 'credit balance is too low' then
+  if v_row.status <> 'pendente' or v_row.pontuacao_tentativas <> 3 or v_row.pontuacao_tentativa_id is not null then
     raise exception 'FAIL exhausted state: %', row_to_json(v_row);
   end if;
   select count(*) into v_n from public.get_candidatos_imagem_pendentes(v_tok) where id = v_f;
@@ -332,27 +393,27 @@ begin
   exception when check_violation then v_err := 'check';
   end;
   perform pg_temp.expect('counter cannot exceed 3', v_err, 'check');
+  v_err := null;
+  begin
+    update public.produto_imagem_candidatos set pontuacao_tentativa_id = gen_random_uuid() where id = v_f;
+  exception when check_violation then v_err := 'check';
+  end;
+  perform pg_temp.expect('lease id needs an expiry', v_err, 'check');
+
   -- Controlled recovery.
   perform public.redefinir_tentativas_pontuacao(v_f);
-  perform pg_temp.expect('reset', public.iniciar_tentativa_pontuacao(v_f)::text, '1');
-  -- Success resets the counter and closes the door to re-scoring.
+  select tentativa, tentativa_id into v_n, v_t from public.iniciar_tentativa_pontuacao(v_f);
+  perform pg_temp.expect('reset', v_n::text, '1');
+  -- Success resets the counter and the lease and closes the door to re-scoring.
   perform public.registrar_pontuacao_candidato(v_f, u0, 'r', null, null, v_ok - 'secondary_index', '{}');
-  perform pg_temp.expect('success resets',
-    (select pontuacao_tentativas from public.produto_imagem_candidatos where id = v_f)::text, '0');
+  select * into v_row from public.produto_imagem_candidatos where id = v_f;
+  if v_row.pontuacao_tentativas <> 0 or v_row.pontuacao_tentativa_id is not null then
+    raise exception 'FAIL success reset: %', row_to_json(v_row);
+  end if;
   perform pg_temp.expect('already scored', pg_temp.erro_tentativa(v_f), 'JA_PONTUADO');
-  v_err := null;
-  begin
-    perform public.encerrar_tentativa_pontuacao(v_f, 'falha', 'x');
-  exception when others then v_err := sqlerrm;
-  end;
-  perform pg_temp.expect('cannot close an attempt on a scored candidate', v_err,
-    'CANDIDATO_NAO_PENDENTE_SEM_PONTUACAO');
-  v_err := null;
-  begin
-    perform public.encerrar_tentativa_pontuacao(v_f, 'sucesso', 'x');
-  exception when others then v_err := sqlerrm;
-  end;
-  perform pg_temp.expect('invalid result', v_err, 'RESULTADO_INVALIDO');
+  perform pg_temp.expect('cannot close after success', pg_temp.encerrar(v_f, v_t, 'falha'),
+    'TENTATIVA_NAO_ABERTA');
+  perform pg_temp.expect('invalid result', pg_temp.encerrar(v_f, v_t, 'sucesso'), 'RESULTADO_INVALIDO');
   perform pg_temp.expect('non-pending candidate', pg_temp.erro_tentativa(v_a), 'TRANSICAO_INVALIDA');
 
   raise exception 'ALL_TESTS_PASSED_ROLLBACK';

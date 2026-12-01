@@ -376,6 +376,11 @@ npm run tentativas -- --redefinir=PROD:COR            # dry-run
 npm run tentativas -- --redefinir=PROD:COR --persist  # allow 3 new attempts (fix the cause first)
 ```
 
+Each reservation is a 15-minute lease with its own attempt id. While it is
+open, no other run can score that candidate (`PONTUACAO_EM_ANDAMENTO`, so it
+is skipped). An attempt can be closed or refunded only once, with its own id.
+A lease that expires (an interrupted run) stays counted.
+
 ### Automatic approval (backend only, disabled)
 
 Migration `20261201_001` adds `aprovar_candidato_imagem_automatico(candidato_id)`,
@@ -405,5 +410,73 @@ update public.produto_imagem_aprovacao_automatica_config
 update public.produto_imagem_aprovacao_automatica_config set habilitada = false;
 ```
 
-Nothing in the worker calls the RPC yet; the pipeline orchestrator is a later
-step. Revocation stays `revogar_publicacao_imagem` (an authorised employee).
+The pipeline (`npm run pipeline`, below) is the only caller. Revocation stays
+`revogar_publicacao_imagem` (an authorised employee).
+
+**Kill switch and queued work:** while `habilitada = false`, publications of
+automatically approved candidates that are already queued are held. The
+publication worker does not list them, and activation refuses them
+(`APROVACAO_AUTOMATICA_DESATIVADA`). They resume when the switch is turned
+back on, or an employee revokes them. Human-approved publications are never
+held. `get_aprovacao_automatica_status()` reports how many are queued
+(`publicacoes_automaticas_pendentes`).
+
+## End-to-end pipeline (`npm run pipeline`)
+
+```powershell
+npm run pipeline                                   # read-only preview (default)
+npm run pipeline -- --persist                      # acquire, score (PAID), auto-approve, publish
+npm run pipeline -- --persist --max-candidatos=40 --max-chamadas=50 --max-minutos=90 --max-publicacoes=10
+```
+
+| Option              | Range | Default | Meaning                                                               |
+| ------------------- | ----- | ------- | --------------------------------------------------------------------- |
+| `--max-candidatos`  | 1–500 | 10      | scored candidates to aim for (`lote --limit`)                         |
+| `--max-chamadas`    | 0–500 | 20      | candidates sent to scoring in this run; an upper bound on paid calls  |
+| `--max-minutos`     | 5–600 | 120     | whole-run limit; checked between blocks (one block can take ≤ 25 min) |
+| `--max-publicacoes` | 0–20  | 5       | publications processed (`publicar --limit`); 0 skips publication      |
+
+The pipeline runs these steps in order:
+
+1. A read-only check of migration `20261201_001`. If it is missing, the run
+   fails with `falha_configuracao` (exit 3) before any lock or write.
+2. It takes the `lote` and `publicar` locks without waiting, so a standalone
+   worker or another pipeline run means `bloqueado` and nothing runs. Its
+   own child processes inherit the locks (`PORTAL_LOCKS_HERDADOS`) instead of
+   taking them again.
+3. `lote.mjs --persist` acquires and scores, within the paid-call and time
+   limits. It resumes unscored candidates first and respects the scoring
+   retry limit and leases.
+4. Automatic approval, only when the database has it enabled; disabled is
+   normal. Only candidates scored by this run with a stored `auto_approve`
+   verdict are offered to `aprovar_candidato_imagem_automatico`. Historical
+   shadow candidates are never swept in. Every refusal leaves the candidate
+   pending for human review. The daily cap, or the switch being turned off
+   mid-run, ends this step.
+5. `publish.mjs --persist` publishes the queue: human and automatic
+   approvals, never held ones.
+6. A JSON summary is printed and saved as
+   `%LOCALAPPDATA%PortalBenvisilogspipeline-<start>.json`.
+
+A systemic failure (site blocked, acquisition retries exhausted, Anthropic
+credits or auth, a publication run error) stops the run cleanly. Anything
+already scored stays pending for human review.
+
+**Outcomes** (`resultado`; exit code in brackets):
+
+- `sucesso` [0]
+- `sucesso_sem_trabalho` [0]: an empty eligible queue and nothing to publish
+- `parcial` [0]: a time, paid-call or daily-cap limit was reached, the run was
+  interrupted, or some publications failed (they are retried later)
+- `bloqueado` [0]
+- `previa` [0]
+- `falha_configuracao` [3]
+- `falha_sistemica` [1]
+- `erro` [1]
+
+`precisaAtencao` is true for failures and for any alert other than the
+routine ones: approval disabled, a time or paid-call limit, or the daily cap.
+The summary is meant as the input for future exception e-mails. Its fields
+are `versao`, `execucaoId`, `inicio`/`fim`/`duracaoS`, `resultado`,
+`codigoParada`, `limites`, `compatibilidade`, `aprovacaoConfig`, `etapas`
+(`aquisicao`, `pontuacao`, `aprovacao`, `publicacao`) and `alertas`.
