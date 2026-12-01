@@ -85,3 +85,21 @@ session.
 
 Reactivation is a separate, deliberate decision:
 `update public.funcionarios set is_active = true where id = '<uuid>';`
+
+## Verification status (2026-11-30)
+
+- Step 0 and Scenario A sections 1–2 were exercised in QA inside a
+  rolled-back transaction: with existing Observador history, section 1 is
+  refused by the `estoque_termos_busca.sugerido_por` foreign key and no row
+  is deleted, i.e. the documented safe-failure path into Scenario B.
+- Sections 3–5 (function drops and the 22 restored bodies) have **not been
+  executed** in any environment. They are verified by hash only: every
+  restored body matches the live production snapshot (whitespace-normalized
+  md5; `get_escala_periodo` compared with SQL comments stripped).
+- QA is not a valid target for an exact rollback rehearsal: it also carries
+  `20261127_101_add_api_maquina_foundation` (cargo `Assistente`, a 6-value
+  cargo constraint, an Assistente exclusion in `list_active_employees`).
+  There, section 2 fails on the Assistente row and section 4 would drop the
+  Assistente exclusion. Production has none of this.
+- Scenario B (deactivation) was executed end to end in QA inside a
+  rolled-back transaction and passed.
