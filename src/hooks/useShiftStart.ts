@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SHIFT_START_ERROR_MESSAGE } from "@/config/constants";
 import { supabase } from "@/integrations/supabase/client";
 import { useSessionErrorHandler } from "@/hooks/useSessionErrorHandler";
+import { getObservadorReadOnlyMessage } from "@/lib/observador-error";
 
 function shiftStartQueryKey(funcionarioId: string) {
   return ["turno-presenca-hoje", funcionarioId] as const;
@@ -61,7 +62,7 @@ export function useShiftStart(funcionarioId: string | null, sessionToken: string
     } catch (error) {
       console.error("[useShiftStart] registrar_turno_presenca failed:", error);
       if (handleSessionError(error)) return;
-      setErrorMessage(SHIFT_START_ERROR_MESSAGE);
+      setErrorMessage(getObservadorReadOnlyMessage(error) ?? SHIFT_START_ERROR_MESSAGE);
     } finally {
       setSubmitting(false);
     }

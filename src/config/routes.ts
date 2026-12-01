@@ -1,5 +1,6 @@
 export const ROUTES = {
   LOGIN: "/",
+  OBSERVADOR_LOGIN: "/observador",
   TERMS: "/termos",
   DASHBOARD: "/dashboard",
   ATENDIMENTO: "/atendimento",

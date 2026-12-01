@@ -6,6 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSessionErrorHandler } from "@/hooks/useSessionErrorHandler";
 import { CONTAGENS_PENDENTES_QUERY_KEY } from "@/hooks/useContagensPendentes";
 import { CONTAGEM_ATIVA_QUERY_KEY } from "@/hooks/useContagemAtiva";
+import { getObservadorReadOnlyMessage } from "@/lib/observador-error";
 
 export interface ContagemItemPayload {
   id_item: string;
@@ -62,7 +63,7 @@ export function useFinalizarContagem(sessionToken: string | null) {
         console.error("[useFinalizarContagem] finalizar_contagem failed:", error);
         void queryClient.invalidateQueries({ queryKey: CONTAGEM_ATIVA_QUERY_KEY });
         if (handleSessionError(error)) return null;
-        setErrorMessage(CONTAGEM_ENVIO_ERRO_MESSAGE);
+        setErrorMessage(getObservadorReadOnlyMessage(error) ?? CONTAGEM_ENVIO_ERRO_MESSAGE);
         return null;
       } finally {
         setSubmitting(false);

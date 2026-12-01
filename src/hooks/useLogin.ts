@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import type { UseQueryResult } from "@tanstack/react-query";
 
 import {
   LOCALE_PT_BR,
@@ -9,10 +10,13 @@ import {
 } from "@/config/constants";
 import { ROUTES } from "@/config/routes";
 import { supabase } from "@/integrations/supabase/client";
-import { isVerifyPinSuccess, type VerifyPinSuccess } from "@/integrations/supabase/contracts";
+import {
+  isVerifyPinSuccess,
+  type Employee,
+  type VerifyPinSuccess,
+} from "@/integrations/supabase/contracts";
 import { AuthSession } from "@/lib/session";
 import { HapticService } from "@/lib/haptic-service";
-import { useEmployeeQuery } from "@/hooks/useEmployeeQuery";
 
 export type LoginStage = "selecting" | "entering-pin" | "verifying";
 
@@ -34,9 +38,15 @@ function completeSession(result: VerifyPinSuccess): void {
   });
 }
 
-export function useLogin() {
+/**
+ * The employees query is injected rather than called internally, so this
+ * same selection/PIN/verify logic is reusable by both the normal Login
+ * route (useEmployeeQuery → list_active_employees) and the Observador
+ * route (useObservadorQuery → list_observadores) without duplicating
+ * anything beyond which query hook each route calls.
+ */
+export function useLogin(employeesQuery: UseQueryResult<Employee[]>) {
   const navigate = useNavigate();
-  const employeesQuery = useEmployeeQuery();
 
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
