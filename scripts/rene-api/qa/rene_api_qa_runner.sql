@@ -23,7 +23,7 @@
 --   S11  Slice 4 rollback rehearsal                 scripts/rene-api/qa/slice4_rollback_rehearsal.sql  (sha256 c1c2e3b4dc5ca50a, 4 asserts)
 --   S12  Slice 3 rollback rehearsal                 scripts/rene-api/qa/slice3_rollback_rehearsal.sql  (sha256 b40ee9cd27cfb6ba, 6 asserts)
 --   S13  Slice 2 rollback rehearsal                 scripts/rene-api/qa/slice2_rollback_rehearsal.sql  (sha256 b8d5d985610ec3ac, 6 asserts)
---   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 e874fa2a7c39eada, 7 asserts)
+--   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
 --   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 e61612357ea883c5, 8 asserts)
 
 -- =============================================================================
@@ -2439,11 +2439,14 @@ rollback;
 
 -- =============================================================================
 -- S14 — Slice 1 rollback rehearsal
--- Source: scripts/rene-api/qa/slice1_rollback_rehearsal.sql (sha256 e874fa2a7c39eada)
+-- Source: scripts/rene-api/qa/slice1_rollback_rehearsal.sql (sha256 79ce353a4dea5257)
 -- =============================================================================
 -- REHEARSAL of supabase/rollback/20261130_301_rene_catalogo_ROLLBACK.sql (QA ONLY).
--- Identical to the committed rollback except: a QA-only guard; NOTIFY and
--- COMMIT replaced by end-state assertions and ROLLBACK. Nothing persists.
+-- Identical to the committed rollback except: a QA-only guard; a pre-rollback
+-- snapshot of everything outside Slice 1; NOTIFY and COMMIT replaced by
+-- end-state assertions and ROLLBACK. Nothing persists. Valid whether or not
+-- Slices 2–6 are installed (fixed 2026-12-01: R3 previously assumed only
+-- Slices 0–1 existed and failed as step S14 of the consolidated runner).
 -- Expected SQL Editor result: "Success. No rows returned".
 -- Rollback for 20261130_301_add_rene_catalogo.sql (René API, Slice 1).
 --
@@ -2467,6 +2470,31 @@ begin
   end if;
 end;
 $$;
+
+-- Rehearsal-only: snapshot everything OUTSIDE Slice 1 before the rollback, so
+-- the end-state can prove it is exactly untouched whatever later slices are
+-- installed (the rollback is independent of Slices 2–6). Catalog endpoint
+-- codes are captured now because the rollback deletes them.
+create temp table rehearsal_fora_slice1 on commit drop as
+with catalogo as (select codigo from public.api_endpoints where escopo = 'catalogo')
+select 'endpoint' as tipo, e.codigo::text as chave, md5(e::text) as h from public.api_endpoints e where e.escopo <> 'catalogo'
+union all
+select 'escopo', s.codigo::text, md5(s::text) from public.api_escopos s where s.codigo <> 'catalogo'
+union all
+select 'concessao', c.id_credencial::text || '/' || c.escopo, md5(c::text) from public.api_credencial_escopos c where c.escopo <> 'catalogo'
+union all
+select 'auditoria', 'linhas', md5(coalesce(string_agg(a::text, '|' order by a::text), '')) from public.api_auditoria a where a.endpoint not in (select codigo from catalogo)
+union all
+select 'falhas', 'linhas', md5(coalesce(string_agg(f::text, '|' order by f::text), '')) from public.api_falhas_autenticacao f where f.endpoint is null or f.endpoint not in (select codigo from catalogo)
+union all
+select 'funcao', p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid) || coalesce(p.proacl::text, ''))
+from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public' and p.prokind in ('f', 'p')
+  and p.proname not in ('rene_catalogo_buscar', 'rene_catalogo_produto', 'rene_catalogo_codigo_barra', 'api_meta_catalogo',
+                        'api_url_imagem_publicada', 'estoque_buscar_produtos_dados', 'estoque_produto_detalhe_dados',
+                        'estoque_codigo_barra_dados', 'produto_imagens_publicadas_dados',
+                        'buscar_produtos_estoque', 'get_produto_estoque_detalhe', 'get_estoque_por_codigo_barra',
+                        'get_produto_imagens_publicadas');
 
 create or replace function public.buscar_produtos_estoque(
   p_session_token text,
@@ -2804,6 +2832,7 @@ delete from public.api_escopos where codigo = 'catalogo';
 do $$
 declare
   r record;
+  v_dif text;
 begin
   assert not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
                      and p.proname in ('rene_catalogo_buscar', 'rene_catalogo_produto', 'rene_catalogo_codigo_barra', 'api_meta_catalogo',
@@ -2822,7 +2851,32 @@ begin
   end loop;
   assert not exists (select 1 from public.api_escopos where codigo = 'catalogo'), '[QA-S14 slice1_rollback_rehearsal] R3 catalog scope left';
   assert not exists (select 1 from public.api_endpoints where escopo = 'catalogo'), '[QA-S14 slice1_rollback_rehearsal] R3 catalog endpoints left';
-  assert (select string_agg(codigo, ',' order by codigo) from public.api_endpoints) = 'status', '[QA-S14 slice1_rollback_rehearsal] R3 Slice 0 endpoint affected';
+  -- Everything outside Slice 1 exactly as before the rollback (holds with only
+  -- Slice 0 installed and with Slices 2–6 installed). Replaces the earlier
+  -- hard-coded "only 'status' remains", which assumed Slices 0–1 only.
+  select string_agg(coalesce(a.tipo, d.tipo) || ':' || coalesce(a.chave, d.chave), ', ') into v_dif
+  from rehearsal_fora_slice1 a
+  full join (
+    select 'endpoint' as tipo, e.codigo::text as chave, md5(e::text) as h from public.api_endpoints e where e.escopo <> 'catalogo'
+    union all
+    select 'escopo', s.codigo::text, md5(s::text) from public.api_escopos s where s.codigo <> 'catalogo'
+    union all
+    select 'concessao', c.id_credencial::text || '/' || c.escopo, md5(c::text) from public.api_credencial_escopos c where c.escopo <> 'catalogo'
+    union all
+    select 'auditoria', 'linhas', md5(coalesce(string_agg(x::text, '|' order by x::text), '')) from public.api_auditoria x
+    union all
+    select 'falhas', 'linhas', md5(coalesce(string_agg(f::text, '|' order by f::text), '')) from public.api_falhas_autenticacao f
+    union all
+    select 'funcao', p.oid::regprocedure::text, md5(pg_get_functiondef(p.oid) || coalesce(p.proacl::text, ''))
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prokind in ('f', 'p')
+      and p.proname not in ('buscar_produtos_estoque', 'get_produto_estoque_detalhe', 'get_estoque_por_codigo_barra',
+                            'get_produto_imagens_publicadas')
+  ) d on d.tipo = a.tipo and d.chave = a.chave
+  where a.h is distinct from d.h;
+  assert v_dif is null, '[QA-S14 slice1_rollback_rehearsal] R3 objects outside Slice 1 affected: ' || v_dif;
+  assert (select count(*) from rehearsal_fora_slice1 where tipo = 'endpoint') = (select count(*) from public.api_endpoints)
+     and exists (select 1 from public.api_endpoints where codigo = 'status'), '[QA-S14 slice1_rollback_rehearsal] R3 Slice 0 endpoint affected';
   assert exists (select 1 from pg_proc where proname = 'rene_status' and prosecdef), '[QA-S14 slice1_rollback_rehearsal] R4 Slice 0 affected';
   assert exists (select 1 from public.funcionarios where cargo = 'Assistente'), '[QA-S14 slice1_rollback_rehearsal] R4 René identity affected';
 end;

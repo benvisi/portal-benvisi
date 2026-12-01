@@ -57,7 +57,7 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 
 2026-12-01 review round COMPLETE (D2.1 correction, three-execution QA package, end-to-end dataset prepared). Waiting on the user:
 
-1. Run the three executions in `scripts/rene-api/qa/rene_api_qa_package.md`.
+1. Run the three executions in `scripts/rene-api/qa/rene_api_qa_package.md` again. The first run on 2026-12-01 passed S01–S13 and failed S14 on a stale R3 assertion, now fixed. S14 and S15 are still unexecuted.
 2. Run the dataset dry run (`scripts/rene-api/qa/e2e/dataset_dryrun.sql`, rolled back).
 3. Decide on the training data (A/B), then schedule the end-to-end session: provision the credential, apply the dataset, verify, run the session, clean up, post-check.
 

@@ -24,10 +24,10 @@ $W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-ap
   - the Slice 2 suite re-run after D2.1 (60 assertion statements);
   - the consolidated regression;
   - the post-check against the new baseline (27/27, 314 objects, fingerprint `58ffbe27…`).
-- **Outstanding** (MCP declines destructive DDL):
-  - the rollback rehearsals for Slices 2–6;
-  - the full-chain rehearsal;
-  - re-runs of the Slice 0 and Slice 1 suites since Slices 2–6 were added.
+- **Manual run 2026-12-01 (first runner execution):** S01–S13 **PASS**. That covers all 8 suites, including the Slice 0/1 regression re-runs and D2.1, and the Slice 6 → Slice 2 rollback rehearsals. It stopped at **S14** with `[QA-S14 slice1_rollback_rehearsal] R3 Slice 0 endpoint affected`. QA was afterwards verified identical to the baseline.
+  - **Root cause: a stale assertion, not a rollback defect.** R3 hard-coded "after the Slice 1 rollback, the only endpoint left is `status`". That was true when the rehearsal was written (Slices 0–1 only) and false with Slices 2–6 installed, where 16 other endpoints legitimately remain. The Slice 1 rollback is independent of Slices 2–6: no later object references a Slice 1 object (checked in the repository and in the live QA function bodies), and it only deletes `catalogo`-scoped rows.
+  - **Fix:** the rehearsal now snapshots everything outside Slice 1 before the rollback (258 objects on QA: endpoints, scopes, credential grants, non-catalog audit and failure rows, and the definition and grants of every function not owned by Slice 1) and asserts it is exactly unchanged afterwards. This is valid with or without Slices 2–6 and stricter than before. All original assertions are kept.
+- **Outstanding:** re-run the runner. S14 (fixed) and S15 (full chain) have not executed yet.
 
 ## The three executions
 
@@ -62,7 +62,7 @@ The runner is generated from the step files by `build_qa_runner.py` and is never
 
 | Requirement | How it is preserved |
 |---|---|
-| **Full assertion coverage** | Every step file is included verbatim. The build proves that removing the inserted tags reproduces each source byte for byte, and that every one of the 490 `ASSERT`s (plus 10 `raise exception` messages) received a tag. Function bodies are never touched, because rehearsals hash-check the restored originals. |
+| **Full assertion coverage** | Every step file is included verbatim. The build proves that removing the inserted tags reproduces each source byte for byte, and that every one of the 491 `ASSERT`s (plus 10 `raise exception` messages) received a tag. Function bodies are never touched, because rehearsals hash-check the restored originals. |
 | **Transaction isolation** | Each step keeps its own `begin … rollback`. Steps are **not** merged into one transaction, because several reuse the same test credential identifiers and expect empty audit counts. No step changes session-level settings; each starts with a clean slate. |
 | **Dependency order** | Suites first (S01–S08), then rehearsals from the newest slice to the oldest (S09–S14), then the full chain (S15). Each rehearsal rolls back, so later steps see the fully migrated schema. |
 | **Fail-fast** | PostgreSQL aborts the rest of a multi-statement script at the first error. This was verified on QA on 2026-12-01: a probe script's second step failed, and its third step and final `select` never ran. No transaction was left open (0 sessions idle in transaction). The final `PASS` row exists only if all 15 steps finished. |
