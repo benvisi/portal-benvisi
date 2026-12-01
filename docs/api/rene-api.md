@@ -3,7 +3,7 @@
 Status:
 
 - **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
-- **Slice 1 (catalog and inventory, read-only): applied to QA 2026-11-30**, with database verification pending (§8). Endpoints are in §1A.
+- **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
 
 No business write is enabled.
 
@@ -386,7 +386,14 @@ QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambien
 | Rollback restores bodies matching the Production hashes (static) | 2026-11-30 | **PASS** |
 | Migration applied to QA; all 13 created or replaced function bodies match the file | 2026-11-30 | **PASS** |
 | Untouched-object fingerprint before and after applying (279 objects): `c85447822696b41aa0e3329eace2105d`; total objects 283 → 292 (+9 new functions) | 2026-11-30 | **PASS** |
-| Database suite `api_catalogo.sql` | — | **Pending** (manual SQL Editor run; MCP execution declined) |
-| Slice 0 suite re-run as regression (A2/A4 generalised to all `rene_*` entry points) | — | **Pending** (manual) |
-| Rollback rehearsal for `20261130_301` | — | **Pending** (manual) |
-| Post-check (34 checks) | 2026-11-30, pre-run baseline | **34/34 PASS**; to be re-run after the suites |
+| Database suite `api_catalogo.sql` (92 assertion statements) | 2026-11-30 (manual, SQL Editor) | **PASS** |
+| Slice 0 suite re-run as regression (A2/A4 generalised to all `rene_*` entry points) | 2026-11-30 (manual) | **PASS** |
+| Rollback rehearsal for `20261130_301` (10 end-state checks), rolled back | 2026-11-30 (manual) | **PASS** |
+| Post-check after all suites (34 checks) | 2026-11-30 (manual) | **34/34 PASS** + 1 INFO (37 employee sessions). 279 untouched objects preserved (`c85447822696b41aa0e3329eace2105d`), 292 total; employee RPC grants unchanged; 0 active credentials; 0 residual test data |
+
+**Slice 1 known limitations (carried forward):**
+
+- Published-image end-to-end download is not verified, because QA has no published images; image paths are proven only with test fixtures.
+- Search performance at production scale has not been benchmarked. The search scans the full inventory on every call, as the Portal does, within anon's 3 s statement timeout.
+- QA inventory is small (4 real references, 454 barcodes).
+- Prices are list prices only; at most 50 matches per search; unmapped colours return `cor_nome: null`; stock is as fresh as the hourly sync.

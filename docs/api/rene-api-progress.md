@@ -1,0 +1,47 @@
+# René API — progress checkpoint
+
+Durable recovery file for the overnight implementation, authorised 2026-11-30. It contains no credentials and no personal data. Update it before any database execution, after milestones, and after each slice.
+
+**On resumption:**
+
+1. Reconcile `git log`, this file, and the actual QA state, using the read-only checks in `scripts/rene-api/qa/` and `pg_proc` / `api_endpoints`.
+2. Never reapply a migration whose status below is "uncertain". Check its objects first.
+
+## Branch
+
+- Worktree: `portal-benvisi-worktrees/rene-api`, branch `feature/rene-api`. Local only: no pushes, PRs or merges.
+- Base: `origin/main` @ `9ac89c5` (Card #48 merge).
+
+## Slices
+
+| Slice | Status | Commit | QA migration | QA tests |
+|---|---|---|---|---|
+| 0 Foundation | CLOSED | 59df1d4, 25cbe24, 533b4a8 | `20261127_101`, `20261130_201` applied | PASS (manual 2026-11-30) |
+| 1 Catalog | CLOSED | 9abf6ba (+ closure commit) | `20261130_301` applied | PASS (manual 2026-11-30) |
+| 2 Search-term suggestions | not started | — | — | — |
+| 3 Sales and performance | not started | — | — | — |
+| 4 Checklist compliance | not started | — | — | — |
+| 5 Operations (Escala, attendance, Lista da Vez, Limpeza, Organização) | not started | — | — | — |
+| 6 Packaging and training | not started | — | — | — |
+
+## QA database state (project `fupdeihsucacsprunljk`)
+
+- Applied: `20261127_101`, `20261130_201`, `20261130_301`.
+- Pending: none.
+- Uncertain: none.
+- Baseline after Slice 1: 292 public objects; 0 active credentials; 62 audit rows; 3 failure-counter rows; 3 rate-limit windows; `api_config.ambiente = 'qa'`.
+
+## Manual QA scripts (durable)
+
+- `supabase/tests/api_maquina_foundation.sql` (Slice 0 suite / regression)
+- `supabase/tests/api_catalogo.sql` (Slice 1 suite)
+- `scripts/rene-api/qa/slice0_rollback_rehearsal.sql`: valid only after later slices are rolled back
+- `scripts/rene-api/qa/slice1_rollback_rehearsal.sql`, `scripts/rene-api/qa/slice1_post_check.sql`
+
+## Outstanding decisions / blockers
+
+- Production privacy and data-handling approval: a mandatory release gate (`rene-api.md` §6).
+
+## Next action
+
+Start Slice 2.
