@@ -4,6 +4,11 @@ import type { CandidatoImagemPendente } from "@/integrations/supabase/contracts"
 import { AuthSession } from "@/lib/session";
 import { montarGaleria, selecaoValida, selecaoValidaExcecao } from "@/lib/produtoImagens";
 import {
+  criarReaquisicaoPreview,
+  previewReaquisicaoRpc,
+  type PreviewReaquisicaoEstado,
+} from "@/lib/produtoImagensPreviewReaquisicao";
+import {
   criarAuditoriaPreview,
   previewAuditoriaRpc,
   type PreviewAuditoriaEstado,
@@ -341,10 +346,17 @@ function auditoria(): PreviewAuditoriaEstado {
   return auditoriaCache;
 }
 
+let reaquisicaoCache: PreviewReaquisicaoEstado | null = null;
+function reaquisicao(): PreviewReaquisicaoEstado {
+  reaquisicaoCache ??= criarReaquisicaoPreview();
+  return reaquisicaoCache;
+}
+
 /** Test helper: restores the seven pending candidates and the audit sample. */
 export function resetPreviewState(): void {
   pendentesCache = criarCandidatosPreview();
   auditoriaCache = null;
+  reaquisicaoCache = null;
 }
 
 type RpcResult = { data: unknown; error: { message: string; code?: string } | null };
@@ -371,6 +383,8 @@ export function previewRpc(name: string, args: Record<string, unknown> = {}): Rp
     ];
   });
   if (auditoriaResult) return auditoriaResult;
+  const reaquisicaoResult = previewReaquisicaoRpc(reaquisicao(), name, args);
+  if (reaquisicaoResult) return reaquisicaoResult;
 
   switch (name) {
     case "get_produto_imagens_permissao":

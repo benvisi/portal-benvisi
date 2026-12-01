@@ -18,10 +18,12 @@
     "tentativas": "node src/tentativas-pontuacao.mjs",
     "sombra": "node src/sombra.mjs",
     "notificacoes": "node src/notificacoes-teste.mjs",
-    "test": "node --test test/scoring.test.mjs test/score.test.mjs test/persist.test.mjs test/publishing.test.mjs test/migration-4b.test.mjs test/migration-retry.test.mjs test/runlock.test.mjs test/runtime.test.mjs test/avif.test.mjs test/lote.test.mjs test/politica.test.mjs test/calibragem.test.mjs test/sombra.test.mjs test/confiabilidade.test.mjs test/aprovacao-automatica.test.mjs test/pipeline.test.mjs test/notificacoes.test.mjs"
+    "email-teste": "node src/email-teste.mjs",
+    "test": "node --test test/scoring.test.mjs test/score.test.mjs test/persist.test.mjs test/publishing.test.mjs test/migration-4b.test.mjs test/migration-retry.test.mjs test/runlock.test.mjs test/runtime.test.mjs test/avif.test.mjs test/lote.test.mjs test/politica.test.mjs test/calibragem.test.mjs test/sombra.test.mjs test/confiabilidade.test.mjs test/aprovacao-automatica.test.mjs test/pipeline.test.mjs test/notificacoes.test.mjs test/email-graph.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.132.0",
+    "@azure/msal-node": "^7.2.3",
     "@supabase/supabase-js": "^2.45.0",
     "dotenv": "^16.4.5",
     "playwright": "^1.63.0",

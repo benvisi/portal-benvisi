@@ -1662,6 +1662,67 @@ export function isEventoHistoricoImagem(value: unknown): value is EventoHistoric
   );
 }
 
+// get_reaquisicoes_imagem_pendentes / get_candidatos_imagem_rejeitados
+// (20261201_004): outstanding reacquisition requests and rejected candidates
+// that can be requested again.
+export interface ReaquisicaoImagemPendente {
+  evento_id: string;
+  produto: string;
+  cor_codigo: string;
+  lacoste_product_name: string | null;
+  lacoste_color_label: string | null;
+  solicitado_em: string;
+  solicitado_por: string | null;
+  motivo: string;
+  candidato_id: string | null;
+}
+
+export interface CandidatoImagemRejeitado {
+  candidato_id: string;
+  produto: string;
+  cor_codigo: string;
+  lacoste_product_name: string | null;
+  lacoste_color_label: string | null;
+  rejeitado_em: string | null;
+  rejeitado_por: string | null;
+  motivo: string | null;
+  candidato_origem: OrigemCandidatoImagem;
+}
+
+const textoOuNulo = (v: unknown) => v === null || typeof v === "string";
+
+export function isReaquisicaoImagemPendente(value: unknown): value is ReaquisicaoImagemPendente {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.evento_id === "string" &&
+    typeof row.produto === "string" &&
+    typeof row.cor_codigo === "string" &&
+    textoOuNulo(row.lacoste_product_name) &&
+    textoOuNulo(row.lacoste_color_label) &&
+    typeof row.solicitado_em === "string" &&
+    textoOuNulo(row.solicitado_por) &&
+    typeof row.motivo === "string" &&
+    textoOuNulo(row.candidato_id)
+  );
+}
+
+export function isCandidatoImagemRejeitado(value: unknown): value is CandidatoImagemRejeitado {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.candidato_id === "string" &&
+    typeof row.produto === "string" &&
+    typeof row.cor_codigo === "string" &&
+    textoOuNulo(row.lacoste_product_name) &&
+    textoOuNulo(row.lacoste_color_label) &&
+    textoOuNulo(row.rejeitado_em) &&
+    textoOuNulo(row.rejeitado_por) &&
+    textoOuNulo(row.motivo) &&
+    ORIGENS_CANDIDATO_IMAGEM.includes(row.candidato_origem as string)
+  );
+}
+
 // get_produto_imagens_publicadas (Trello #10): ACTIVE published image files of
 // one produto, one row per colour and slot. The browser builds the public URL
 // from `storage_path`.

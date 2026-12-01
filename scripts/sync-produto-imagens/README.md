@@ -551,10 +551,90 @@ npm run notificacoes -- --simular=anthropic   # aquisicao | anthropic | configur
 It always uses the mock transport and a temporary state file, and prints the
 e-mail it would send.
 
-**Transport.** The default is `mock`: each e-mail is written as JSON to
-`%LOCALAPPDATA%\PortalBenvisi\notificacoes-mock`. `desativado` turns e-mail
-off. **No real provider is wired yet**: choosing one needs an account and a
-credential, which is a separate decision.
+**Transports** (`NOTIFICACAO_TRANSPORTE`):
+
+| Value            | What it does                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `mock` (default) | Writes each e-mail as JSON to `%LOCALAPPDATA%\PortalBenvisi\notificacoes-mock`. Nothing is sent.  |
+| `desativado`     | No e-mail at all.                                                                                 |
+| `graph`          | Sends through Microsoft Graph (`src/email-graph.mjs`), from `MAIL_SENDER`, to `NOTIFICACAO_PARA`. |
+
+The deduplication state of `mock` and `desativado` lives in its own file
+(`...estado.simulado.json`), so a mock run can never suppress a later real
+notification. Missing or wrong e-mail configuration never stops the pipeline:
+the failure is logged and reported in the summary (`notificacao`), and the next
+run tries again.
+
+#### Microsoft Graph (`NOTIFICACAO_TRANSPORTE=graph`)
+
+Application-only OAuth 2.0 client credentials through `@azure/msal-node`
+(scope `https://graph.microsoft.com/.default`, tenant-specific authority; the
+token is cached by msal and reused until it nears expiry), then
+`POST https://graph.microsoft.com/v1.0/users/<MAIL_SENDER>/sendMail` with
+`saveToSentItems: true`. HTTP 202 means the message was **accepted**, not that
+it was delivered.
+
+Read from the **process environment** (Windows environment variables; never
+put them in source, Git, logs or a shared config file):
+
+| Variable                       | Value                                     |
+| ------------------------------ | ----------------------------------------- |
+| `AZURE_TENANT_ID`              | Entra tenant                              |
+| `AZURE_CLIENT_ID`              | Entra application (client) id             |
+| `PORTAL_BENVISI_CLIENT_SECRET` | Client secret **value**                   |
+| `MAIL_SENDER`                  | `portal@benvisi.com.br`                   |
+| `NOTIFICACAO_PARA`             | Recipient (default `josh@benvisi.com.br`) |
+
+The Entra application deliberately has **zero API permissions**. Sending is
+authorized only by Exchange Online Application RBAC scoped to the Portal
+mailbox. Do not add API permissions and do not change that configuration. A
+`403` from Graph means the RBAC assignment (or its scope) is the thing to
+check, not the Entra permissions.
+
+Delivery rules (`src/email-graph.mjs`, covered by `test/email-graph.test.mjs`
+with mocked authentication and HTTP):
+
+- Bounded time: 15 s to obtain a token, 20 s per request, 90 s overall.
+- Retried because nothing was sent: `429`/`503` (waits `Retry-After`, at most
+  60 s, at most 3 attempts), one token refresh after a `401`, and DNS or
+  connection-refused errors before the request left the machine.
+- **Never retried** because the message may already have been processed:
+  timeouts, connection loss after sending and `5xx` other than `503`. The
+  e-mail is then recorded as sent (outcome `incerta`) so the next run does not
+  duplicate it; the 24 h reminder covers a genuinely lost one.
+- Authentication errors expose only the error code (for example
+  `invalid_client`), never the message, token or secret.
+
+Reusable by future Portal features: `criarTransporteGraph(env)` returns
+`{ enviar({ para, assunto, texto }) }` and knows nothing about the pipeline.
+
+**Test e-mail** (no database, no pipeline, no deduplication state):
+
+```powershell
+npm run email-teste             # dry run: checks the configuration, prints the message, sends nothing
+npm run email-teste -- --enviar # sends ONE test e-mail through NOTIFICACAO_TRANSPORTE
+```
+
+With `NOTIFICACAO_TRANSPORTE=graph` the second form sends a real e-mail to
+`NOTIFICACAO_PARA`; with `mock` it only writes a file and says so.
+
+**Credential renewal.** The client secret was created on 2026-12-01 with a
+180-day lifetime (expires about 2027-05-30; a reminder is set for 2027-05-01).
+To renew without downtime:
+
+1. In Entra, add a **new** client secret to the same application (do not
+   delete the old one yet) and copy its **value**.
+2. Set the Windows environment variable `PORTAL_BENVISI_CLIENT_SECRET` to the
+   new value on the server (machine or the service account that runs the
+   pipeline), then start a new terminal or restart the scheduled task so it is
+   picked up.
+3. Run `npm run email-teste -- --enviar` and confirm the e-mail arrives.
+4. Delete the old secret in Entra.
+
+If the secret expires before it is replaced, e-mails fail with
+`invalid_client` (logged and shown in the summary); the pipeline keeps working.
+Restricted credential storage on the server and the external heartbeat are
+part of the Windows server configuration milestone.
 
 **Not covered: runs that never happen.** A server that is off, asleep, has
 lost its network or whose scheduled task is broken cannot report its own

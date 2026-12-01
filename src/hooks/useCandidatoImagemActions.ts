@@ -7,6 +7,10 @@ import {
   HISTORICO_IMAGEM_COR_QUERY_KEY,
 } from "@/hooks/useAprovacoesImagemAuditoria";
 import { CANDIDATOS_IMAGEM_PENDENTES_QUERY_KEY } from "@/hooks/useCandidatosImagemPendentes";
+import {
+  CANDIDATOS_IMAGEM_REJEITADOS_QUERY_KEY,
+  REAQUISICOES_IMAGEM_PENDENTES_QUERY_KEY,
+} from "@/hooks/useReaquisicoesImagem";
 import { useSessionErrorHandler } from "@/hooks/useSessionErrorHandler";
 import { getImagensProdutoErrorMessage, type SelecaoImagens } from "@/lib/produtoImagens";
 
@@ -14,12 +18,15 @@ const QUERIES_AFETADAS = [
   CANDIDATOS_IMAGEM_PENDENTES_QUERY_KEY,
   APROVACOES_IMAGEM_AUDITORIA_QUERY_KEY,
   HISTORICO_IMAGEM_COR_QUERY_KEY,
+  REAQUISICOES_IMAGEM_PENDENTES_QUERY_KEY,
+  CANDIDATOS_IMAGEM_REJEITADOS_QUERY_KEY,
 ];
 
 /**
  * Review mutations: aprovar_candidato_imagem and rejeitar_candidato_imagem,
  * plus the administrator corrections of Trello #64 (revogar_publicacao_imagem,
  * corrigir_selecao_imagem, solicitar_reaquisicao_imagem,
+ * cancelar_reaquisicao_imagem,
  * aprovar_candidato_imagem_excecao). Approval only records a decision (it
  * creates a PENDING publication for the worker); nothing here uploads or
  * publishes an image. Every permission and rule is enforced by the RPCs;
@@ -160,6 +167,20 @@ export function useCandidatoImagemActions(sessionToken: string | null) {
     [run, sessionToken],
   );
 
+  const cancelarReaquisicao = useCallback(
+    (eventoId: string, motivo: string) =>
+      run(async () => {
+        const { data, error } = await supabase.rpc("cancelar_reaquisicao_imagem", {
+          p_session_token: sessionToken as string,
+          p_evento_id: eventoId,
+          p_motivo: motivo.trim(),
+        });
+        if (error) throw error;
+        return typeof data === "string" && data.length > 0;
+      }),
+    [run, sessionToken],
+  );
+
   const clearError = useCallback(() => setErrorMessage(null), []);
 
   return {
@@ -172,5 +193,6 @@ export function useCandidatoImagemActions(sessionToken: string | null) {
     revogar,
     corrigirSelecao,
     solicitarReaquisicao,
+    cancelarReaquisicao,
   };
 }

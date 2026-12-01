@@ -1150,6 +1150,7 @@ export const IMAGENS_PRODUTO_ERRO_GENERICO_MESSAGE =
 // Trello #64 — review states, approvals audit and administrator corrections.
 export const IMAGENS_PRODUTO_ABA_REVISAO_LABEL = "Revisão";
 export const IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL = "Aprovações";
+export const IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL = "Nova aquisição";
 export const IMAGENS_PRODUTO_ESTADO_FILTRO_LABEL = "Situação dos produtos";
 export const IMAGENS_PRODUTO_ESTADO_LABELS = {
   pronta: "Prontos para revisão",
@@ -1206,6 +1207,35 @@ export const IMAGENS_PRODUTO_REAQUISICAO_MOTIVO_LABEL = "Motivo (obrigatório)";
 export const IMAGENS_PRODUTO_REAQUISICAO_CONFIRMAR_LABEL = "Solicitar";
 export const IMAGENS_PRODUTO_REAQUISICAO_OK_MESSAGE =
   "Nova aquisição solicitada. O novo resultado aparecerá na revisão.";
+
+export const IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_TITLE = "Novas aquisições solicitadas";
+export const IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_AJUDA =
+  "Aguardando a próxima execução. Cancele se o pedido não for mais necessário.";
+export const IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_VAZIO_MESSAGE =
+  "Nenhuma nova aquisição aguardando.";
+export const IMAGENS_PRODUTO_REJEITADAS_TITLE = "Rejeitadas";
+export const IMAGENS_PRODUTO_REJEITADAS_AJUDA =
+  "Produtos cuja última decisão foi a rejeição. Você pode pedir uma nova aquisição das imagens.";
+export const IMAGENS_PRODUTO_REJEITADAS_VAZIO_MESSAGE = "Nenhuma rejeição para rever.";
+export const IMAGENS_PRODUTO_REAQUISICOES_ERRO_MESSAGE =
+  "Não foi possível carregar as novas aquisições. Tente novamente.";
+export const IMAGENS_PRODUTO_REJEITADO_POR_PREFIX = "Rejeitado por";
+export const IMAGENS_PRODUTO_SOLICITADO_POR_PREFIX = "Solicitado por";
+export const IMAGENS_PRODUTO_MOTIVO_PREFIX = "Motivo:";
+export const IMAGENS_PRODUTO_REAQUISICAO_REJEITADA_DESCRICAO =
+  "As imagens serão buscadas novamente no site da Lacoste na próxima execução. A rejeição continua no histórico. O novo resultado exigirá aprovação humana.";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_LABEL = "Cancelar solicitação";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_TITLE = "Cancelar esta nova aquisição?";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_DESCRICAO =
+  "O pedido deixa de ser atendido pela próxima execução. O pedido e o cancelamento ficam no histórico, com seu nome e o motivo.";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_MOTIVO_LABEL =
+  "Motivo do cancelamento (obrigatório)";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_CONFIRMAR_LABEL = "Cancelar solicitação";
+export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_OK_MESSAGE = "Solicitação cancelada.";
+export const IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_PENDENTE_MESSAGE =
+  "Esta solicitação já foi atendida ou cancelada. Atualize a lista.";
+export const IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_ENCONTRADA_MESSAGE =
+  "Solicitação não encontrada. Atualize a lista.";
 
 export const IMAGENS_PRODUTO_CORRIGIR_LABEL = "Corrigir seleção";
 export const IMAGENS_PRODUTO_CORRIGIR_TITLE = "Corrigir a seleção destas imagens?";
@@ -1280,6 +1310,7 @@ export const IMAGENS_PRODUTO_HISTORICO_TIPOS: Readonly<Record<string, string>> =
   revogacao: "Publicação revogada",
   correcao_selecao: "Correção solicitada",
   reaquisicao: "Nova aquisição solicitada",
+  cancelamento_reaquisicao: "Nova aquisição cancelada",
 };
 export const IMAGENS_PRODUTO_CORRECAO_EM_ANDAMENTO_MESSAGE =
   "Já existe uma revisão ou nova aquisição em andamento para esta cor.";

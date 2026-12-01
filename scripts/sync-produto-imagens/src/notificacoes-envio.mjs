@@ -5,13 +5,16 @@
 // Transports (NOTIFICACAO_TRANSPORTE):
 //   mock (default)  writes each e-mail as JSON to NOTIFICACAO_MOCK_DIR
 //                   (%LOCALAPPDATA%\PortalBenvisi\notificacoes-mock); sends nothing
-//   desativado      records nothing and sends nothing (state still updated)
-// No real e-mail provider is wired yet (see README: options to choose).
+//   desativado      records nothing and sends nothing
+//   graph           Microsoft Graph sendMail (src/email-graph.mjs)
+// The deduplication state of the simulated transports (mock, desativado) lives
+// in its own file, so a mock run can never suppress a later real notification.
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { criarTransporteGraph } from "./email-graph.mjs";
 import {
   DESTINATARIO_PADRAO,
   estadoVazio,
@@ -23,8 +26,15 @@ import {
 
 const pastaBase = (env) => path.join(env.LOCALAPPDATA || os.tmpdir(), "PortalBenvisi");
 
-export function caminhoEstado(env = process.env) {
-  return env.NOTIFICACAO_ESTADO_FILE || path.join(pastaBase(env), "notificacoes-estado.json");
+const SIMULADOS = new Set(["mock", "desativado"]);
+
+export const tipoTransporte = (env = process.env) =>
+  (env.NOTIFICACAO_TRANSPORTE || "mock").trim().toLowerCase();
+
+/** State file for a transport; simulated transports get a separate file. */
+export function caminhoEstado(env = process.env, tipo = tipoTransporte(env)) {
+  const base = env.NOTIFICACAO_ESTADO_FILE || path.join(pastaBase(env), "notificacoes-estado.json");
+  return SIMULADOS.has(tipo) ? base.replace(/(\.json)?$/i, ".simulado.json") : base;
 }
 
 export function lerEstado(file) {
@@ -45,7 +55,8 @@ export function gravarEstado(file, estado) {
 }
 
 export function criarTransporte(env = process.env) {
-  const tipo = (env.NOTIFICACAO_TRANSPORTE || "mock").trim().toLowerCase();
+  const tipo = tipoTransporte(env);
+  if (tipo === "graph") return criarTransporteGraph(env);
   if (tipo === "mock") {
     const dir = env.NOTIFICACAO_MOCK_DIR || path.join(pastaBase(env), "notificacoes-mock");
     return {
@@ -64,21 +75,24 @@ export function criarTransporte(env = process.env) {
     tipo,
     destino: null,
     enviar: async () => {
-      throw new Error(`transporte de e-mail não suportado: ${tipo} (use mock ou desativado)`);
+      throw new Error(
+        `transporte de e-mail não suportado: ${tipo} (use mock, desativado ou graph)`,
+      );
     },
   };
 }
 
 /**
  * Plans, sends and records the exception e-mail for one pipeline summary.
- * @returns {{estado: "nada"|"suprimida"|"limite_diario"|"enviada"|"falha", ...}}
+ * @returns {{estado: "nada"|"suprimida"|"limite_diario"|"enviada"|"incerta"|"falha", ...}}
  */
 export async function notificarResumo(resumo, opts = {}) {
   const env = opts.env ?? process.env;
   const log = opts.log ?? (() => {});
   const agora = opts.agora ?? Date.now();
   try {
-    const file = opts.estadoFile ?? caminhoEstado(env);
+    const transporte = opts.transporte ?? criarTransporte(env);
+    const file = opts.estadoFile ?? caminhoEstado(env, transporte.tipo);
     const plano = planejarEnvio(resumo, lerEstado(file), agora);
 
     if (plano.enviar.length === 0) {
@@ -97,13 +111,19 @@ export async function notificarResumo(resumo, opts = {}) {
       logs: opts.logs,
       env,
     });
-    const transporte = opts.transporte ?? criarTransporte(env);
     try {
       await transporte.enviar(email);
     } catch (e) {
+      const erro = ocultarSegredos(e?.message ?? e, env).slice(0, 300);
+      if (e?.resultadoIncerto) {
+        // The request may have been processed: recorded as sent so the next run
+        // does not duplicate it (the 24 h reminder covers a genuinely lost one).
+        gravarEstado(file, registrarEnvio(plano.estado, plano.enviar, agora));
+        log(`notificação com resultado incerto (${transporte.tipo}): ${erro}`);
+        return { estado: "incerta", erro, assunto: email.assunto };
+      }
       // Not recorded as sent: the next run tries again (within the daily cap).
       gravarEstado(file, plano.estado);
-      const erro = ocultarSegredos(e?.message ?? e, env).slice(0, 300);
       log(`FALHA ao enviar notificação (${transporte.tipo}): ${erro}`);
       return { estado: "falha", erro, assunto: email.assunto };
     }

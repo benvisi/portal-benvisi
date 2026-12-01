@@ -4,7 +4,7 @@
 //   cd supabase/tests/harness; npm run mutantes
 //
 // A mutant is applied to EVERY listed migration that contains the snippet
-// (20261201_002 redefines functions of 20261201_001), each in its original
+// (20261201_002 redefines functions of 20261201_001, 20261201_004 those of 002), each in its original
 // position in the migration order.
 
 import fs from "node:fs";
@@ -14,8 +14,13 @@ import { REPO, criarBanco, semMetaComandos } from "./db.mjs";
 const MIGRACOES = [
   "20261201_001_add_produto_imagem_aprovacao_automatica.sql",
   "20261201_002_add_produto_imagem_correcao_admin.sql",
+  "20261201_004_add_cancelamento_reaquisicao_imagem.sql",
 ];
-const TESTES = ["produto_imagem_aprovacao_automatica.sql", "produto_imagem_correcao_admin.sql"];
+const TESTES = [
+  "produto_imagem_aprovacao_automatica.sql",
+  "produto_imagem_correcao_admin.sql",
+  "produto_imagem_cancelamento_reaquisicao.sql",
+];
 const MARKER = "ALL_TESTS_PASSED_ROLLBACK";
 
 const ler = (...p) => fs.readFileSync(path.join(REPO, ...p), "utf8");
@@ -85,8 +90,33 @@ const MUTANTES = {
     "  if v_c.status = 'pendente' then\n    if false and v_c.pontuacao_tentativa_id is not null",
   ],
   "reacquisition not offered to the worker": [
-    "                 and not exists (select 1 from public.produto_imagem_candidatos c\n                                  where c.evento_origem_id = e.id)) r",
-    "                 and false) r",
+    "                 and not exists (select 1 from public.produto_imagem_candidatos c\n                                  where c.evento_origem_id = e.id)\n                 and not exists",
+    "                 and false\n                 and not exists",
+  ],
+  // 20261201_004 (cancelling a reacquisition request, rejected candidates)
+  "cancellation open to image managers": [
+    "  v_admin := public.produto_imagens_exigir_corretor(p_session_token);\n  v_motivo := public.produto_imagem_motivo(p_motivo);\n\n  select * into v_e",
+    "  v_admin := public.produto_imagens_exigir_gestor(p_session_token);\n  v_motivo := public.produto_imagem_motivo(p_motivo);\n\n  select * into v_e",
+  ],
+  "cancelled request still outstanding": [
+    "     and not exists (select 1 from public.produto_imagem_eventos_admin x where x.cancela_evento_id = e.id)\n   order by e.criado_em desc",
+    "     and true\n   order by e.criado_em desc",
+  ],
+  "cancelled request still offered to the worker": [
+    "                 and not exists (select 1 from public.produto_imagem_eventos_admin x\n                                  where x.cancela_evento_id = e.id)) r",
+    "                 and true) r",
+  ],
+  "fulfilled request can be cancelled": [
+    "  if exists (select 1 from public.produto_imagem_candidatos c where c.evento_origem_id = v_e.id)\n     or exists",
+    "  if false\n     or exists",
+  ],
+  "request can be cancelled twice": [
+    "     or exists (select 1 from public.produto_imagem_eventos_admin x where x.cancela_evento_id = v_e.id) then",
+    "     then",
+  ],
+  "rejected list includes superseded candidates": [
+    "     and public.produto_imagem_candidato_mais_recente(c.id)\n     and public.produto_imagem_reaquisicao_pendente",
+    "     and public.produto_imagem_reaquisicao_pendente",
   ],
   "event log editable": [
     "  before update or delete on public.produto_imagem_eventos_admin\n  for each row",
