@@ -7,6 +7,7 @@ Status:
 - **Slice 2 (search-term suggestions):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1B).
 - **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
 - **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
+- **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
 
 The only business write is search-term suggestions (§1B).
 
@@ -406,6 +407,44 @@ Elsewhere in `dados`:
 ```
 
 **What the data cannot show (needs new capture).** Checklist ticks are self-attested. Recorded data cannot prove the actions actually happened, cannot give per-item timing, and cannot cross-check against external systems.
+
+---
+
+## 1E. Operations: Escala, attendance, Lista da Vez, Limpeza, Organização (Slice 5)
+
+Migration: `20261201_201_add_rene_operacoes.sql`. All endpoints are read-only.
+
+**Same logic as the Portal.** Escala and Lista da Vez use the same internal functions as the Portal (`escala_periodo_dados`, `lista_vez_estado_dados`). The employee RPCs were refactored to call them, with behaviour verified identical. Organização uses the existing internal `estoque_organizacao_linhas_semana`.
+
+**Privacy.** Apelido only. Never returned: legal names, employee ids, atendimento ids, who performed administrative actions, and Limpeza conflict free text.
+
+| Endpoint | Scope | Parameters | Returns |
+|---|---|---|---|
+| `rene_escala` | `escala` | `p_data_inicio`, `p_data_fim` (≤ 31 days; may extend up to 62 days ahead) | One row per day per employee: `data`, `vendedor`, `secao`, `hora_inicio`, `hora_fim`, `feriado`. Ordered by day, then apelido. Also `meses_publicados`. |
+| `rene_presenca` | `escala` | `p_data_inicio`, `p_data_fim` (≤ 31 days, not in the future) | "Iniciar atividades" check-ins per employee per day: `primeiro_registro_em`, `ultimo_registro_em`, `registros`. |
+| `rene_lista_vez` | `operacoes` | `p_data` (default today, up to 366 days back) | `estado_atual` (today only, Portal rules): `vendedor`, `status` (`disponivel`/`em_atendimento`/`finalizando`), `ordem`, `em_atendimento_desde`. Also `eventos` of the day: `em`, `vendedor`, `tipo`, without the actor. |
+| `rene_limpeza` | `operacoes` | `p_data_inicio`, `p_data_fim` (≤ 62 days; up to 31 days ahead) | Assignments (`data`, `turno`, `tarefa`, `vendedor`, `origem`, `status`, `bloqueada`, `atrasada`, `requer_atencao`, `concluido_por`, `concluido_em`), plus a `resumo` and the count of open sync failures. |
+| `rene_organizacao` | `operacoes` | `p_semana_inicio` (a **Sunday**, from 371 days back to 7 days ahead) | Per shelf unit: `estante`, `vendedor`, `prateleiras_concluidas` of 5, `concluida`, `concluido_por`, `concluido_em`. Plus a `resumo` and open sync failures. |
+| `rene_operacoes_controles` | `operacoes` | none | A health overview for today: inventory freshness; whether the current and next month's Escala are published; Lista da Vez counts; check-ins today; Limpeza today and items needing attention (last 30 days); checklist policy and open deferrals; open sync failures (Limpeza, Organização). |
+
+Rules carried over from the Portal:
+
+- **Escala:** René sees the **Gestão group** (approved). Gestão members' shift hours stay withheld exactly as in the Portal. Observador and Assistente never appear. `secao` values: shift sections, `folga`, `ferias`, `feriado`, `a_confirmar`.
+- **Limpeza:** `requer_atencao` mirrors the Portal's management view: a conflict, no candidate, blocked, or (`atrasada`) still pending on a past day.
+
+```json
+// rene_limpeza { "p_data_inicio": "2026-11-30", "p_data_fim": "2026-12-01" }
+{ "ok": true,
+  "dados": { "data_inicio": "2026-11-30", "data_fim": "2026-12-01",
+    "resumo": { "total": 4, "concluidas": 1, "pendentes": 1, "atrasadas": 1, "conflitos": 1, "sem_candidato": 1, "requer_atencao": 3 },
+    "itens": [ { "data": "2026-11-30", "turno": "manha", "tarefa": "varrer", "vendedor": "Ana", "origem": "automatica",
+                 "status": "pendente", "bloqueada": false, "atrasada": true, "requer_atencao": true,
+                 "concluido_por": null, "concluido_em": null }, "…" ],
+    "falhas_sincronizacao_abertas": 0 },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+```
+
+Open decision D5.1: Escala `ferias` and `folga` are exposed as scheduling categories, because the Escala holds no medical or other sensitive absence reasons today. If a reason for days off is ever recorded, it must stay excluded. Open decision D5.2: "operational controls" was interpreted as the health overview above.
 
 ---
 
