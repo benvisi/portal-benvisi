@@ -10,6 +10,7 @@ Status:
 - **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
 - **Slice 6 (packaging and training):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1F).
 - **Consolidated regression across all 19 endpoints:** PASS on QA (2026-12-01). The manual package (three SQL Editor executions) is `scripts/rene-api/qa/rene_api_qa_package.md`.
+- **End-to-end demo dataset:** prepared, not applied; its plan and expected results are in `docs/api/rene-e2e-qa-dataset.md`.
 
 ### Endpoint inventory
 
