@@ -4,7 +4,10 @@ Status: **Slice 0 (foundation) — QA only.** Only `rene_status` exists. No busi
 
 René is an external AI management assistant running on a Linux machine outside our infrastructure. It calls Portal Benvisi through Supabase PostgREST using a dedicated machine identity and a revocable API credential.
 
-Migration: `supabase/migrations/20261127_101_add_api_maquina_foundation.sql` (depends on `20261127_001_add_observador_role.sql`, Card #48).
+Migrations:
+
+- `supabase/migrations/20261127_101_add_api_maquina_foundation.sql` depends on `20261127_001_add_observador_role.sql` (Card #48, released 2026-11-30). Its base definitions (`funcionarios_cargo_check`, `list_active_employees`) were verified equal to Production on 2026-11-30.
+- `supabase/migrations/20261130_201_exclude_assistente_from_escala_periodo.sql` must sort after `20261130_101` (Card #48's Escala exclusion), whose body it extends. That body was verified equal to Production on 2026-11-30.
 
 ---
 
@@ -79,6 +82,7 @@ Scope `status`. No parameters. Response `dados`:
 **Identity.** René is a `funcionarios` row with `cargo = 'Assistente'`. A real row is needed because future attributed writes (search-term suggestions) have foreign keys to `funcionarios`. Database guarantees:
 
 - **Login:** excluded from `list_active_employees`, and from `list_observadores` by cargo.
+- **Store-wide Escala:** excluded from `get_escala_periodo` (`20261130_201`). That function cross-joins every active `funcionarios` row, so without the predicate René would appear to every employee as "A confirmar". A full scan of function bodies (2026-11-30) found no other employee-facing listing of all active `funcionarios` that lacks a filter excluding René: the others require an Escala sheet name, Escala entries, assignment rows, a Linx seller code or `cargo = 'Vendedor'`.
 - **PIN:** `token_pin` can never be a valid 4-digit PIN (enforced by a check constraint), so `verify_pin` cannot succeed.
 - **Sessions:** a trigger on `sessoes_funcionario` blocks session issuance, so no employee session can exist even if `verify_pin` were bypassed.
 - **No human attributes:** no Escala sheet name, Linx seller code, Gestão membership, moderation permissions or personal data (check constraint).

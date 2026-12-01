@@ -1,4 +1,5 @@
 -- Post-apply verification for 20261127_101_add_api_maquina_foundation.sql
+-- and 20261130_201_exclude_assistente_from_escala_periodo.sql
 -- (Portal Benvisi API — Slice 0). Run manually AFTER the migration, as the
 -- postgres role in the QA SQL editor. Everything runs in one transaction that
 -- is rolled back. Only fictional employees and fictional credentials are
@@ -167,6 +168,14 @@ begin
   select session_token into v_sess from public.verify_pin(v_vend, '1234') where success;
   assert v_sess is not null, 'B6 Vendedor login failed';
   assert (select cargo from public.get_valid_employee_session_context(v_sess)) = 'Vendedor', 'B6 Vendedor session context';
+
+  -- B7. Store-wide Escala (cross-joins every active funcionario): the
+  -- fictional Vendedor appears, René and Observadores never do
+  -- (20261130_201 / 20261130_101).
+  assert exists (select 1 from public.get_escala_periodo(v_sess, current_date, current_date + 6) where id_funcionario = v_vend), 'B7 Vendedor missing from Escala';
+  assert not exists (select 1 from public.get_escala_periodo(v_sess, current_date, current_date + 6) where id_funcionario = v_rene), 'B7 René listed on Escala';
+  assert not exists (select 1 from public.get_escala_periodo(v_sess, current_date, current_date + 6) e
+                     join public.funcionarios f on f.id = e.id_funcionario where f.cargo = 'Observador'), 'B7 Observador listed on Escala';
   assert pg_temp.erro_de(format('update public.funcionarios set cargo = ''Assistente'' where id = %L', v_vend)) = 'CARGO_ASSISTENTE_IMUTAVEL', 'B6 human became Assistente';
 
   select session_token into v_sess from public.verify_pin(v_obs, '5678') where success;
@@ -232,10 +241,16 @@ begin
 
   -- Failures are aggregated counters and never audit rows.
   assert (select count(*) from public.api_auditoria) = v_n, 'D3 auth failures wrote audit rows';
+  -- Scoped to this transaction's minute window: committed counters from
+  -- earlier runs (e.g. the HTTP suite) may exist in other windows.
   assert (select contagem from public.api_falhas_autenticacao
-          where motivo = 'credencial_desconhecida' and id_credencial is null and endpoint = 'status') = 25, 'D3 unknown not aggregated';
-  assert (select count(*) from public.api_falhas_autenticacao where motivo = 'credencial_desconhecida') = 1, 'D3 one row per window';
-  assert (select contagem from public.api_falhas_autenticacao where motivo = 'formato_invalido' and id_credencial is null) = 5, 'D3 format failures';
+          where motivo = 'credencial_desconhecida' and id_credencial is null and endpoint = 'status'
+            and janela_inicio = date_trunc('minute', now())) = 25, 'D3 unknown not aggregated';
+  assert (select count(*) from public.api_falhas_autenticacao
+          where motivo = 'credencial_desconhecida' and janela_inicio = date_trunc('minute', now())) = 1, 'D3 one row per window';
+  assert (select contagem from public.api_falhas_autenticacao
+          where motivo = 'formato_invalido' and id_credencial is null
+            and janela_inicio = date_trunc('minute', now())) = 5, 'D3 format failures';
   assert (select sum(contagem) from public.api_falhas_autenticacao) = v_m + 30, 'D3 failure total';
   assert not exists (select 1 from public.api_falhas_autenticacao f where f::text like '%' || repeat('E', 43) || '%'), 'D3 plaintext in failures';
 
