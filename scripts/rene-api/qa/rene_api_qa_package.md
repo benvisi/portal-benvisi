@@ -1,16 +1,14 @@
-# René API: consolidated manual QA package (Slices 0–6)
+# René API: manual QA package (Slices 0–6) — three SQL Editor executions
 
-QA project **`fupdeihsucacsprunljk` only**: Supabase dashboard → QA project → **SQL Editor → New query**.
+QA project **`fupdeihsucacsprunljk` only**: Supabase dashboard → QA project → **SQL Editor → New query**. For each execution:
 
-For each step:
-
-1. Run the PowerShell line.
+1. Run the PowerShell lines.
 2. Paste into the editor.
 3. Press **Run**.
 
-Every step is a single transaction that ends in `ROLLBACK` (or is read-only), so nothing persists. The data is fictional only.
+Nothing persists. Execution 1 and execution 3 are read-only. Execution 2 runs 15 separate transactions that each end in `ROLLBACK`. All data is fictional.
 
-**Never run the files in `supabase/rollback/` directly.** They are the real, committing rollbacks. Run only the rehearsals below.
+**Never run the files in `supabase/rollback/` directly.** They are the real, committing rollbacks.
 
 PowerShell, from any folder:
 
@@ -18,56 +16,84 @@ PowerShell, from any folder:
 $W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-api'
 ```
 
-## Current state (as of 2026-12-01)
+## Current state (2026-12-01)
 
-- **Migrations applied to QA, in order:** `20261127_101` → `20261130_201` → `20261130_301` → `20261130_401` → `20261130_501` → `20261201_101` → `20261201_201` → `20261201_301`. Nothing is pending.
-- **Already run via MCP 2026-11-30 / 12-01, all PASS:**
-  - Slice 2–6 suites (48, 52, 32, 55 and 25 assertion statements)
-  - consolidated regression
-  - final post-check (27/27)
-- **Earlier manual runs, PASS:** Slice 0 and Slice 1 suites and the Slice 0/1 rollback rehearsals (before Slices 2–6 existed).
-- **Pending:** the rollback rehearsals for Slices 2–6 and the full-chain rehearsal; MCP declined destructive DDL. The Slice 0 and Slice 1 suites have not been re-run since Slices 2–6 were added.
+- **Migrations applied to QA, in order:** `20261127_101` → `20261130_201` → `20261130_301` → `20261130_401` (including the D2.1 correction, re-applied 2026-12-01) → `20261130_501` → `20261201_101` → `20261201_201` → `20261201_301`. Nothing is pending.
+- **Already PASS via MCP:**
+  - the Slice 2–6 suites;
+  - the Slice 2 suite re-run after D2.1 (60 assertion statements);
+  - the consolidated regression;
+  - the post-check against the new baseline (27/27, 314 objects, fingerprint `58ffbe27…`).
+- **Outstanding** (MCP declines destructive DDL):
+  - the rollback rehearsals for Slices 2–6;
+  - the full-chain rehearsal;
+  - re-runs of the Slice 0 and Slice 1 suites since Slices 2–6 were added.
 
-## Ordered steps
+## The three executions
 
-**Stop condition for every step:** any `ERROR` stops the package. Record the step and the assertion id (for example `B3 …`), do not continue to later steps, and report it. Each step's expected success result is **"Success. No rows returned"**, except steps 0 and 13 (result rows).
+| # | What | PowerShell | Expected result | Stop condition |
+|---|---|---|---|---|
+| 1 | **Baseline pre-check** (read-only) | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" \| Set-Clipboard` | 28 rows: **27 PASS + 1 INFO** | Any `FAIL`: stop. QA changed since 2026-12-01; report the failing rows. |
+| 2 | **All suites and rollback rehearsals** (15 steps, one execution) | `python -I "$W\scripts\rene-api\qa\build_qa_runner.py" --check`<br>then<br>`Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\rene_api_qa_runner.sql" \| Set-Clipboard` | **One row:** `resultado = PASS`, `etapas = 15` | `--check` prints `STALE`: do not run. Any `ERROR`: stop; record the `[QA-Snn …]` tag and the assertion id. |
+| 3 | **Final integrity post-check** (read-only, same file as 1) | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" \| Set-Clipboard` | **27 PASS + 1 INFO**, identical to execution 1 | Any `FAIL`: report. Something persisted or the schema changed. |
 
-| # | What | PowerShell | Expected |
-|---|---|---|---|
-| 0 | Pre-check (read-only) | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" \| Set-Clipboard` | 27 PASS + 1 INFO. **Any FAIL: stop**; QA changed since the overnight run. |
-| 1 | Slice 0 suite (regression) | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_maquina_foundation.sql" \| Set-Clipboard` | Success |
-| 2 | Slice 1 suite (regression) | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_catalogo.sql" \| Set-Clipboard` | Success |
-| 3 | Slice 2 suite | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_termos_busca.sql" \| Set-Clipboard` | Success |
-| 4 | Slice 3 suite | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_vendas_desempenho.sql" \| Set-Clipboard` | Success |
-| 5 | Slice 4 suite | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_checklist.sql" \| Set-Clipboard` | Success |
-| 6 | Slice 5 suite | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_operacoes.sql" \| Set-Clipboard` | Success |
-| 7 | Slice 6 suite | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_embalagens_treinamentos.sql" \| Set-Clipboard` | Success |
-| 8 | Consolidated regression (all 19 endpoints) | `Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_regressao_consolidada.sql" \| Set-Clipboard` | Success |
-| 9 | Slice 6 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice6_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 10 | Slice 5 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice5_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 11a | Slice 4 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice4_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 11b | Slice 3 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice3_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 11c | Slice 2 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice2_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 11d | Slice 1 rollback rehearsal | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\slice1_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 12 | **Full-chain rollback rehearsal**: all rollbacks 6 → 0 in one transaction, asserting a return to the exact pre-René Production state (hash-checked) | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\full_chain_rollback_rehearsal.sql" \| Set-Clipboard` | Success |
-| 13 | Final post-check (read-only), same file as step 0 | `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" \| Set-Clipboard` | 27 PASS + 1 INFO, identical to step 0. Proves no residual data, no active credential and no schema change. |
+The editor may warn about destructive operations in execution 2. Confirm: every step inside ends in `ROLLBACK`.
 
-`scripts/rene-api/qa/slice0_rollback_rehearsal.sql` is valid **only** after every later slice has been rolled back. Its coverage is included in step 12.
+### Execution 2: steps in order
 
-The editor may warn about destructive operations in steps 9–12. Confirm: every script ends in `ROLLBACK`.
+The runner is generated from the step files by `build_qa_runner.py` and is never edited by hand.
+
+| Tag | Step | Source |
+|---|---|---|
+| S01 | Slice 0 suite (regression) | `supabase/tests/api_maquina_foundation.sql` |
+| S02 | Slice 1 suite (regression) | `supabase/tests/api_catalogo.sql` |
+| S03 | Slice 2 suite (includes D2.1) | `supabase/tests/api_termos_busca.sql` |
+| S04 | Slice 3 suite | `supabase/tests/api_vendas_desempenho.sql` |
+| S05 | Slice 4 suite | `supabase/tests/api_checklist.sql` |
+| S06 | Slice 5 suite | `supabase/tests/api_operacoes.sql` |
+| S07 | Slice 6 suite | `supabase/tests/api_embalagens_treinamentos.sql` |
+| S08 | Consolidated regression (all 19 endpoints) | `supabase/tests/api_regressao_consolidada.sql` |
+| S09–S14 | Rollback rehearsals, Slice 6 → Slice 1 | `scripts/rene-api/qa/slice{6..1}_rollback_rehearsal.sql` |
+| S15 | Full-chain rollback rehearsal (6 → 0, hash-checked return to the pre-René Production state) | `scripts/rene-api/qa/full_chain_rollback_rehearsal.sql` |
+
+`slice0_rollback_rehearsal.sql` is valid only after every later slice has been rolled back. Its coverage is inside S15.
+
+### Why consolidating is safe here (evaluated 2026-12-01)
+
+| Requirement | How it is preserved |
+|---|---|
+| **Full assertion coverage** | Every step file is included verbatim. The build proves that removing the inserted tags reproduces each source byte for byte, and that every one of the 490 `ASSERT`s (plus 10 `raise exception` messages) received a tag. Function bodies are never touched, because rehearsals hash-check the restored originals. |
+| **Transaction isolation** | Each step keeps its own `begin … rollback`. Steps are **not** merged into one transaction, because several reuse the same test credential identifiers and expect empty audit counts. No step changes session-level settings; each starts with a clean slate. |
+| **Dependency order** | Suites first (S01–S08), then rehearsals from the newest slice to the oldest (S09–S14), then the full chain (S15). Each rehearsal rolls back, so later steps see the fully migrated schema. |
+| **Fail-fast** | PostgreSQL aborts the rest of a multi-statement script at the first error. This was verified on QA on 2026-12-01: a probe script's second step failed, and its third step and final `select` never ran. No transaction was left open (0 sessions idle in transaction). The final `PASS` row exists only if all 15 steps finished. |
+| **Diagnostic clarity** | 17 assertion messages are shared between files (for example `C1`, `B1 keys`, `REHEARSAL_QA_ONLY`). In the runner, every assertion and raise message is prefixed with its step, for example `[QA-S03 api_termos_busca] B3 unknown produto`. |
+| **Stale-runner risk** | `build_qa_runner.py --check` refuses a runner that does not match its sources. Each step's source sha256 is listed in the runner header. |
+
+**Residual risk.** The 216 KB combined runner has not been executed end to end; MCP declines destructive DDL. All 15 steps have run individually: S03–S08 via MCP, and S01, S02 and the earlier rehearsals manually. Fail-fast behaviour was probed on QA. If the SQL Editor rejects the size or times out (the `postgres` role has no statement timeout), use the fallback below. That is not a test failure.
+
+### Fallback: individual steps (diagnosis or an editor limit)
+
+Run the same 15 files one at a time, in the order in the table above. Each one's expected result is "Success. No rows returned". Use one PowerShell line per file, for example:
+
+```powershell
+Get-Content -Raw -Encoding UTF8 "$W\supabase\tests\api_termos_busca.sql" | Set-Clipboard
+```
+
+After a failure in execution 2, re-run only the failed step's file to read its error in isolation. The step tag names the file.
 
 ## What the package proves
 
 | Area | Where |
 |---|---|
-| Authentication: no, malformed, unknown, expired, revoked or cross-environment credential; deactivated identity | Slice 0 suite (step 1); consolidated (step 8) on every endpoint |
-| Authorization: explicit scopes per endpoint, scope-denial auditing | Each slice suite; consolidated (step 8) |
-| Field exposure: response key allowlists; no legal names, ids, actors, customer or employee free text, credentials | Each slice suite; consolidated secret-field scan (step 8) |
-| Rate limits (atomic, per minute and per Manaus day) | Slice 0 (step 1); consolidated (step 8); HTTP 80-request concurrency burst (2026-11-27) |
-| Audit integrity: allowlisted parameters, truncation, bounded growth, no plaintext | Slice 0 and each slice suite; consolidated (step 8) |
-| Operational exclusions: René has no login or session, is in no selector, is not on the Escala or in any operational table; Observador unchanged | Slice 0 (step 1); Slice 5 (step 6); consolidated (step 8) |
-| Existing employee functionality: the 6 refactored RPCs are identical to verbatim pre-refactor copies, and keep their contracts | Slice 1 (step 2), Slice 5 (step 6), consolidated (step 8) |
-| Reversibility | Steps 9–12 |
+| Authentication: no, malformed, unknown, expired, revoked or cross-environment credential; deactivated identity | S01; S08 on every endpoint |
+| Authorization: explicit scopes per endpoint, scope-denial auditing | Each slice suite; S08 |
+| Field exposure: response key allowlists; no legal names, ids, actors, customer or employee free text, or credentials | Each slice suite; S08 secret-field scan |
+| Rate limits (atomic, per minute and per Manaus day) | S01; S08; HTTP 80-request concurrency burst (2026-11-27) |
+| Audit integrity: allowlisted parameters, truncation, bounded growth, no plaintext | S01 and each slice suite; S08 |
+| D2.1: known out-of-stock references accepted, unknown references rejected, employee path unchanged | S03 section I |
+| Operational exclusions: René has no login or session, is in no selector, is not on the Escala or in any operational table; Observador unchanged | S01; S06; S08 |
+| Existing employee functionality: the 6 refactored RPCs are identical to verbatim pre-refactor copies and keep their contracts | S02, S06, S08 |
+| Reversibility | S09–S15 |
 
 ## Migration order and dependencies (for any future environment)
 
@@ -83,3 +109,7 @@ The editor may warn about destructive operations in steps 9–12. Confirm: every
 | 8 | `20261201_301_add_rene_embalagens_treinamentos` | 1, 5 |
 
 Production has none of these. Applying them to Production is a separate, explicitly approved release step, gated on the privacy prerequisites in `docs/api/rene-api.md` §6.
+
+## Next, separately: end-to-end demo dataset
+
+The fictional dataset for René's first end-to-end session is **not** part of this package. Its plan, expected results and procedure are in `docs/api/rene-e2e-qa-dataset.md`. Run it only after executions 1–3 pass.
