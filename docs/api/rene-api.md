@@ -6,6 +6,7 @@ Status:
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
 - **Slice 2 (search-term suggestions):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1B).
 - **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
+- **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
 
 The only business write is search-term suggestions (§1B).
 
@@ -347,6 +348,64 @@ Anything else returns `PARAMETRO_INVALIDO`.
                 { "vendedor": "Total da loja", "tipo": "total", "…": "…" } ] },
   "meta": { "gerado_em": "…", "versao_api": 1, "vendas_atualizado_em": "…" } }
 ```
+
+---
+
+## 1D. Post-atendimento checklist compliance (Slice 4)
+
+Scope **`checklist`**. Migration: `20261201_101_add_rene_checklist.sql`. Read-only.
+
+As approved, there is **no single compliance percentage**. Instead there are complementary metrics, all derived from recorded data only.
+
+### `rene_checklist_conformidade`
+
+Parameters: `p_data_inicio`, `p_data_fim` (Manaus dates, at most 366 days, not in the future).
+
+Every **concluded** atendimento in the window (Manaus date of conclusion, responsible employee) falls into exactly one category:
+
+| Category | Recorded evidence |
+|---|---|
+| `concluido_no_fechamento` | Checklist completed and validated at close by the responsible employee. Rows from before the actor was recorded (2026-09-24) count as self-completed. |
+| `concluido_pela_gestao` | Completed and validated at close by a manager on the employee's behalf. |
+| `excecao_gestao_sem_validacao` | Closed by a manager **without** validating the items (`checklist_validado = false`). |
+| `adiado_resolvido_no_fechamento` | Deferred ("Farei depois"), later resolved by a checklist at the close of another atendimento. |
+| `adiado_resolvido_avulso` | Deferred, later resolved by a standalone checklist. |
+| `adiado_pendente` | Deferred and still pending. |
+| `dispensado_verificacao_periodica` | Sampled as **not mandatory** under "Verificação periódica", and no checklist recorded. |
+| `sem_registro` | None of the above: no checklist, deferral or exemption is recorded (for example, history from before the checklist existed). |
+
+Complementary metrics in `dados.loja`:
+
+- `verificacao_periodica`: counts per sampling reason (`sorteio`, `gap_maximo`, `pos_obrigatorio`, `nao_selecionado`).
+- `adiamentos_resolvidos`: number resolved, plus median and maximum hours from deferral to resolution.
+- `pendencias_abertas_agora`: deferrals still open now, across all dates, plus the age in hours of the oldest.
+- `checklists_avulsos`: standalone completions in the window.
+
+Elsewhere in `dados`:
+
+- `por_vendedor` (apelido ascending): the same categories per employee, plus open deferrals and standalone completions.
+- `itens_nao_confirmados_em_excecoes`: the checklist items (version, code, title) that managers left unconfirmed in management exceptions.
+- `politica_atual` and `mudancas_politica`: the current policy and the policy changes in the window, without who made them.
+
+```json
+{ "ok": true,
+  "dados": { "data_inicio": "2026-11-30", "data_fim": "2026-11-30", "politica_atual": "defer_allowed",
+    "mudancas_politica": [ { "em": "…", "anterior": "required", "nova": "periodic_verification" } ],
+    "loja": { "atendimentos_concluidos": 10,
+      "categorias": { "concluido_no_fechamento": 3, "concluido_pela_gestao": 1, "excecao_gestao_sem_validacao": 1,
+                      "adiado_resolvido_no_fechamento": 1, "adiado_resolvido_avulso": 1, "adiado_pendente": 1,
+                      "dispensado_verificacao_periodica": 1, "sem_registro": 1 },
+      "verificacao_periodica": { "sorteio": 1, "gap_maximo": 0, "pos_obrigatorio": 0, "nao_selecionado": 1 },
+      "adiamentos_resolvidos": { "quantidade": 2, "horas_mediana": 4.0, "horas_maximo": 5.0 },
+      "pendencias_abertas_agora": { "quantidade": 1, "horas_mais_antiga": 9.5 },
+      "checklists_avulsos": 1 },
+    "por_vendedor": [ { "vendedor": "Ana", "atendimentos_concluidos": 5, "categorias": { "…": 0 },
+                        "pendencias_abertas_agora": 0, "checklists_avulsos": 0 } ],
+    "itens_nao_confirmados_em_excecoes": [ { "versao": 2, "codigo": "verificar_loja", "titulo": "…", "quantidade": 1 } ] },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+```
+
+**What the data cannot show (needs new capture).** Checklist ticks are self-attested. Recorded data cannot prove the actions actually happened, cannot give per-item timing, and cannot cross-check against external systems.
 
 ---
 
