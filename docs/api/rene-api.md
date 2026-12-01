@@ -1,6 +1,11 @@
 # Portal Benvisi API — René
 
-Status: **Slice 0 (foundation) — CLOSED 2026-11-30, QA only** (verification record in §8). Only `rene_status` exists. No business data is exposed and no business write is enabled.
+Status:
+
+- **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
+- **Slice 1 (catalog and inventory, read-only): applied to QA 2026-11-30**, with database verification pending (§8). Endpoints are in §1A.
+
+No business write is enabled.
 
 René is an external AI management assistant running on a Linux machine outside our infrastructure. It calls Portal Benvisi through Supabase PostgREST using a dedicated machine identity and a revocable API credential.
 
@@ -74,6 +79,151 @@ Scope `status`. No parameters. Response `dados`:
   "limites": { "por_minuto": 60, "por_dia": 3000, "usados_minuto": 1, "usados_dia": 1 }
 }
 ```
+
+---
+
+## 1A. Catalog and inventory endpoints (Slice 1)
+
+Scope **`catalogo`**, which a credential must hold explicitly; `status` does not imply it. Migration: `20261130_301_add_rene_catalogo.sql`.
+
+All three endpoints are read-only and audited, and count toward the rate limits. Every successful response includes inventory freshness in `meta`:
+
+```json
+"meta": { "gerado_em": "2026-11-30T14:05:12.481+00:00", "versao_api": 1, "estoque_atualizado_em": "2026-11-30T14:00:31.902+00:00" }
+```
+
+`estoque_atualizado_em` is when the **last successful** inventory sync finished; a partial sync never counts (ADR-022). It is `null` if no sync has ever succeeded.
+
+**Same business logic as the Portal.** Search, stock, colour names, prices, barcode outcomes and image rules come from the same internal functions the employee Consulta de Estoque uses. The employee RPCs were refactored to call those functions too, with behaviour verified identical, so René and employees always see the same answers.
+
+| Topic | Rule |
+|---|---|
+| Price | `preco` is the Linx R3 full/list price per product + colour, in BRL (ADR-024). No promotions or discounts. `null` when the colour has no price; never invented. |
+| Colour names | `cor_nome` / `cor_familia` are the curated PT-BR names. `null` when a colour is not mapped yet; use `cor_codigo` then. |
+| Stock | `quantidade` per size, for the labelled sizes of the product's grade only, exactly as the Portal stock matrix shows it. |
+| Images | Only **published** (active) images. A colour lists images only when it has a primary image, as in the Portal. Paths are relative to the project URL: `GET {RENE_API_URL}{path}`, a public file that needs no headers. |
+| Not exposed | Cost, sync identifiers, raw Linx colour descriptions, unpublished or candidate images, image source URLs, and any employee data (for example who suggested or approved a search term). |
+
+### `rene_catalogo_buscar` — product search
+
+`POST /rest/v1/rpc/rene_catalogo_buscar`
+
+| Parameter | Type | Rule |
+|---|---|---|
+| `p_termo` | string | Required. 2–100 characters after whitespace normalisation. |
+| `p_limite` | integer | Optional, 1–50, default 20. |
+
+Matching and ranking are identical to the Portal search:
+
+1. Exact reference.
+2. Reference prefix (hyphens ignored).
+3. All words (accent-insensitive, stop-words dropped) found in the reference, description, type, line, PT-BR colour names or **approved** search terms. Pending or rejected terms never match.
+
+Ties are ordered by reference. At most 50 matches are considered. `truncado` is `true` when more matches exist than `p_limite`.
+
+```json
+// request body
+{ "p_termo": "polo verde", "p_limite": 2 }
+// response
+{ "ok": true,
+  "dados": {
+    "termo": "polo verde",
+    "itens": [
+      { "produto": "ZZQA-TESTE1", "descricao": "CAMISA POLO FICTICIA QA", "tipo": "POLO", "linha": "MASCULINO",
+        "cores_disponiveis": 3, "unidades_total": 11 }
+    ],
+    "quantidade": 1,
+    "truncado": false },
+  "meta": { "gerado_em": "...", "versao_api": 1, "estoque_atualizado_em": "..." } }
+```
+
+### `rene_catalogo_produto` — stock, colours, sizes, price, images
+
+`POST /rest/v1/rpc/rene_catalogo_produto`
+
+| Parameter | Type | Rule |
+|---|---|---|
+| `p_produto` | string | Required. Reference, 1–30 printable characters; case-insensitive, trimmed. |
+
+Colours are ordered by `cor_codigo`, and sizes by grade position (`tamanho_key`). An unknown reference returns `ok: true` with `{"encontrado": false, "produto": "<ref>"}`.
+
+```json
+// request body
+{ "p_produto": "zzqa-teste1" }
+// response
+{ "ok": true,
+  "dados": {
+    "encontrado": true, "produto": "ZZQA-TESTE1", "descricao": "CAMISA POLO FICTICIA QA",
+    "tipo": "POLO", "linha": "MASCULINO", "grade": "P-M-G", "unidades_total": 11,
+    "cores": [
+      { "cor_codigo": "0QA", "cor_nome": "Verde Fictício", "cor_familia": "Verde", "preco": 499.90, "unidades_total": 7,
+        "tamanhos": [ { "tamanho_key": 1, "tamanho": "P", "quantidade": 2 },
+                      { "tamanho_key": 2, "tamanho": "M", "quantidade": 0 },
+                      { "tamanho_key": 3, "tamanho": "G", "quantidade": 5 } ],
+        "imagens": { "principal": "/storage/v1/object/public/produto-imagens-publicadas/<path>/principal.webp",
+                     "secundaria": "/storage/v1/object/public/produto-imagens-publicadas/<path>/secundaria.webp" } },
+      { "cor_codigo": "1QA", "cor_nome": null, "cor_familia": null, "preco": null, "unidades_total": 1,
+        "tamanhos": [ { "tamanho_key": 1, "tamanho": "P", "quantidade": 1 } ],
+        "imagens": null }
+    ] },
+  "meta": { "...": "..." } }
+```
+
+`imagens.secundaria` may be `null`. `imagens` is `null` when the colour has no published primary image.
+
+### `rene_catalogo_codigo_barra` — exact barcode lookup
+
+`POST /rest/v1/rpc/rene_catalogo_codigo_barra`
+
+| Parameter | Type | Rule |
+|---|---|---|
+| `p_codigo_barra` | **string** | Required. 1–64 printable characters. Compared exactly after trimming outer whitespace: **leading zeros and internal spaces are significant.** Always send a JSON string, never a number (`"0001234500017"`, not `1234500017`). |
+
+`resultado` uses the Portal scanner's values:
+
+| `resultado` | Meaning |
+|---|---|
+| `NAO_ENCONTRADO` | Unknown code. Other fields are `null`. |
+| `DISPONIVEL` | This size has stock. |
+| `TAMANHO_ESGOTADO` | This size is at 0, but the colour has stock. |
+| `COR_ESGOTADA` | This colour is at 0, but the reference has stock. `outras_cores_disponiveis` counts the colours with stock. |
+| `REFERENCIA_ESGOTADA` | Recognised, but nothing in stock. |
+
+```json
+// request body
+{ "p_codigo_barra": "0001234500017" }
+// response
+{ "ok": true,
+  "dados": {
+    "resultado": "DISPONIVEL", "codigo_barra": "0001234500017", "produto": "ZZQA-TESTE1",
+    "descricao": "CAMISA POLO FICTICIA QA", "cor_codigo": "0QA", "cor_nome": "Verde Fictício", "cor_familia": "Verde",
+    "tamanho_key": 1, "tamanho": "P", "quantidade": 2, "outras_cores_disponiveis": 2, "preco": 499.90 },
+  "meta": { "...": "..." } }
+```
+
+### Errors (in addition to §1)
+
+| `erro` | When |
+|---|---|
+| `PARAMETRO_INVALIDO` | A parameter is outside the rules above. The request is audited as `parametro_invalido` and counts toward the rate limit. |
+| `ESCOPO_NEGADO` | The credential lacks `catalogo`. |
+
+Unknown or extra parameter names are rejected by PostgREST with `404 PGRST202`.
+
+### Python
+
+```python
+def buscar(termo, limite=20):        return chamar("rene_catalogo_buscar", p_termo=termo, p_limite=limite)
+def produto(ref):                     return chamar("rene_catalogo_produto", p_produto=ref)
+def codigo_barra(codigo: str):        return chamar("rene_catalogo_codigo_barra", p_codigo_barra=str(codigo))
+
+def baixar_imagem(path: str) -> bytes:   # path from dados.cores[].imagens
+    r = requests.get(URL + path, timeout=30)   # public object: no API headers needed
+    r.raise_for_status()
+    return r.content
+```
+
+Audit parameters (allowlisted): `termo` (truncated to 100 characters) and `limite`; `produto`; `codigo_barra`. `linhas` records how many items, detail rows or barcode matches were returned.
 
 ---
 
@@ -216,3 +366,27 @@ All runs on QA (`fupdeihsucacsprunljk`), with fictional data only. Transactional
 | Before/after fingerprint of existing objects at first application (only `list_active_employees` changed among existing functions) | 2026-11-27 | **PASS** |
 
 QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambiente = 'qa'`, one credential on record (revoked), René identity present. Production has no René objects.
+
+### Slice 1 verification record
+
+- `supabase/tests/api_catalogo.sql` is the Slice 1 database suite (92 assertion statements, several in loops; one transaction, rolled back). Fixtures are fictional; existing QA inventory, barcodes and image publications are only read. It covers:
+  - **P:** grants and attributes of the new and refactored functions, including the employee RPC contracts (result type, SECURITY DEFINER, search_path, ACL) matching Production.
+  - **Q:** old-vs-new equivalence of the four employee RPCs against verbatim pre-refactor copies: same rows in the same order, across all fixtures and all QA inventory, barcodes and publications; employee session enforcement unchanged.
+  - **R:** authorization: no credential, a `status`-only credential, a `catalogo`-only credential.
+  - **S:** search: approved vs pending terms, description tokens, PT-BR colour names, ranking equal to the Portal, limit/truncation, parameter bounds, injection-shaped input.
+  - **T:** product detail: field allowlists, colour order, PT-BR names, prices, sizes, image publication rules, unmapped colour and missing price as `null`, nothing exposed that shouldn't be, not found, parameter bounds.
+  - **U:** barcode: leading zeros, internal spaces, outer whitespace, outcomes, price, not found, bounds, and parity with the Portal scanner on 300 QA barcodes.
+  - **V:** audit: allowlisted parameters, truncation, invalid-parameter auditing.
+  - **W:** the shared gate: rate limit and revocation apply to catalog endpoints.
+
+| Check | Date | Result |
+|---|---|---|
+| Pre-refactor bodies of the four employee RPCs identical in repository, QA and Production (comment/whitespace-normalised md5) | 2026-11-30 | **PASS** |
+| Internal `*_dados` functions identical to the original RPC bodies minus the session check (static diff) | 2026-11-30 | **PASS** |
+| Rollback restores bodies matching the Production hashes (static) | 2026-11-30 | **PASS** |
+| Migration applied to QA; all 13 created or replaced function bodies match the file | 2026-11-30 | **PASS** |
+| Untouched-object fingerprint before and after applying (279 objects): `c85447822696b41aa0e3329eace2105d`; total objects 283 → 292 (+9 new functions) | 2026-11-30 | **PASS** |
+| Database suite `api_catalogo.sql` | — | **Pending** (manual SQL Editor run; MCP execution declined) |
+| Slice 0 suite re-run as regression (A2/A4 generalised to all `rene_*` entry points) | — | **Pending** (manual) |
+| Rollback rehearsal for `20261130_301` | — | **Pending** (manual) |
+| Post-check (34 checks) | 2026-11-30, pre-run baseline | **34/34 PASS**; to be re-run after the suites |

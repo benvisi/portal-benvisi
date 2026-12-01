@@ -64,29 +64,30 @@ begin
   assert not has_function_privilege('authenticated', 'public.rene_status()', 'execute'), 'A1 authenticated can execute rene_status';
   assert not has_function_privilege('service_role', 'public.rene_status()', 'execute'), 'A1 service_role can execute rene_status';
 
+  -- rene_* are the API entry points (anon only); api_* are internal (no one).
   for r in
-    select p.oid, p.oid::regprocedure::text as nome
+    select p.oid, p.oid::regprocedure::text as nome, p.proname like 'rene\_%' as entrada
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'
       and (p.proname like 'api\_%' or p.proname like 'rene\_%')
   loop
-    if r.nome <> 'rene_status()' then
-      assert not has_function_privilege('anon', r.oid, 'execute'), format('A2 anon can execute %s', r.nome);
-      assert not has_function_privilege('authenticated', r.oid, 'execute'), format('A2 authenticated can execute %s', r.nome);
-      assert not has_function_privilege('service_role', r.oid, 'execute'), format('A2 service_role can execute %s', r.nome);
-    end if;
+    assert has_function_privilege('anon', r.oid, 'execute') = r.entrada, format('A2 anon execute mismatch on %s', r.nome);
+    assert not has_function_privilege('authenticated', r.oid, 'execute'), format('A2 authenticated can execute %s', r.nome);
+    assert not has_function_privilege('service_role', r.oid, 'execute'), format('A2 service_role can execute %s', r.nome);
     assert exists (
       select 1 from pg_proc p2
       where p2.oid = r.oid and array_to_string(p2.proconfig, ',') like 'search_path=public, pg_temp%'
     ), format('A3 %s has no pinned search_path', r.nome);
   end loop;
 
-  -- Only the entry point and the trigger function run as definer.
+  -- Only the rene_* entry points and the trigger function run as definer.
   select string_agg(p.proname, ',' order by p.proname) into v_txt
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-  where n.nspname = 'public' and p.prosecdef
-    and (p.proname like 'api\_%' or p.proname like 'rene\_%');
-  assert v_txt = 'api_bloquear_identidade_maquina,rene_status', 'A4 unexpected SECURITY DEFINER set: ' || v_txt;
+  where n.nspname = 'public'
+    and (p.proname like 'api\_%' or p.proname like 'rene\_%')
+    and p.prosecdef is distinct from (p.proname like 'rene\_%' or p.proname = 'api_bloquear_identidade_maquina');
+  assert v_txt is null, 'A4 unexpected SECURITY DEFINER setting on: ' || v_txt;
+  assert exists (select 1 from pg_proc where proname = 'rene_status' and prosecdef), 'A4 rene_status not definer';
 
   for r in
     select c.oid, c.relname, c.relrowsecurity
