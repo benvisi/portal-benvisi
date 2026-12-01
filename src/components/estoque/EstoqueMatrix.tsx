@@ -1,4 +1,5 @@
 import { Image as ImageIcon } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 
 import {
   ESTOQUE_COR_COLUNA_LABEL,
@@ -9,6 +10,7 @@ import {
   ESTOQUE_TAMANHO_BR_LABEL,
   ESTOQUE_TAMANHO_UK_LABEL,
 } from "@/config/constants";
+import { calcularScrollParaRevelar } from "@/lib/codigoBarras";
 import { converterUkParaBr, normalizeTamanhoCalcado } from "@/lib/conversaoTamanhoCalcado";
 import { formatEstoquePreco, type EstoqueMatriz } from "@/lib/estoque";
 import type { ImagensDaCor } from "@/lib/produtoImagensPublicadas";
@@ -20,6 +22,12 @@ interface EstoqueMatrixProps {
   imagens?: ReadonlyMap<string, ImagensDaCor>;
   /** Opens the image viewer; the icon only renders for colours in `imagens`. */
   onVerImagens?: (corCodigo: string) => void;
+  /**
+   * Barcode Slice 2: the scanned SKU cell, outlined so the employee sees which
+   * size the code belongs to. Quantity presentation is unchanged (a zero stays
+   * a blank cell). Absent for ordinary searches.
+   */
+  destaque?: { corCodigo: string; tamanhoKey: number };
 }
 
 /**
@@ -73,13 +81,42 @@ interface EstoqueMatrixProps {
  *   rather than hiding the column or inventing a conversion. Non-footwear
  *   matrices (segmentoCalcado null) render exactly as before.
  */
-export function EstoqueMatrix({ matriz, imagens, onVerImagens }: EstoqueMatrixProps) {
+export function EstoqueMatrix({ matriz, imagens, onVerImagens, destaque }: EstoqueMatrixProps) {
   const segmento = matriz.segmentoCalcado;
   const isCalcado = segmento !== null;
   const headerRowSpan = isCalcado ? 2 : 1;
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Barcode Slice 2: reveal the scanned cell horizontally (only the matrix
+  // scrolls — never the page). Keyed on the highlighted SKU and the visible
+  // colours, so it runs on the first render and on an Esta cor / Todas as
+  // cores switch, but not on data refetches or the employee's own scrolling.
+  const corKey = matriz.cores.map((c) => c.codigo).join("|");
+  const destaqueCor = destaque?.corCodigo;
+  const destaqueTamanho = destaque?.tamanhoKey;
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || destaqueCor === undefined) return;
+    const celula = container.querySelector<HTMLElement>('td[data-destaque="true"]');
+    if (!celula) return;
+    const fixa = container.querySelector<HTMLElement>("thead th");
+    const base = container.getBoundingClientRect().left + container.clientLeft;
+    const rect = celula.getBoundingClientRect();
+    const novo = calcularScrollParaRevelar({
+      scrollLeft: container.scrollLeft,
+      larguraVisivel: container.clientWidth,
+      larguraFixa: fixa?.getBoundingClientRect().width ?? 0,
+      celulaInicio: rect.left - base + container.scrollLeft,
+      celulaFim: rect.right - base + container.scrollLeft,
+    });
+    if (novo !== null) container.scrollLeft = novo;
+  }, [destaqueCor, destaqueTamanho, corKey]);
 
   return (
-    <div className="isolate max-h-[70vh] overflow-auto rounded-xl border border-border">
+    <div
+      ref={containerRef}
+      className="isolate max-h-[70vh] overflow-auto rounded-xl border border-border"
+    >
       <table className="w-max border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
@@ -188,12 +225,18 @@ export function EstoqueMatrix({ matriz, imagens, onVerImagens }: EstoqueMatrixPr
                 )}
                 {matriz.tamanhos.map((tamanho) => {
                   const quantidade = cor.quantidades.get(tamanho.key) ?? 0;
+                  const destacada =
+                    destaque !== undefined &&
+                    destaque.corCodigo === cor.codigo &&
+                    destaque.tamanhoKey === tamanho.key;
                   return (
                     <td
                       key={tamanho.key}
+                      data-destaque={destacada ? "true" : undefined}
                       className={cn(
                         "border-b border-r border-border px-2 py-2 text-center tabular-nums text-foreground",
                         stripe,
+                        destacada && "font-semibold ring-2 ring-inset ring-brand",
                       )}
                     >
                       {quantidade > 0 ? quantidade : ""}

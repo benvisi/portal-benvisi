@@ -12,7 +12,12 @@ import {
 } from "@/config/constants";
 import { useEscalaMesesPublicados } from "@/hooks/useEscalaMesesPublicados";
 import { useEscalaPeriodo } from "@/hooks/useEscalaPeriodo";
-import { addDaysISO, formatEscalaDiaHeader, getManausDateISO, monthStartISO } from "@/lib/escala";
+import {
+  addDaysISO,
+  formatEscalaDiaHeader,
+  getManausDateISO,
+  isDiaDeMesPublicado,
+} from "@/lib/escala";
 
 interface EscalaHojeViewProps {
   sessionToken: string | null;
@@ -42,7 +47,7 @@ export function EscalaHojeView({
   // publication with a few genuinely-missing entries still renders those
   // normally under A CONFIRMAR instead of being mistaken for "unpublished".
   const mesesPublicados = new Set((mesesPublicadosQuery.data ?? []).map((m) => m.mes_referencia));
-  const mesPublicado = mesesPublicados.has(monthStartISO(dataSelecionada));
+  const mesPublicado = isDiaDeMesPublicado(mesesPublicados, dataSelecionada);
   const carregando = query.isLoading || mesesPublicadosQuery.isLoading;
 
   return (
