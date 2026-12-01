@@ -8,6 +8,7 @@ Status:
 - **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
 - **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
 - **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
+- **Slice 6 (packaging and training):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1F).
 
 The only business write is search-term suggestions (§1B).
 
@@ -445,6 +446,33 @@ Rules carried over from the Portal:
 ```
 
 Open decision D5.1: Escala `ferias` and `folga` are exposed as scheduling categories, because the Escala holds no medical or other sensitive absence reasons today. If a reason for days off is ever recorded, it must stay excluded. Open decision D5.2: "operational controls" was interpreted as the health overview above.
+
+---
+
+## 1F. Packaging counts and training (Slice 6)
+
+Migration: `20261201_301_add_rene_embalagens_treinamentos.sql`. Both endpoints are read-only.
+
+| Endpoint | Scope | Parameters | Returns |
+|---|---|---|---|
+| `rene_embalagens` | `embalagens` | `p_data_inicio`, `p_data_fim` (Manaus dates of review, ≤ 366 days) | Reviewed packaging counts, newest first, at most 100. Each has `submetido_em`, `submetido_por`, `revisada_em`, `revisada_por`, and `itens` (`familia`, `tamanho`, `rotulo`, `unidades_por_pacote`, `pacotes_fechados`, `unidades_avulsas`, `total_unidades`). Also `pendentes_revisao`. |
+| `rene_treinamentos` | `treinamentos` | none | `modulos`: published modules (current published version, title, estimated duration), with how many employees completed it, are in progress, or haven't started. `progresso`: per active employee and module, `status` (`concluido`/`em_andamento`/`nao_iniciado`), `versao`, `versao_atual`, `tentativa`, `iniciado_em`, `concluido_em`. |
+
+How the figures are defined:
+
+- **Packaging:** `total_unidades = pacotes_fechados × unidades_por_pacote + unidades_avulsas`, the Portal's own formula (as in the Administrador count detail). Only **reviewed** counts appear, as in the Portal history. The employee's free-text note is not returned.
+- **Training:** each employee's most recent attempt per module. `versao_atual = false` means the attempt was on an older published version (open decision D6.1). Scenario answers are not returned. Observador and Assistente are excluded.
+
+```json
+// rene_treinamentos
+{ "ok": true,
+  "dados": {
+    "modulos": [ { "modulo": "atendimento-basico", "titulo": "…", "versao_publicada": 2, "publicado_em": "…",
+                   "duracao_estimada_min": 15, "concluidos": 3, "em_andamento": 1, "nao_iniciados": 2 } ],
+    "progresso": [ { "vendedor": "Ana", "modulos": [ { "modulo": "atendimento-basico", "status": "concluido", "versao": 2,
+                     "versao_atual": true, "tentativa": 1, "iniciado_em": "…", "concluido_em": "…" } ] } ] },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+```
 
 ---
 
