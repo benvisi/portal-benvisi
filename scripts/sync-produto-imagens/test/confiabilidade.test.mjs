@@ -14,12 +14,6 @@ import {
   killTree,
 } from "../src/processos.mjs";
 import { runWorker } from "../src/lote.mjs";
-import {
-  MAX_SCORE_ATTEMPTS,
-  filtrarEsgotados,
-  loadScoreAttempts,
-  registrarTentativasScore,
-} from "../src/lote-selecao.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -124,17 +118,4 @@ test("acquisition retries: transient failures back off, then exhaust and stop", 
     shouldStop: () => true,
   });
   assert.equal(stopped.attempts, 1);
-});
-
-test("scoring retry limit is durable across runs and cleared on success", () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lote-")), "tentativas.json");
-  const a = { produto: "P1", cor_codigo: "01" };
-  const b = { produto: "P2", cor_codigo: "02" };
-  for (let i = 0; i < MAX_SCORE_ATTEMPTS; i++) registrarTentativasScore(file, { failed: [a] });
-  registrarTentativasScore(file, { failed: [b] });
-  const r = filtrarEsgotados([a, b], loadScoreAttempts(file));
-  assert.deepEqual(r.exhausted, [a]);
-  assert.deepEqual(r.allowed, [b]);
-  registrarTentativasScore(file, { scored: [b] });
-  assert.deepEqual(loadScoreAttempts(file), { "P1:01": MAX_SCORE_ATTEMPTS });
 });

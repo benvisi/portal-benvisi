@@ -20,7 +20,7 @@
 //
 // Transient acquisition failures (session start, timeout) are retried with backoff
 // and stop the run when exhausted; a timed-out worker is killed with its process
-// tree. Scoring failures are capped per candidate across runs (local ledger).
+// tree. Scoring failures are capped per candidate across runs (database counter, score.mjs).
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -33,18 +33,15 @@ import {
   CHUNK_SIZE,
   DEFAULT_MAX_STOCK_AGE_HOURS,
   MAX_EMPTY_CHUNKS,
+  MAX_SCORE_ATTEMPTS,
   addSkip,
   avaliarFrescor,
   chunk,
-  defaultScoreAttemptsFile,
   defaultSkipFile,
   escolherLote,
-  filtrarEsgotados,
   keyOf,
-  loadScoreAttempts,
   loadSkip,
   parseLoteArgs,
-  registrarTentativasScore,
   toProdutosArg,
 } from "./lote-selecao.mjs";
 import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
@@ -107,29 +104,18 @@ async function candidatosPendentes(supabase, items) {
 }
 
 /**
- * Scores a block through score.mjs, honouring the durable per-candidate retry
- * limit. Returns { code, prontos, tentados, esgotados }.
+ * Scores a block through score.mjs and returns { code, prontos, tentados }.
+ * score.mjs reserves each attempt in the database first, so a candidate at the
+ * retry limit is skipped there (and stays pending for human review).
  */
 async function pontuar(supabase, items) {
-  const file = defaultScoreAttemptsFile();
-  const { allowed, exhausted } = filtrarEsgotados(items, loadScoreAttempts(file));
-  if (exhausted.length > 0)
-    stamp(
-      `limite de tentativas de pontuação atingido; deixado para revisão humana: ` +
-        exhausted.map((i) => keyOf(i.produto, i.cor_codigo)).join(", "),
-    );
-  if (allowed.length === 0)
-    return { code: 0, prontos: 0, tentados: 0, esgotados: exhausted.length };
-  const code = await runWorker("score.mjs", [`--produtos=${toProdutosArg(allowed)}`, "--persist"]);
-  const found = await candidatosPendentes(supabase, allowed);
-  const scored = allowed.filter((i) => found.get(keyOf(i.produto, i.cor_codigo))?.scoring_notes);
-  // Credit/auth outages (exit 2) say nothing about the candidate: not counted.
-  const failed =
-    code === 2
-      ? []
-      : allowed.filter((i) => !found.get(keyOf(i.produto, i.cor_codigo))?.scoring_notes);
-  registrarTentativasScore(file, { failed, scored });
-  return { code, prontos: scored.length, tentados: allowed.length, esgotados: exhausted.length };
+  if (items.length === 0) return { code: 0, prontos: 0, tentados: 0 };
+  const code = await runWorker("score.mjs", [`--produtos=${toProdutosArg(items)}`, "--persist"]);
+  const found = await candidatosPendentes(supabase, items);
+  const prontos = items.filter(
+    (i) => found.get(keyOf(i.produto, i.cor_codigo))?.scoring_notes,
+  ).length;
+  return { code, prontos, tentados: items.length };
 }
 
 async function totalAguardandoRevisao(supabase) {
@@ -173,7 +159,8 @@ async function contarSemPontuacao(supabase) {
     .from("produto_imagem_candidatos")
     .select("produto", { count: "exact", head: true })
     .eq("status", "pendente")
-    .is("scoring_notes", null);
+    .is("scoring_notes", null)
+    .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS);
   if (error) throw new Error(`count sem pontuação: ${error.message}`);
   return count;
 }
@@ -186,6 +173,7 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
     .select("produto,cor_codigo")
     .eq("status", "pendente")
     .is("scoring_notes", null)
+    .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS)
     .order("criado_em")
     .limit(limit);
   if (error) throw new Error(`select sem pontuação: ${error.message}`);
@@ -271,6 +259,7 @@ async function main() {
       .select("produto,cor_codigo")
       .eq("status", "pendente")
       .is("scoring_notes", null)
+      .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS)
       .order("criado_em")
       .limit(limit);
     if (semNotaErr) throw new Error(`select sem pontuação: ${semNotaErr.message}`);

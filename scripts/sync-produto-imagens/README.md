@@ -359,3 +359,51 @@ the worker logs (`%LOCALAPPDATA%\PortalBenvisi\logs\lote-*.log`, or `--logs=<dir
 candidate was later scored. Target: about 100 reviewed candidates under one policy version before any
 automatic approval is considered. Candidates scored before the policy existed have no verdict and are
 excluded. Run batches through `iniciar-lote.cmd` so their output lands in the log folder.
+
+### Scoring retry limit (`npm run tentativas`)
+
+Requires migration `20261201_001`. Before any paid call `score.mjs` reserves an
+attempt in the database (`iniciar_tentativa_pontuacao`). After 3 consecutive
+failed attempts the candidate is skipped by every run and stays pending for
+human review. A successful score resets the counter. An Anthropic credit or
+auth outage is refunded and does not count. An interrupted run keeps its
+reservation counted. Without the migration, `--persist` scoring stops
+(fail closed).
+
+```powershell
+npm run tentativas                                    # list candidates at the limit (read-only)
+npm run tentativas -- --redefinir=PROD:COR            # dry-run
+npm run tentativas -- --redefinir=PROD:COR --persist  # allow 3 new attempts (fix the cause first)
+```
+
+### Automatic approval (backend only, disabled)
+
+Migration `20261201_001` adds `aprovar_candidato_imagem_automatico(candidato_id)`,
+which is callable by `service_role` only. The caller supplies only the candidate
+id. The database re-validates the stored verdict (`scoring_notes.policy`):
+`auto_approve` with no reasons, an accepted policy version, an allowed
+category and high confidence. It also re-checks the stored primary and
+secondary (index against URL, Lacoste `image` entry, no person or product-only,
+uncropped primary) and the verified identity. It refuses a colour that
+already has a pending or active publication. On success it queues the usual
+publication. The audit fields are `aprovacao_automatica = true`, no reviewer
+(`revisado_por` null), `revisado_em`, `aprovacao_politica_versao` and
+`aprovacao_motivo`, with a blank observation.
+
+The safeguards live in one row of `produto_imagem_aprovacao_automatica_config`,
+which no API role can read or write. It ships disabled: `habilitada = false`,
+`limite_diario = 0`, and empty categories and versions. The daily cap
+(America/Sao_Paulo day) is enforced under a global transaction lock. Enabling
+it is a deliberate SQL change by the database owner, and only after the
+shadow validation is complete, for example:
+
+```sql
+update public.produto_imagem_aprovacao_automatica_config
+   set versoes_politica_aceitas = '{2026-11-27}', categorias_permitidas = '{polo}',
+       limite_diario = 10, habilitada = true;
+-- kill switch:
+update public.produto_imagem_aprovacao_automatica_config set habilitada = false;
+```
+
+Nothing in the worker calls the RPC yet; the pipeline orchestrator is a later
+step. Revocation stays `revogar_publicacao_imagem` (an authorised employee).

@@ -8,7 +8,13 @@
 import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
-import { createWorkerClient, registrarPontuacao } from "./supabase-client.mjs";
+import {
+  ESGOTADAS,
+  createWorkerClient,
+  encerrarTentativaPontuacao,
+  iniciarTentativaPontuacao,
+  registrarPontuacao,
+} from "./supabase-client.mjs";
 import { parseArgs } from "./args.mjs";
 import { launchSession, closeSession, fetchImageBytes } from "./lacoste.mjs";
 import {
@@ -68,6 +74,9 @@ export async function scoreCandidate(anthropic, session, candidate) {
   };
 }
 
+/** A credits/auth outage says nothing about the candidate: its attempt is refunded. */
+export const resultadoDaFalha = (err) => (isFatalApiError(err) ? "falha_sistemica" : "falha");
+
 async function main() {
   const { items, dryRun, persist, truncated, requestedCount, limit } = parseArgs();
   if (dryRun && persist) throw new Error("--dry-run and --persist are mutually exclusive");
@@ -105,6 +114,21 @@ async function main() {
         console.log(JSON.stringify({ produto, cor, skipped: "already scored" }));
         continue;
       }
+      if (persist) {
+        // Durable retry limit: reserve the attempt BEFORE any paid work, so an
+        // interrupted or concurrent run cannot exceed it. Any other reservation
+        // error (e.g. migration not applied) stops the run: fail closed.
+        try {
+          const n = await iniciarTentativaPontuacao(supabase, data.id);
+          console.log(JSON.stringify({ produto, cor, attempt: n }));
+        } catch (e) {
+          if (e.code !== ESGOTADAS) throw e;
+          console.log(
+            JSON.stringify({ produto, cor, skipped: "score attempts exhausted (human review)" }),
+          );
+          continue;
+        }
+      }
       try {
         const out = await scoreCandidate(anthropic, session, data);
         const policy = avaliarPolitica(out.result, data.lacoste_product_name);
@@ -123,6 +147,12 @@ async function main() {
         }
       } catch (e) {
         console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300) }));
+        if (persist) {
+          await encerrarTentativaPontuacao(supabase, data.id, resultadoDaFalha(e), e.message).catch(
+            (closeErr) =>
+              console.log(JSON.stringify({ produto, cor, error: String(closeErr.message) })),
+          );
+        }
         if (isFatalApiError(e)) {
           // Credits/auth: every remaining item would fail (and the caller must know).
           console.log(JSON.stringify({ fatal: "anthropic-credits-or-auth" }));

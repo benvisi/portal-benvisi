@@ -133,55 +133,8 @@ export function addSkip(file, items, { now = Date.now(), days = DEFAULT_SKIP_DAY
   fs.writeFileSync(file, JSON.stringify(skip, null, 2));
 }
 
-// --- Durable scoring retry limit (local, no schema change) -----------------------
-// A candidate whose scoring fails (malformed model output, image download...) is
-// otherwise retried, and possibly billed, on every run. This machine-local ledger
-// counts failed scoring attempts per PRODUTO:COR across runs; after
-// MAX_SCORE_ATTEMPTS the batch stops retrying it and leaves it for human review.
-// Credit/auth outages (score.mjs exit 2) are not counted.
-
+// Mirrors the database limit on failed scoring attempts per candidate
+// (produto_imagem_candidatos.pontuacao_tentativas, migration 20261201_001).
+// Candidates at the limit are not selected for scoring; they stay pending for
+// human review. Reservation and refunds happen in score.mjs.
 export const MAX_SCORE_ATTEMPTS = 3;
-
-export function defaultScoreAttemptsFile(env = process.env) {
-  return (
-    env.LOTE_SCORE_ATTEMPTS_FILE ||
-    path.join(
-      env.LOCALAPPDATA || os.tmpdir(),
-      "PortalBenvisi",
-      "lote-imagens-tentativas-score.json",
-    )
-  );
-}
-
-export function loadScoreAttempts(file) {
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    return data && typeof data === "object" ? data : {};
-  } catch {
-    return {};
-  }
-}
-
-/** Splits items into those still allowed to be scored and those exhausted. */
-export function filtrarEsgotados(items, attempts, max = MAX_SCORE_ATTEMPTS) {
-  const allowed = [];
-  const exhausted = [];
-  for (const i of items) {
-    const n = attempts[keyOf(i.produto, i.cor_codigo ?? i.cor)] ?? 0;
-    (n >= max ? exhausted : allowed).push(i);
-  }
-  return { allowed, exhausted };
-}
-
-/** Records one scoring attempt: failures increment, successes clear the entry. */
-export function registrarTentativasScore(file, { failed = [], scored = [] }) {
-  if (failed.length === 0 && scored.length === 0) return;
-  const attempts = loadScoreAttempts(file);
-  for (const i of failed) {
-    const k = keyOf(i.produto, i.cor_codigo ?? i.cor);
-    attempts[k] = (attempts[k] ?? 0) + 1;
-  }
-  for (const i of scored) delete attempts[keyOf(i.produto, i.cor_codigo ?? i.cor)];
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(attempts, null, 2));
-}

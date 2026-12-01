@@ -95,6 +95,40 @@ export async function insertCandidate(supabase, { execucaoId, produto, corCodigo
 
 // Persists advisory scoring via the narrow SECURITY DEFINER RPC (Slice 4A);
 // service_role has no table-level UPDATE on candidates by design.
+// Durable scoring retry limit (migration 20261201_001). An attempt is reserved
+// before any paid call; the database refuses a 4th consecutive attempt with
+// TENTATIVAS_PONTUACAO_ESGOTADAS. Success (registrar_pontuacao_candidato) resets it.
+export const ESGOTADAS = "TENTATIVAS_PONTUACAO_ESGOTADAS";
+
+export async function iniciarTentativaPontuacao(supabase, candidatoId) {
+  const { data, error } = await supabase.rpc("iniciar_tentativa_pontuacao", {
+    p_candidato_id: candidatoId,
+  });
+  if (error) {
+    const err = new Error(`iniciar_tentativa_pontuacao failed: ${error.message}`);
+    err.code = error.message;
+    throw err;
+  }
+  return data;
+}
+
+/** resultado: 'falha' (counted) or 'falha_sistemica' (credits/auth outage, refunded). */
+export async function encerrarTentativaPontuacao(supabase, candidatoId, resultado, erro) {
+  const { error } = await supabase.rpc("encerrar_tentativa_pontuacao", {
+    p_candidato_id: candidatoId,
+    p_resultado: resultado,
+    p_erro: String(erro ?? "").slice(0, 500),
+  });
+  if (error) throw new Error(`encerrar_tentativa_pontuacao failed: ${error.message}`);
+}
+
+export async function redefinirTentativasPontuacao(supabase, candidatoId) {
+  const { error } = await supabase.rpc("redefinir_tentativas_pontuacao", {
+    p_candidato_id: candidatoId,
+  });
+  if (error) throw new Error(`redefinir_tentativas_pontuacao failed: ${error.message}`);
+}
+
 export async function registrarPontuacao(supabase, params) {
   const { error } = await supabase.rpc("registrar_pontuacao_candidato", params);
   if (error) throw new Error(`registrar_pontuacao_candidato failed: ${error.message}`);
