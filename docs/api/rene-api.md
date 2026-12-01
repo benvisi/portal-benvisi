@@ -5,6 +5,7 @@ Status:
 - **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
 - **Slice 2 (search-term suggestions):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1B).
+- **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
 
 The only business write is search-term suggestions (§1B).
 
@@ -289,6 +290,63 @@ Newest first. Returns René's own suggestions with their moderation outcome. The
 `status` is one of `pendente`, `aprovado`, `rejeitado`, `desativado`. `termo` may differ from `termo_sugerido` when the moderator edited it.
 
 Audit parameters: `produto`, `termo`; `desde`, `limite`.
+
+---
+
+## 1C. Sales, conversion and individual performance (Slice 3)
+
+Migration: `20261130_501_add_rene_vendas_desempenho.sql`. All endpoints are read-only.
+
+Sales figures come from the same internal helpers as the Portal's Gerente/Administrador "Relatório de vendas", unchanged: `resolver_periodo_vendas`, `resolver_janelas_comparativo` and `vendas_metricas_intervalo`. The store branch is `api_config.codigo_filial` (default `060420`).
+
+- `meta.vendas_atualizado_em` is when the most recent sales data in the window was loaded.
+- Employees are identified by **apelido only**.
+- Never returned: legal names, employee ids, Linx seller codes, and customer free text (`atendimento_clientes.detalhe`).
+
+**Reporting window.** Either `p_periodo`, or `p_data_inicio` + `p_data_fim`, never both:
+
+- `p_periodo` is one of `hoje`, `mes`, `ano`, `ultimos_12_meses`, with the Portal's definitions. It applies to `rene_vendas_periodo` only.
+- Explicit dates are Manaus dates: `inicio ≤ fim ≤ today`, at most 366 days.
+
+Anything else returns `PARAMETRO_INVALIDO`.
+
+| Endpoint | Scope | Parameters | Returns |
+|---|---|---|---|
+| `rene_vendas_periodo` | `vendas` | `p_periodo` **or** `p_data_inicio`, `p_data_fim` | `linhas`: one per mapped seller, then `Outros` (unmapped sales), then `Total da loja`. Each has `vendedor`, `tipo` (`vendedor`/`outros`/`total`), `venda_liquida`, `tickets`, `pecas_brutas`, `pecas_troca`, `pecas_liquidas`, `ticket_medio`, `pa`, `pm`. Sellers are ordered by `venda_liquida` desc, as in the Portal. |
+| `rene_vendas_comparativo` | `vendas` | `p_periodo` (required), `p_incluir_hoje` (default `true`), `p_anos` 1–10 (default 4) | `janelas`: the same window in previous years (the `hoje` window is weekday-aligned, as in the Portal), oldest first, with store totals. |
+| `rene_atendimentos_resumo` | `atendimentos` | `p_data_inicio`, `p_data_fim` | `loja` totals: `atendimentos`, `clientes`, `convertidos`, `nao_convertidos`, `conversao_percentual`. `por_vendedor` (apelido ascending; not a ranking). `resultados`: count per category (`convertido`/`nao_convertido`) and motive label. |
+| `rene_desempenho_individual` | `desempenho` | `p_data_inicio`, `p_data_fim` | `vendedores` (apelido ascending): sales metrics side by side with atendimentos, clientes, convertidos and `conversao_percentual`. Excludes `Outros`/total, Observador and Assistente. |
+
+**Conversion definition.** This is the approved Card #36 definition, generalised from "today" to a window (open decision D3.1):
+
+- Only **concluded** atendimentos count, by the Manaus date of `concluido_em`, attributed to the responsible employee.
+- `conversao_percentual = round(100 × convertido outcomes ÷ all customer outcomes)`. It is `null` when there are no outcomes.
+- An atendimento can have several customers (outcomes) or none. Cancelled and in-progress atendimentos are excluded.
+- For today, the store total matches the Portal's "Resumo de hoje" exactly; this is tested.
+
+```json
+// rene_atendimentos_resumo request
+{ "p_data_inicio": "2026-11-28", "p_data_fim": "2026-11-29" }
+// response
+{ "ok": true,
+  "dados": { "data_inicio": "2026-11-28", "data_fim": "2026-11-29",
+    "loja": { "atendimentos": 4, "clientes": 4, "convertidos": 2, "nao_convertidos": 2, "conversao_percentual": 50 },
+    "por_vendedor": [ { "vendedor": "Ana", "atendimentos": 3, "clientes": 3, "convertidos": 2, "conversao_percentual": 67 },
+                      { "vendedor": "Bia", "atendimentos": 1, "clientes": 1, "convertidos": 0, "conversao_percentual": 0 } ],
+    "resultados": [ { "categoria": "convertido", "motivo": "Compra pessoal", "quantidade": 1 }, "…" ] },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+
+// rene_vendas_periodo request
+{ "p_periodo": "mes" }
+// response (abridged)
+{ "ok": true,
+  "dados": { "data_inicio": "2026-11-01", "data_fim": "2026-11-29",
+    "linhas": [ { "vendedor": "Ana", "tipo": "vendedor", "venda_liquida": 900.00, "tickets": 9, "pecas_brutas": 21, "pecas_troca": 1,
+                  "pecas_liquidas": 20, "ticket_medio": 100.00, "pa": 2.22, "pm": 45.00 },
+                { "vendedor": "Outros", "tipo": "outros", "…": "…" },
+                { "vendedor": "Total da loja", "tipo": "total", "…": "…" } ] },
+  "meta": { "gerado_em": "…", "versao_api": 1, "vendas_atualizado_em": "…" } }
+```
 
 ---
 
