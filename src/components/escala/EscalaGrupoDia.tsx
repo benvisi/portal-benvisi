@@ -9,6 +9,7 @@ import {
   agruparEntradasPorSecao,
   ESCALA_SECAO_ORDEM,
   formatHora,
+  formatHoraFim,
   isSecaoComHorario,
 } from "@/lib/escala";
 import { cn } from "@/lib/utils";
@@ -56,7 +57,7 @@ export function EscalaGrupoDia({
         const janelas = comHorario
           ? membros
               .filter((m) => m.hora_inicio && m.hora_fim)
-              .map((m) => `${formatHora(m.hora_inicio)}–${formatHora(m.hora_fim)}`)
+              .map((m) => `${formatHora(m.hora_inicio)}–${formatHoraFim(m.hora_fim)}`)
           : [];
         const janelaCompartilhada =
           comHorario && janelas.length > 0 && janelas.every((j) => j === janelas[0])
@@ -110,7 +111,7 @@ export function EscalaGrupoDia({
                       <span className="shrink-0 text-muted-foreground">
                         {formatHora(membro.hora_inicio)}
                         {"–"}
-                        {formatHora(membro.hora_fim)}
+                        {formatHoraFim(membro.hora_fim)}
                       </span>
                     )}
                   </li>

@@ -9,7 +9,12 @@ import {
 } from "@/config/constants";
 import { useEscalaMesesPublicados } from "@/hooks/useEscalaMesesPublicados";
 import { useEscalaPeriodo } from "@/hooks/useEscalaPeriodo";
-import { addDaysISO, formatEscalaDiaHeader, getManausDateISO, monthStartISO } from "@/lib/escala";
+import {
+  addDaysISO,
+  formatEscalaDiaHeader,
+  getManausDateISO,
+  isDiaDeMesPublicado,
+} from "@/lib/escala";
 import { cn } from "@/lib/utils";
 
 interface EscalaSemanaViewProps {
@@ -54,7 +59,7 @@ export function EscalaSemanaView({
       {dias.map((dia) => {
         const entradasDoDia = entradas.filter((entrada) => entrada.data === dia);
         const feriado = entradasDoDia.find((entrada) => entrada.feriado_nome !== null);
-        const mesPublicado = mesesPublicados.has(monthStartISO(dia));
+        const mesPublicado = isDiaDeMesPublicado(mesesPublicados, dia);
         return (
           <Card
             key={dia}

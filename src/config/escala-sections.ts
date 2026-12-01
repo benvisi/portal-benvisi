@@ -15,6 +15,9 @@ import type { EscalaSecao } from "@/integrations/supabase/contracts";
  *                    day off in the legacy Excel schedule;
  *   - ferias       → near-neutral grey (a planned, longer absence — calm,
  *                    recedes);
+ *   - feriado      → soft rose (hue 350) — a store-wide closed holiday,
+ *                    festive but distinct from both folga's green and
+ *                    a_confirmar's red;
  *   - a_confirmar  → soft red — draws the eye ("incomplete, check with the
  *                    admin") without being the hard error state.
  *
@@ -69,6 +72,12 @@ export const ESCALA_SECAO_PALETTE: Record<EscalaSecao, EscalaSecaoPalette> = {
     bgRow: "oklch(0.95 0.006 255)",
     border: "oklch(0.88 0.006 255)",
     text: "oklch(0.48 0.015 255)",
+  },
+  feriado: {
+    bg: "oklch(0.965 0.025 350)",
+    bgRow: "oklch(0.95 0.04 350)",
+    border: "oklch(0.86 0.07 350)",
+    text: "oklch(0.44 0.12 350)",
   },
   a_confirmar: {
     bg: "oklch(0.965 0.022 25)",
