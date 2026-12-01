@@ -15,7 +15,7 @@
     "lote": "node src/lote.mjs",
     "calibrar": "node src/calibrar.mjs",
     "sombra": "node src/sombra.mjs",
-    "test": "node --test test/scoring.test.mjs test/score.test.mjs test/persist.test.mjs test/publishing.test.mjs test/migration-4b.test.mjs test/migration-retry.test.mjs test/runlock.test.mjs test/runtime.test.mjs test/avif.test.mjs test/lote.test.mjs test/politica.test.mjs test/calibragem.test.mjs test/sombra.test.mjs"
+    "test": "node --test test/scoring.test.mjs test/score.test.mjs test/persist.test.mjs test/publishing.test.mjs test/migration-4b.test.mjs test/migration-retry.test.mjs test/runlock.test.mjs test/runtime.test.mjs test/avif.test.mjs test/lote.test.mjs test/politica.test.mjs test/calibragem.test.mjs test/sombra.test.mjs test/confiabilidade.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.132.0",

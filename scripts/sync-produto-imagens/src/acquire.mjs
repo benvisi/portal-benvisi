@@ -12,7 +12,14 @@ import path from "node:path";
 import dotenv from "dotenv";
 
 import { parseArgs } from "./args.mjs";
-import { launchSession, closeSession, verifyAndAcquire, Outcome } from "./lacoste.mjs";
+import {
+  launchSession,
+  closeSession,
+  verifyAndAcquire,
+  Outcome,
+  SessionInitError,
+} from "./lacoste.mjs";
+import { EXIT_SESSION_INIT } from "./processos.mjs";
 import {
   createWorkerClient,
   createExecucao,
@@ -159,7 +166,7 @@ async function main() {
 
   if (fatalError) {
     console.error("\nFATAL (run-level):", boundError(fatalError));
-    process.exitCode = 1;
+    process.exitCode = fatalError instanceof SessionInitError ? EXIT_SESSION_INIT : 1;
   } else {
     console.log(
       `\nRun complete. ${candidatosNovos} new candidate(s) inserted out of ${results.length} item(s) processed.`,
