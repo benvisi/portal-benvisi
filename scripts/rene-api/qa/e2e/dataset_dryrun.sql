@@ -4,6 +4,60 @@
 -- Expected: "Success. No rows returned".
 begin;
 
+-- ===== DECOYS (unrelated rows cleanup must preserve): dataset_dryrun_decoys.sql =====
+do $$
+declare
+  v_d0 date := (now() at time zone 'America/Manaus')::date;
+  v_fil text;
+  v_rene uuid;
+  v_vend uuid;
+  v_ger uuid;
+  v_pub_mes date;
+  v_x uuid;
+begin
+  if (select ambiente from public.api_config where id = 1) <> 'qa' then
+    raise exception 'DECOYS_QA_ONLY';
+  end if;
+  select codigo_filial into v_fil from public.api_config where id = 1;
+  select id into v_rene from public.funcionarios where cargo = 'Assistente';
+  select id into v_vend from public.funcionarios
+  where cargo = 'Vendedor' and is_active and apelido::text not ilike 'QA Demo %' order by created_at limit 1;
+  select id into v_ger from public.funcionarios
+  where cargo in ('Gerente', 'Administrador') and is_active and apelido::text not ilike 'QA Demo %' order by created_at limit 1;
+  if v_vend is null or v_ger is null then
+    raise exception 'DECOYS_PREREQ: QA needs one active Vendedor and one active Gerente/Administrador';
+  end if;
+
+  -- René suggestion from BEFORE the session (sugerido_em 2 days ago): must survive.
+  insert into public.estoque_termos_busca (produto, termo, termo_sugerido, status, origem, sugerido_por, sugerido_em)
+  values ('ZZQA-PRESERVA-R', 'termo anterior rene', 'termo anterior rene', 'pendente', 'sugestao', v_rene, now() - interval '2 days');
+  -- An employee's suggestion on another reference: must survive.
+  insert into public.estoque_termos_busca (produto, termo, termo_sugerido, status, origem, sugerido_por)
+  values ('ZZQA-PRESERVA-E', 'termo de funcionario', 'termo de funcionario', 'pendente', 'sugestao', v_vend);
+  -- Store sales row with the dataset's EXACT D-2 values but on D-3 (no dataset seller rows that day): must survive.
+  insert into public.vendas_diarias_loja (codigo_filial, data_venda, venda_liquida, tickets, pecas_brutas, pecas_troca)
+  values (v_fil, v_d0 - 3, 2390.00, 14, 33, 1);
+  -- Real employee's operational rows outside the dataset's dates: must survive.
+  insert into public.limpeza_atribuicoes (data, turno, tarefa, funcionario_id, origem, status)
+  values (v_d0 - 5, 'manha', 'varrer', v_vend, 'automatica', 'pendente');
+  insert into public.atendimentos (id_funcionario, id_funcionario_iniciador, fora_de_ordem, status, iniciado_em, concluido_em)
+  values (v_vend, v_vend, false, 'concluido', ((v_d0 - 3) + time '15:00') at time zone 'America/Manaus', ((v_d0 - 3) + time '15:20') at time zone 'America/Manaus')
+  returning id into v_x;
+  insert into public.atendimento_clientes (id_atendimento, id_motivo, categoria, motivo_rotulo)
+  select v_x, m.id, m.categoria, m.rotulo from public.atendimento_motivos m where m.codigo = 'compra_pessoal';
+  insert into public.lista_vez_eventos (id_funcionario, dia_manaus, tipo, id_funcionario_ator, criado_em)
+  values (v_vend, v_d0 - 3, 'saida_voluntaria', v_vend, ((v_d0 - 3) + time '16:00') at time zone 'America/Manaus');
+  insert into public.turno_presenca (id_funcionario, checked_in_at)
+  values (v_vend, ((v_d0 - 3) + time '09:00') at time zone 'America/Manaus');
+  insert into public.contagens (iniciado_por, iniciado_em, submetido_por, submetido_em, status, revisada_por, revisada_em)
+  values (v_vend, now() - interval '10 days', v_vend, now() - interval '10 days', 'revisada', v_ger, now() - interval '10 days');
+  -- Escala publication by a real manager for another month (2 months ahead): must survive.
+  v_pub_mes := (date_trunc('month', v_d0) + interval '2 months')::date;
+  insert into public.escala_publicacoes (mes_referencia, publicado_por, ativa, nome_arquivo)
+  values (v_pub_mes, v_ger, true, 'decoy-preservar.xlsx');
+end;
+$$;
+
 create temp table dryrun_antes on commit drop as
   select 'funcionarios', md5(coalesce((select string_agg(x::text, '|' order by x::text) from public.funcionarios x), ''))
   union all select 'estoque_atual', md5(coalesce((select string_agg(x::text, '|' order by x::text) from public.estoque_atual x), ''))
@@ -407,6 +461,7 @@ declare
   v_rene uuid;
   v_fil text;
   v_n int;
+  v_desde timestamptz;
 begin
   if to_regclass('public.api_config') is null or (select ambiente from public.api_config where id = 1) <> 'qa' then
     raise exception 'CLEANUP_QA_ONLY: this project is not the configured René QA environment';
@@ -419,9 +474,17 @@ begin
     raise exception 'CLEANUP_ABORTED: a ''QA Demo'' employee does not carry the dataset legal-name marker; inspect manually';
   end if;
 
-  -- 1. Search terms: the dataset's, and every suggestion René made in QA.
+  -- 1. Search terms: the dataset's own rows, and René's suggestions made
+  --    DURING the session only (on or after the moment the dataset was
+  --    applied = the dataset employees' created_at). René suggestions from
+  --    before the session are preserved. The full-scope credential is only
+  --    provisioned after the apply (runbook Stage B), and it is revoked
+  --    BEFORE this cleanup, so no session suggestion can fall outside the
+  --    window. If the dataset is already gone, no René row is deleted.
+  select min(created_at) into v_desde from public.funcionarios where id = any(v_ids);
   delete from public.estoque_termos_busca
-  where produto like 'ZZQA-DEMO%' or sugerido_por = v_rene
+  where produto like 'ZZQA-DEMO%'
+     or (sugerido_por = v_rene and v_desde is not null and sugerido_em >= v_desde)
      or sugerido_por = any(v_ids) or moderado_por = any(v_ids) or desativado_por = any(v_ids) or reativado_por = any(v_ids);
 
   -- 2. Store sales rows: only where the dataset's exact values sit on a date
@@ -475,7 +538,8 @@ begin
      and not exists (select 1 from public.estoque_barcodes where produto like 'ZZQA-DEMO%' or codigo_barra like '29900000000%')
      and not exists (select 1 from public.estoque_precos_atual where produto like 'ZZQA-DEMO%')
      and not exists (select 1 from public.estoque_cores_mapeamento where cor_codigo in ('0QD', '1QD')), 'C2 catalog rows left';
-  assert not exists (select 1 from public.estoque_termos_busca where produto like 'ZZQA-DEMO%' or sugerido_por = v_rene), 'C3 search terms left';
+  assert not exists (select 1 from public.estoque_termos_busca
+                     where produto like 'ZZQA-DEMO%' or (sugerido_por = v_rene and v_desde is not null and sugerido_em >= v_desde)), 'C3 search terms left';
   select count(*) into v_n from public.escala_publicacoes where nome_arquivo = 'qa-demo-ficticio.xlsx';
   assert v_n = 0, 'C4 Escala publications left: ' || v_n;
 end;

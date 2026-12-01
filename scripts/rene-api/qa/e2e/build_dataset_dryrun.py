@@ -1,6 +1,7 @@
 """Build the rolled-back dry run of the René end-to-end QA dataset.
 
 dataset_dryrun.sql = one transaction that
+  0. inserts decoy rows that cleanup must preserve (dataset_dryrun_decoys.sql),
   1. fingerprints every table the dataset touches (md5 of all rows),
   2. runs dataset_apply.sql, dataset_verify.sql and dataset_cleanup.sql
      (their bodies, without their own begin/commit/rollback),
@@ -54,6 +55,9 @@ def construir() -> str:
         "-- check). One transaction, ROLLED BACK: nothing persists. QA project only.",
         "-- Expected: \"Success. No rows returned\".",
         "begin;",
+        "",
+        "-- ===== DECOYS (unrelated rows cleanup must preserve): dataset_dryrun_decoys.sql =====",
+        corpo("dataset_dryrun_decoys.sql", "rollback;"),
         "",
         "create temp table dryrun_antes on commit drop as",
         "  " + impressao + ";",
