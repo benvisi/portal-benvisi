@@ -188,7 +188,7 @@ export async function executarPipeline(opts, deps) {
   if (!resumo.compatibilidade.ok) {
     alerta(
       "migracao_ausente",
-      `migração 20261201_001 ausente ou desatualizada: ${resumo.compatibilidade.faltando.join(", ")}`,
+      `migrações 20261201_001/002 ausentes ou desatualizadas: ${resumo.compatibilidade.faltando.join(", ")}`,
     );
     return finalizar(RESULTADO.FALHA_CONFIGURACAO, "migracao_ausente");
   }

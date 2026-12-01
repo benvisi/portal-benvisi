@@ -31,8 +31,11 @@ export function migracoes({ exceto = [] } = {}) {
     .sort();
 }
 
-/** @param {{ exceto?: string[], log?: (msg: string) => void }} opts */
-export async function criarBanco({ exceto = [], log = () => {} } = {}) {
+/**
+ * @param {{ exceto?: string[], substituir?: Record<string, string>, log?: (msg: string) => void }} opts
+ *   substituir: migration file name -> SQL applied in its place (mutation checks).
+ */
+export async function criarBanco({ exceto = [], substituir = {}, log = () => {} } = {}) {
   const db = await PGlite.create({ extensions: { citext, pgcrypto } });
   // What a blank Supabase project provides before the baseline runs.
   await db.exec(`
@@ -48,7 +51,9 @@ export async function criarBanco({ exceto = [], log = () => {} } = {}) {
   }
   for (const f of migracoes({ exceto })) {
     log(`migration ${f}`);
-    await db.exec(lerSql("supabase", "migrations", f));
+    await db.exec(
+      f in substituir ? semMetaComandos(substituir[f]) : lerSql("supabase", "migrations", f),
+    );
   }
   // pg_dump output clears search_path for its session; a fresh psql session would not.
   await db.exec(`set search_path = "$user", public`);

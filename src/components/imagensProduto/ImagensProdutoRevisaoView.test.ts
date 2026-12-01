@@ -46,7 +46,7 @@ describe("review queue", () => {
     expect(await screen.findByText("TST-001 · T01")).toBeTruthy();
     expect(screen.getByText("TST-002 · T01")).toBeTruthy();
     expect(screen.getAllByText("Polo de teste")).toHaveLength(2);
-    expect(screen.getAllByText("Pendente")).toHaveLength(2);
+    expect(screen.getAllByText("Pronto para revisão")).toHaveLength(2);
     expect(screen.getAllByText(/Cor: Azul/)).toHaveLength(2);
   });
 

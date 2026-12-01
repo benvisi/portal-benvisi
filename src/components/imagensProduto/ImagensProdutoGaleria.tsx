@@ -4,6 +4,7 @@ import {
   IMAGENS_PRODUTO_AVALIACAO_AMBIGUA_LABEL,
   IMAGENS_PRODUTO_ESCOLHER_PRINCIPAL_LABEL,
   IMAGENS_PRODUTO_ESCOLHER_SECUNDARIA_LABEL,
+  IMAGENS_PRODUTO_EXCECAO_SELECIONAVEL_LABEL,
   IMAGENS_PRODUTO_GALERIA_LABEL,
   IMAGENS_PRODUTO_INELEGIVEL_LABEL,
   IMAGENS_PRODUTO_NAO_E_FOTO_LABEL,
@@ -15,7 +16,12 @@ import {
   IMAGENS_PRODUTO_SEM_AVALIACAO_LABEL,
   IMAGENS_PRODUTO_SEM_PESSOA_LABEL,
 } from "@/config/constants";
-import type { ImagemGaleria, MotivoInelegivel, SelecaoImagens } from "@/lib/produtoImagens";
+import {
+  selecionavelEmExcecao,
+  type ImagemGaleria,
+  type MotivoInelegivel,
+  type SelecaoImagens,
+} from "@/lib/produtoImagens";
 import { cn } from "@/lib/utils";
 
 const MOTIVO_LABELS: Record<MotivoInelegivel, string> = {
@@ -32,6 +38,8 @@ interface ImagensProdutoGaleriaProps {
   recomendadas: SelecaoImagens;
   focada: number;
   disabled: boolean;
+  /** Administrator exception: images without AI clearance (but no hard-rule hit) are selectable. */
+  modoExcecao?: boolean;
   onFocar: (index: number) => void;
   onPrincipal: (index: number) => void;
   onSecundaria: (index: number) => void;
@@ -66,12 +74,15 @@ export function ImagensProdutoGaleria({
   recomendadas,
   focada,
   disabled,
+  modoExcecao = false,
   onFocar,
   onPrincipal,
   onSecundaria,
 }: ImagensProdutoGaleriaProps) {
   const atual = galeria.find((img) => img.index === focada) ?? galeria[0];
   if (!atual) return null;
+  const podeEscolher = (img: ImagemGaleria) =>
+    modoExcecao ? selecionavelEmExcecao(img) : img.elegivel;
 
   return (
     <section className="flex flex-col gap-3" aria-label={IMAGENS_PRODUTO_GALERIA_LABEL}>
@@ -97,6 +108,11 @@ export function ImagensProdutoGaleria({
           )}
           {atual.elegivel ? (
             <Badge variant="secondary">{IMAGENS_PRODUTO_SEM_PESSOA_LABEL}</Badge>
+          ) : podeEscolher(atual) ? (
+            <Badge variant="outline">
+              {IMAGENS_PRODUTO_EXCECAO_SELECIONAVEL_LABEL}
+              {atual.motivo ? `: ${MOTIVO_LABELS[atual.motivo]}` : ""}
+            </Badge>
           ) : (
             <Badge variant="destructive">
               {IMAGENS_PRODUTO_INELEGIVEL_LABEL}
@@ -108,7 +124,7 @@ export function ImagensProdutoGaleria({
           <Button
             type="button"
             className="min-touch"
-            disabled={disabled || !atual.elegivel || selecao.principal === atual.index}
+            disabled={disabled || !podeEscolher(atual) || selecao.principal === atual.index}
             onClick={() => onPrincipal(atual.index)}
           >
             {IMAGENS_PRODUTO_ESCOLHER_PRINCIPAL_LABEL}
@@ -119,7 +135,7 @@ export function ImagensProdutoGaleria({
             className="min-touch"
             disabled={
               disabled ||
-              !atual.elegivel ||
+              !podeEscolher(atual) ||
               selecao.principal === atual.index ||
               selecao.secundaria === atual.index
             }
@@ -139,14 +155,14 @@ export function ImagensProdutoGaleria({
               <button
                 type="button"
                 onClick={() => onFocar(img.index)}
-                aria-label={`Ver imagem ${img.index + 1}${img.elegivel ? "" : " (não elegível)"}`}
+                aria-label={`Ver imagem ${img.index + 1}${podeEscolher(img) ? "" : " (não elegível)"}`}
                 aria-current={img.index === atual.index}
                 className={cn(
                   "relative block w-full overflow-hidden rounded-lg border-2",
                   img.index === atual.index ? "border-primary" : "border-border",
                   ehPrincipal && "ring-2 ring-primary",
                   ehSecundaria && "ring-2 ring-accent-foreground",
-                  !img.elegivel && "opacity-50",
+                  !podeEscolher(img) && "opacity-50",
                 )}
               >
                 <ImagemLacoste url={img.url} alt="" className="aspect-square w-full" />
@@ -158,7 +174,7 @@ export function ImagensProdutoGaleria({
                     {ehPrincipal ? "P" : "S"}
                   </span>
                 )}
-                {!img.elegivel && (
+                {!podeEscolher(img) && (
                   <span className="absolute bottom-1 right-1 rounded bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
                     ✕
                   </span>

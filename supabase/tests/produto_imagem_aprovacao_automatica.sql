@@ -238,6 +238,10 @@ begin
 
   -- 7. Existing publication for the colour is never replaced automatically --------------------
   v_b := pg_temp.mk('A1', v_ok, u0, u2);
+  -- 20261201_002: a later candidate of a colour always needs a human decision.
+  perform pg_temp.expect('later candidate needs a human', pg_temp.erro(v_b), 'APROVACAO_HUMANA_EXIGIDA');
+  -- A legacy row without that flag still meets the publication guard.
+  update public.produto_imagem_candidatos set exige_aprovacao_humana = false where id = v_b;
   perform pg_temp.expect('pending publication exists', pg_temp.erro(v_b), 'PUBLICACAO_EXISTENTE');
 
   -- 8. Daily cap (2) ------------------------------------------------------------------------

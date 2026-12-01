@@ -40,7 +40,11 @@ function lerJson(file) {
   }
 }
 
-/** Columns and RPCs of migration 20261201_001 (current version), checked read-only. */
+/**
+ * Columns and RPCs of migrations 20261201_001 (automatic approval) and
+ * 20261201_002 (exige_aprovacao_humana: corrections and reacquisitions are
+ * never approved automatically), checked read-only.
+ */
 async function verificarCompatibilidade(supabase) {
   const faltando = [];
   const { data, error } = await supabase.rpc("get_aprovacao_automatica_status");
@@ -49,10 +53,14 @@ async function verificarCompatibilidade(supabase) {
     faltando.push("get_aprovacao_automatica_status()");
   const cols = await supabase
     .from("produto_imagem_candidatos")
-    .select("aprovacao_automatica,pontuacao_tentativas,pontuacao_tentativa_id")
+    .select(
+      "aprovacao_automatica,pontuacao_tentativas,pontuacao_tentativa_id,exige_aprovacao_humana",
+    )
     .limit(1);
   if (cols.error)
-    faltando.push("produto_imagem_candidatos.{aprovacao_automatica,pontuacao_tentativa_id}");
+    faltando.push(
+      "produto_imagem_candidatos.{aprovacao_automatica,pontuacao_tentativa_id,exige_aprovacao_humana}",
+    );
   return { ok: faltando.length === 0, faltando };
 }
 

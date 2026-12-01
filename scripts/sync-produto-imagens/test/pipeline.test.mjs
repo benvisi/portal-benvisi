@@ -142,7 +142,7 @@ test("missing migration fails clearly before any lock or write", async () => {
   const r = await executarPipeline(persist(), d);
   assert.equal(r.resultado, RESULTADO.FALHA_CONFIGURACAO);
   assert.equal(r.precisaAtencao, true);
-  assert.match(r.alertas[0].mensagem, /20261201_001/);
+  assert.match(r.alertas[0].mensagem, /20261201_001\/002/);
   assert.equal(codigoSaida(r), 3);
 });
 

@@ -421,6 +421,31 @@ back on, or an employee revokes them. Human-approved publications are never
 held. `get_aprovacao_automatica_status()` reports how many are queued
 (`publicacoes_automaticas_pendentes`).
 
+### Administrator corrections and reacquisition (Trello #64)
+
+Migration `20261201_002` adds the correction tools of the image page
+(`/administrativo/imagens-produto`). They need the
+`funcionarios.pode_corrigir_imagens_produto` capability as well as
+`pode_gerenciar_imagens_produto`. Nobody has it until it is granted per
+employee. What it means for the worker:
+
+- **Reacquisition.** An administrator can ask for a colour to be acquired
+  again. `listar_cores_estoque_sem_imagem` then lists that colour first, even
+  with no stock. The next `lote` run acquires it through the usual
+  `acquire.mjs` insert; no worker change is involved. A database trigger links
+  the new candidate to the request and marks it `exige_aprovacao_humana`.
+  A Lacoste miss goes into the usual 3-day skip list, and the request stays
+  open until a candidate arrives.
+- **No automatic-approval loop.** Every candidate of a colour that already had
+  one gets `exige_aprovacao_humana` (correction, reacquisition or manual
+  re-acquisition). `aprovar_candidato_imagem_automatico` refuses it with
+  `APROVACAO_HUMANA_EXIGIDA`, which the pipeline counts as a normal refusal.
+  The candidate stays pending for an employee to decide.
+- **Corrections are never scored.** "Corrigir seleção" copies the acquired
+  images and the stored AI notes into a new pending candidate. If the original
+  candidate was never scored, the copy's retry counter is set at the limit, so
+  no run pays to score it, and `npm run tentativas` refuses to reset it.
+
 ## End-to-end pipeline (`npm run pipeline`)
 
 ```powershell
@@ -438,7 +463,7 @@ npm run pipeline -- --persist --max-candidatos=40 --max-chamadas=50 --max-minuto
 
 The pipeline runs these steps in order:
 
-1. A read-only check of migration `20261201_001`. If it is missing, the run
+1. A read-only check of migrations `20261201_001` and `20261201_002`. If either is missing, the run
    fails with `falha_configuracao` (exit 3) before any lock or write.
 2. It takes the `lote` and `publicar` locks without waiting, so a standalone
    worker or another pipeline run means `bloqueado` and nothing runs. Its
@@ -456,7 +481,7 @@ The pipeline runs these steps in order:
 5. `publish.mjs --persist` publishes the queue: human and automatic
    approvals, never held ones.
 6. A JSON summary is printed and saved as
-   `%LOCALAPPDATA%PortalBenvisilogspipeline-<start>.json`.
+   `%LOCALAPPDATA%\PortalBenvisi\logs\pipeline-<start>.json`.
 
 A systemic failure (site blocked, acquisition retries exhausted, Anthropic
 credits or auth, a publication run error) stops the run cleanly. Anything

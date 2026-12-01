@@ -1,0 +1,37 @@
+import { ImagensProdutoAuditoria } from "@/components/imagensProduto/ImagensProdutoAuditoria";
+import { ImagensProdutoRevisaoView } from "@/components/imagensProduto/ImagensProdutoRevisaoView";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL,
+  IMAGENS_PRODUTO_ABA_REVISAO_LABEL,
+} from "@/config/constants";
+import { useImagensProdutoPermissaoCorrecao } from "@/hooks/useImagensProdutoPermissaoCorrecao";
+
+/**
+ * Image management page body (mounted only after the image-management
+ * permission was confirmed): the review queue and the approvals audit.
+ * Administrator corrections are shown only when the server confirms the
+ * correction capability, and every corrective RPC re-checks it.
+ */
+export function ImagensProdutoPainel({ sessionToken }: { sessionToken: string }) {
+  const podeCorrigir = useImagensProdutoPermissaoCorrecao(sessionToken);
+
+  return (
+    <Tabs defaultValue="revisao" className="flex flex-col gap-4">
+      <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:w-96">
+        <TabsTrigger value="revisao" className="min-h-11">
+          {IMAGENS_PRODUTO_ABA_REVISAO_LABEL}
+        </TabsTrigger>
+        <TabsTrigger value="auditoria" className="min-h-11">
+          {IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="revisao" className="mt-0">
+        <ImagensProdutoRevisaoView sessionToken={sessionToken} podeCorrigir={podeCorrigir} />
+      </TabsContent>
+      <TabsContent value="auditoria" className="mt-0">
+        <ImagensProdutoAuditoria sessionToken={sessionToken} podeCorrigir={podeCorrigir} />
+      </TabsContent>
+    </Tabs>
+  );
+}

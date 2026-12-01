@@ -1512,7 +1512,25 @@ export interface CandidatoImagemPendente {
   avaliacoes_ia: unknown;
   limitacoes: string[] | null;
   criado_em: string;
+  // Trello #64 (20261201_002). A missing AI evaluation is a state, never a rejection.
+  estado: EstadoCandidatoImagem;
+  pontuacao_tentativas: number;
+  origem: OrigemCandidatoImagem;
+  /** Administrator's reason when the candidate came from a correction or reacquisition. */
+  origem_motivo: string | null;
+  exige_aprovacao_humana: boolean;
 }
+
+export const ESTADOS_CANDIDATO_IMAGEM = [
+  "pronta",
+  "aguardando_avaliacao",
+  "avaliacao_esgotada",
+  "sem_imagem_elegivel",
+] as const;
+export type EstadoCandidatoImagem = (typeof ESTADOS_CANDIDATO_IMAGEM)[number];
+
+export type OrigemCandidatoImagem = "aquisicao" | "reaquisicao" | "correcao";
+const ORIGENS_CANDIDATO_IMAGEM: readonly string[] = ["aquisicao", "reaquisicao", "correcao"];
 
 export function isCandidatoImagemPendente(value: unknown): value is CandidatoImagemPendente {
   if (typeof value !== "object" || value === null) return false;
@@ -1536,7 +1554,111 @@ export function isCandidatoImagemPendente(value: unknown): value is CandidatoIma
     (candidate.limitacoes === null ||
       (Array.isArray(candidate.limitacoes) &&
         candidate.limitacoes.every((l) => typeof l === "string"))) &&
-    typeof candidate.criado_em === "string"
+    typeof candidate.criado_em === "string" &&
+    (ESTADOS_CANDIDATO_IMAGEM as readonly unknown[]).includes(candidate.estado) &&
+    typeof candidate.pontuacao_tentativas === "number" &&
+    ORIGENS_CANDIDATO_IMAGEM.includes(candidate.origem as string) &&
+    optionalString(candidate.origem_motivo) &&
+    typeof candidate.exige_aprovacao_humana === "boolean"
+  );
+}
+
+// get_aprovacoes_imagem_auditoria (Trello #64): approved candidates with their
+// final selection (Lacoste CDN URLs) and publication state, newest first.
+export type OrigemAprovacaoImagem = "automatica" | "humana" | "excecao";
+export type StatusPublicacaoImagem =
+  "pendente" | "ativa" | "substituida" | "revogada" | "cancelada";
+
+export interface AprovacaoImagemAuditoria {
+  candidato_id: string;
+  produto: string;
+  cor_codigo: string;
+  lacoste_product_name: string | null;
+  lacoste_color_label: string | null;
+  origem_aprovacao: OrigemAprovacaoImagem;
+  aprovado_em: string;
+  /** Reviewer nickname; null for automatic approvals (no fictitious reviewer). */
+  aprovado_por: string | null;
+  politica_versao: string | null;
+  categoria: string | null;
+  aprovacao_motivo: string | null;
+  revisao_observacao: string | null;
+  final_primary_url: string;
+  final_secondary_url: string | null;
+  candidato_origem: OrigemCandidatoImagem;
+  publicacao_id: string | null;
+  publicacao_status: StatusPublicacaoImagem | null;
+  publicado_em: string | null;
+  publicacao_encerrada_em: string | null;
+  publicacao_motivo_encerramento: string | null;
+  /** Corrections and reacquisitions start only from the most recent candidate of a colour. */
+  mais_recente: boolean;
+  /** A pending candidate or an open reacquisition already exists for the colour. */
+  correcao_em_andamento: boolean;
+}
+
+const ORIGENS_APROVACAO: readonly string[] = ["automatica", "humana", "excecao"];
+const STATUS_PUBLICACAO: readonly string[] = [
+  "pendente",
+  "ativa",
+  "substituida",
+  "revogada",
+  "cancelada",
+];
+
+export function isAprovacaoImagemAuditoria(value: unknown): value is AprovacaoImagemAuditoria {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  const optionalString = (v: unknown) => v === null || typeof v === "string";
+  return (
+    typeof row.candidato_id === "string" &&
+    typeof row.produto === "string" &&
+    typeof row.cor_codigo === "string" &&
+    optionalString(row.lacoste_product_name) &&
+    optionalString(row.lacoste_color_label) &&
+    ORIGENS_APROVACAO.includes(row.origem_aprovacao as string) &&
+    typeof row.aprovado_em === "string" &&
+    optionalString(row.aprovado_por) &&
+    optionalString(row.politica_versao) &&
+    optionalString(row.categoria) &&
+    optionalString(row.aprovacao_motivo) &&
+    optionalString(row.revisao_observacao) &&
+    typeof row.final_primary_url === "string" &&
+    optionalString(row.final_secondary_url) &&
+    ORIGENS_CANDIDATO_IMAGEM.includes(row.candidato_origem as string) &&
+    optionalString(row.publicacao_id) &&
+    (row.publicacao_status === null ||
+      STATUS_PUBLICACAO.includes(row.publicacao_status as string)) &&
+    optionalString(row.publicado_em) &&
+    optionalString(row.publicacao_encerrada_em) &&
+    optionalString(row.publicacao_motivo_encerramento) &&
+    typeof row.mais_recente === "boolean" &&
+    typeof row.correcao_em_andamento === "boolean"
+  );
+}
+
+// get_historico_imagem_cor (Trello #64): read-only timeline of one colour.
+export interface EventoHistoricoImagem {
+  ocorrido_em: string;
+  tipo: string;
+  funcionario: string | null;
+  motivo: string | null;
+  candidato_id: string | null;
+  publicacao_id: string | null;
+  detalhes: unknown;
+}
+
+export function isEventoHistoricoImagem(value: unknown): value is EventoHistoricoImagem {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  const optionalString = (v: unknown) => v === null || typeof v === "string";
+  return (
+    typeof row.ocorrido_em === "string" &&
+    typeof row.tipo === "string" &&
+    optionalString(row.funcionario) &&
+    optionalString(row.motivo) &&
+    optionalString(row.candidato_id) &&
+    optionalString(row.publicacao_id)
   );
 }
 

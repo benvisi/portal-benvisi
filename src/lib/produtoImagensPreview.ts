@@ -2,7 +2,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { CandidatoImagemPendente } from "@/integrations/supabase/contracts";
 import { AuthSession } from "@/lib/session";
-import { montarGaleria, selecaoValida } from "@/lib/produtoImagens";
+import { montarGaleria, selecaoValida, selecaoValidaExcecao } from "@/lib/produtoImagens";
+import {
+  criarAuditoriaPreview,
+  previewAuditoriaRpc,
+  type PreviewAuditoriaEstado,
+} from "@/lib/produtoImagensPreviewAuditoria";
 
 /**
  * Demonstration mode for the product image reviewer (Trello #10, Slice 5B-1).
@@ -18,8 +23,9 @@ import { montarGaleria, selecaoValida } from "@/lib/produtoImagens";
  *    real client is used);
  *  - runtime host allowlist (localhost / *.vercel.app) — the app refuses to
  *    start in mock mode anywhere else, e.g. a custom production domain;
- *  - only the three image-review RPCs are answered; every other RPC is
- *    rejected, so nothing else in the app can appear to work against real data.
+ *  - only the image-review RPCs are answered (review, audit and corrections
+ *    of Trello #64); every other RPC is rejected, so nothing else in the app
+ *    can appear to work against real data.
  *
  * The candidates below are a read-only snapshot of the seven pending
  * candidates (public Lacoste CDN images; AI notes shortened).
@@ -77,6 +83,31 @@ function candidato(
     })),
     limitacoes,
     criado_em: criadoEm,
+    estado: "pronta",
+    pontuacao_tentativas: 0,
+    origem: "aquisicao",
+    origem_motivo: null,
+    exige_aprovacao_humana: false,
+  };
+}
+
+/** Demo of the non-ready states: the AI has not (or could not) evaluate the images. */
+function semAvaliacao(
+  c: CandidatoImagemPendente,
+  estado: "aguardando_avaliacao" | "avaliacao_esgotada",
+  tentativas: number,
+): CandidatoImagemPendente {
+  return {
+    ...c,
+    estado,
+    pontuacao_tentativas: tentativas,
+    primary_candidate_url: null,
+    primary_candidate_reason: null,
+    secondary_candidate_url: null,
+    secondary_candidate_reason: null,
+    confianca: null,
+    avaliacoes_ia: null,
+    limitacoes: [],
   };
 }
 
@@ -88,7 +119,7 @@ function img(hash: string, file: string, flags: readonly [boolean, boolean]): Im
 }
 
 export function criarCandidatosPreview(): CandidatoImagemPendente[] {
-  return [
+  const lista = [
     candidato(
       "c361f2eb-c7d7-454f-8af0-0f3674999c94",
       "46SMA0045BR",
@@ -283,6 +314,16 @@ export function criarCandidatosPreview(): CandidatoImagemPendente[] {
       "2026-10-29T22:00:02Z",
     ),
   ];
+  // Trello #64 states: a reacquired colour, one awaiting the AI, one exhausted.
+  lista[1] = {
+    ...lista[1],
+    origem: "reaquisicao",
+    exige_aprovacao_humana: true,
+    origem_motivo: "Fotos do site eram da coleção anterior",
+  };
+  lista[4] = semAvaliacao(lista[4], "aguardando_avaliacao", 1);
+  lista[5] = semAvaliacao(lista[5], "avaliacao_esgotada", 3);
+  return lista;
 }
 
 // Created on first use so merely importing this module has no side effects.
@@ -293,9 +334,17 @@ function pendentes(): CandidatoImagemPendente[] {
   return pendentesCache;
 }
 
-/** Test helper: restores the seven pending candidates. */
+let auditoriaCache: PreviewAuditoriaEstado | null = null;
+
+function auditoria(): PreviewAuditoriaEstado {
+  auditoriaCache ??= criarAuditoriaPreview(criarCandidatosPreview());
+  return auditoriaCache;
+}
+
+/** Test helper: restores the seven pending candidates and the audit sample. */
 export function resetPreviewState(): void {
   pendentesCache = criarCandidatosPreview();
+  auditoriaCache = null;
 }
 
 type RpcResult = { data: unknown; error: { message: string; code?: string } | null };
@@ -303,8 +352,26 @@ type RpcResult = { data: unknown; error: { message: string; code?: string } | nu
 const ok = (data: unknown): RpcResult => ({ data, error: null });
 const fail = (message: string): RpcResult => ({ data: null, error: { message } });
 
-/** Mirrors the SQL rules of aprovar_candidato_imagem / rejeitar_candidato_imagem. */
+/** Mirrors the SQL rules of the review RPCs (and, simplified, the Trello #64 ones). */
 export function previewRpc(name: string, args: Record<string, unknown> = {}): RpcResult {
+  const auditoriaResult = previewAuditoriaRpc(auditoria(), name, args, (row, motivo) => {
+    const base = criarCandidatosPreview().find((c) => c.produto === row.produto);
+    if (!base) return;
+    pendentesCache = [
+      ...pendentes(),
+      {
+        ...base,
+        id: `preview-correcao-${row.candidato_id}`,
+        cor_codigo: row.cor_codigo,
+        origem: "correcao",
+        origem_motivo: motivo,
+        exige_aprovacao_humana: true,
+        criado_em: new Date().toISOString(),
+      },
+    ];
+  });
+  if (auditoriaResult) return auditoriaResult;
+
   switch (name) {
     case "get_produto_imagens_permissao":
       return ok(true);
@@ -325,6 +392,31 @@ export function previewRpc(name: string, args: Record<string, unknown> = {}): Rp
       if (!selecaoValida(galeria, { principal, secundaria })) return fail("IMAGEM_NAO_ELEGIVEL");
       pendentesCache = pendentes().filter((c) => c.id !== alvo.id);
       return ok(`preview-publicacao-${alvo.id}`);
+    }
+    case "aprovar_candidato_imagem_excecao": {
+      const alvo = pendentes().find((c) => c.id === args.p_candidato_id);
+      if (!alvo) return fail("CANDIDATO_NAO_ENCONTRADO");
+      const motivo = typeof args.p_motivo === "string" ? args.p_motivo.trim() : "";
+      if (motivo.length === 0) return fail("MOTIVO_OBRIGATORIO");
+      if (args.p_confirmo_somente_produto !== true)
+        return fail("CONFIRMACAO_SOMENTE_PRODUTO_OBRIGATORIA");
+      const principal =
+        typeof args.p_indice_principal === "number" ? args.p_indice_principal : null;
+      const secundaria =
+        typeof args.p_indice_secundaria === "number" ? args.p_indice_secundaria : null;
+      const galeria = montarGaleria(alvo.galeria, alvo.avaliacoes_ia);
+      if (!selecaoValidaExcecao(galeria, { principal, secundaria }))
+        return fail("IMAGEM_COM_PESSOA");
+      pendentesCache = pendentes().filter((c) => c.id !== alvo.id);
+      return ok(`preview-publicacao-${alvo.id}`);
+    }
+    case "solicitar_reaquisicao_imagem": {
+      const alvo = pendentes().find((c) => c.id === args.p_candidato_id);
+      if (!alvo) return fail("CANDIDATO_NAO_ENCONTRADO");
+      const motivo = typeof args.p_motivo === "string" ? args.p_motivo.trim() : "";
+      if (motivo.length === 0) return fail("MOTIVO_OBRIGATORIO");
+      pendentesCache = pendentes().filter((c) => c.id !== alvo.id);
+      return ok(`preview-reaquisicao-${alvo.id}`);
     }
     case "rejeitar_candidato_imagem": {
       const alvo = pendentes().find((c) => c.id === args.p_candidato_id);

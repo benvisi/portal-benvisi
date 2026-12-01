@@ -1147,6 +1147,168 @@ export const IMAGENS_PRODUTO_ERRO_MOTIVO_MESSAGE = "Informe o motivo da rejeiç�
 export const IMAGENS_PRODUTO_ERRO_GENERICO_MESSAGE =
   "Não foi possível concluir agora. Tente novamente.";
 
+// Trello #64 — review states, approvals audit and administrator corrections.
+export const IMAGENS_PRODUTO_ABA_REVISAO_LABEL = "Revisão";
+export const IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL = "Aprovações";
+export const IMAGENS_PRODUTO_ESTADO_FILTRO_LABEL = "Situação dos produtos";
+export const IMAGENS_PRODUTO_ESTADO_LABELS = {
+  pronta: "Prontos para revisão",
+  aguardando_avaliacao: "Aguardando avaliação da IA",
+  avaliacao_esgotada: "Avaliação da IA não concluída",
+  sem_imagem_elegivel: "Sem imagem elegível",
+} as const;
+export const IMAGENS_PRODUTO_ESTADO_BADGES = {
+  pronta: "Pronto para revisão",
+  aguardando_avaliacao: "Aguardando IA",
+  avaliacao_esgotada: "IA não concluiu",
+  sem_imagem_elegivel: "Sem imagem elegível",
+} as const;
+export const IMAGENS_PRODUTO_ESTADO_AVISOS = {
+  pronta: null,
+  aguardando_avaliacao:
+    "A IA ainda não avaliou estas imagens. Isso não é uma rejeição: o produto entra na revisão assim que a avaliação terminar.",
+  avaliacao_esgotada:
+    "A IA tentou avaliar estas imagens 3 vezes sem sucesso. Isso não é uma rejeição: um administrador pode aprovar com exceção ou pedir nova aquisição.",
+  sem_imagem_elegivel:
+    "A IA avaliou as imagens e nenhuma pode ser aprovada normalmente (pessoa na imagem ou avaliação inconclusiva).",
+} as const;
+export const IMAGENS_PRODUTO_FILA_ESTADO_VAZIO_MESSAGE = "Nenhum produto nesta situação.";
+export const IMAGENS_PRODUTO_ORIGEM_CORRECAO_LABEL = "Correção";
+export const IMAGENS_PRODUTO_ORIGEM_REAQUISICAO_LABEL = "Nova aquisição";
+export const IMAGENS_PRODUTO_ORIGEM_MOTIVO_PREFIX = "Motivo do administrador:";
+export const IMAGENS_PRODUTO_EXIGE_HUMANO_LABEL = "Exige aprovação humana";
+export const IMAGENS_PRODUTO_TENTATIVAS_LABEL = "Tentativas da IA";
+
+export const IMAGENS_PRODUTO_EXCECAO_ATIVAR_LABEL = "Aprovar com exceção";
+export const IMAGENS_PRODUTO_EXCECAO_SAIR_LABEL = "Voltar à aprovação normal";
+export const IMAGENS_PRODUTO_EXCECAO_MODO_MESSAGE =
+  "Modo exceção: você pode escolher imagens sem avaliação positiva da IA. Imagens com pessoa, que não são foto de produto ou de origem não permitida continuam bloqueadas.";
+export const IMAGENS_PRODUTO_EXCECAO_SELECIONAVEL_LABEL = "Selecionável com exceção";
+export const IMAGENS_PRODUTO_EXCECAO_CONFIRMAR_TITLE = "Aprovar com exceção?";
+export const IMAGENS_PRODUTO_EXCECAO_DESCRICAO =
+  "A seleção será publicada sem avaliação positiva da IA em pelo menos uma imagem. Seu nome, a data e o motivo ficam registrados.";
+export const IMAGENS_PRODUTO_EXCECAO_MOTIVO_LABEL = "Motivo da exceção (obrigatório)";
+export const IMAGENS_PRODUTO_EXCECAO_CHECKBOX_LABEL =
+  "Conferi as imagens selecionadas: mostram somente o produto, sem pessoas.";
+export const IMAGENS_PRODUTO_EXCECAO_CONFIRMAR_LABEL = "Confirmar aprovação";
+export const IMAGENS_PRODUTO_EXCECAO_APROVADO_MESSAGE =
+  "Aprovado com exceção! Publicação pendente.";
+export const IMAGENS_PRODUTO_EXCECAO_SELECAO_MESSAGE =
+  "Escolha ao menos uma imagem sem avaliação positiva da IA. Se todas foram aprovadas pela IA, use a aprovação normal.";
+
+export const IMAGENS_PRODUTO_REAQUISICAO_LABEL = "Solicitar nova aquisição";
+export const IMAGENS_PRODUTO_REAQUISICAO_TITLE = "Solicitar nova aquisição das imagens?";
+export const IMAGENS_PRODUTO_REAQUISICAO_DESCRICAO_PENDENTE =
+  "Este produto sairá da revisão (registrado como rejeitado, com o motivo) e as imagens serão buscadas novamente no site da Lacoste na próxima execução. O novo resultado exigirá aprovação humana.";
+export const IMAGENS_PRODUTO_REAQUISICAO_DESCRICAO_APROVADO =
+  "As imagens serão buscadas novamente no site da Lacoste na próxima execução. A aprovação e a publicação atuais não mudam; revogue a publicação se ela não puder continuar visível. O novo resultado exigirá aprovação humana.";
+export const IMAGENS_PRODUTO_REAQUISICAO_MOTIVO_LABEL = "Motivo (obrigatório)";
+export const IMAGENS_PRODUTO_REAQUISICAO_CONFIRMAR_LABEL = "Solicitar";
+export const IMAGENS_PRODUTO_REAQUISICAO_OK_MESSAGE =
+  "Nova aquisição solicitada. O novo resultado aparecerá na revisão.";
+
+export const IMAGENS_PRODUTO_CORRIGIR_LABEL = "Corrigir seleção";
+export const IMAGENS_PRODUTO_CORRIGIR_TITLE = "Corrigir a seleção destas imagens?";
+export const IMAGENS_PRODUTO_CORRIGIR_DESCRICAO =
+  "Um novo item com as mesmas imagens já adquiridas volta para a revisão, sem nova avaliação paga da IA. A decisão e a publicação atuais ficam no histórico; a publicação só é substituída quando a nova seleção for aprovada e publicada.";
+export const IMAGENS_PRODUTO_CORRIGIR_MOTIVO_LABEL = "O que está errado (obrigatório)";
+export const IMAGENS_PRODUTO_CORRIGIR_CONFIRMAR_LABEL = "Enviar para revisão";
+export const IMAGENS_PRODUTO_CORRIGIR_OK_MESSAGE =
+  "Seleção reaberta. O produto está em Revisão › Prontos para revisão.";
+
+export const IMAGENS_PRODUTO_REVOGAR_LABEL = "Revogar publicação";
+export const IMAGENS_PRODUTO_REVOGAR_TITLE = "Revogar esta publicação?";
+export const IMAGENS_PRODUTO_REVOGAR_DESCRICAO =
+  "As imagens deixam de aparecer na Consulta de Estoque imediatamente. A aprovação continua no histórico. Esta ação não pode ser desfeita.";
+export const IMAGENS_PRODUTO_REVOGAR_MOTIVO_LABEL = "Motivo da revogação (obrigatório)";
+export const IMAGENS_PRODUTO_REVOGAR_CONFIRMAR_LABEL = "Revogar";
+export const IMAGENS_PRODUTO_REVOGAR_OK_MESSAGE = "Publicação revogada.";
+
+export const IMAGENS_PRODUTO_AUDITORIA_TITLE = "Aprovações registradas";
+export const IMAGENS_PRODUTO_AUDITORIA_VAZIO_MESSAGE = "Nenhuma aprovação com estes filtros.";
+export const IMAGENS_PRODUTO_AUDITORIA_ERRO_MESSAGE =
+  "Não foi possível carregar as aprovações. Tente novamente.";
+export const IMAGENS_PRODUTO_FILTRO_ORIGEM_LABEL = "Origem";
+export const IMAGENS_PRODUTO_FILTRO_DE_LABEL = "De";
+export const IMAGENS_PRODUTO_FILTRO_ATE_LABEL = "Até";
+export const IMAGENS_PRODUTO_FILTRO_CATEGORIA_LABEL = "Categoria";
+export const IMAGENS_PRODUTO_FILTRO_VERSAO_LABEL = "Versão da política";
+export const IMAGENS_PRODUTO_FILTRO_TODAS_LABEL = "Todas";
+export const IMAGENS_PRODUTO_FILTRO_LIMPAR_LABEL = "Limpar filtros";
+export const IMAGENS_PRODUTO_ORIGEM_APROVACAO_LABELS = {
+  automatica: "Automática",
+  humana: "Humana",
+  excecao: "Exceção do administrador",
+} as const;
+export const IMAGENS_PRODUTO_CATEGORIA_LABELS: Readonly<Record<string, string>> = {
+  polo: "Polo",
+  tshirt: "Camiseta",
+  shirt: "Camisa",
+  pants: "Calça/bermuda",
+  sneaker: "Tênis",
+  cap: "Boné",
+  accessory: "Acessório",
+  other: "Outros",
+};
+export const IMAGENS_PRODUTO_PUBLICACAO_STATUS_LABELS = {
+  pendente: "Publicação pendente",
+  ativa: "Publicada",
+  substituida: "Substituída",
+  revogada: "Revogada",
+  cancelada: "Cancelada",
+} as const;
+export const IMAGENS_PRODUTO_SEM_PUBLICACAO_LABEL = "Sem publicação";
+export const IMAGENS_PRODUTO_APROVADO_EM_PREFIX = "Aprovado em";
+export const IMAGENS_PRODUTO_APROVADO_POR_PREFIX = "por";
+export const IMAGENS_PRODUTO_VERSAO_PREFIX = "Política";
+export const IMAGENS_PRODUTO_DETALHES_LABEL = "Detalhes";
+export const IMAGENS_PRODUTO_HISTORICO_TITLE = "Histórico desta cor";
+export const IMAGENS_PRODUTO_HISTORICO_VAZIO_MESSAGE = "Sem registros.";
+export const IMAGENS_PRODUTO_HISTORICO_ERRO_MESSAGE = "Não foi possível carregar o histórico.";
+export const IMAGENS_PRODUTO_HISTORICO_TIPOS: Readonly<Record<string, string>> = {
+  candidato_aquisicao: "Imagens adquiridas",
+  candidato_reaquisicao: "Imagens adquiridas novamente",
+  candidato_correcao: "Seleção reaberta para revisão",
+  aprovacao_humana: "Aprovado",
+  aprovacao_automatica: "Aprovado automaticamente",
+  aprovacao_excecao: "Aprovado com exceção",
+  rejeicao: "Rejeitado",
+  publicacao_ativada: "Publicado",
+  publicacao_substituida: "Publicação substituída",
+  publicacao_revogada: "Publicação revogada",
+  publicacao_cancelada: "Publicação cancelada",
+  revogacao: "Publicação revogada",
+  correcao_selecao: "Correção solicitada",
+  reaquisicao: "Nova aquisição solicitada",
+};
+export const IMAGENS_PRODUTO_CORRECAO_EM_ANDAMENTO_MESSAGE =
+  "Já existe uma revisão ou nova aquisição em andamento para esta cor.";
+export const IMAGENS_PRODUTO_NAO_MAIS_RECENTE_MESSAGE =
+  "Existe uma decisão mais recente para esta cor; corrija a partir dela.";
+export const IMAGENS_PRODUTO_MOTIVO_HELP = "Fica registrado com seu nome e a data.";
+
+export const IMAGENS_PRODUTO_ERRO_SEM_PERMISSAO_CORRECAO_MESSAGE =
+  "Somente administradores de imagens podem fazer correções.";
+export const IMAGENS_PRODUTO_ERRO_MOTIVO_OBRIGATORIO_MESSAGE = "Informe o motivo.";
+export const IMAGENS_PRODUTO_ERRO_MOTIVO_LONGO_MESSAGE =
+  "O motivo pode ter no máximo 500 caracteres.";
+export const IMAGENS_PRODUTO_ERRO_PESSOA_MESSAGE =
+  "A IA identificou uma pessoa em uma das imagens escolhidas. Essa imagem não pode ser aprovada.";
+export const IMAGENS_PRODUTO_ERRO_CONFIRMACAO_MESSAGE =
+  "Confirme que as imagens mostram somente o produto.";
+export const IMAGENS_PRODUTO_ERRO_EXCECAO_DESNECESSARIA_MESSAGE =
+  "As imagens escolhidas já foram aprovadas pela IA. Use a aprovação normal.";
+export const IMAGENS_PRODUTO_ERRO_PONTUACAO_EM_ANDAMENTO_MESSAGE =
+  "A IA está avaliando este produto agora. Tente novamente em alguns minutos.";
+export const IMAGENS_PRODUTO_ERRO_MAIS_RECENTE_MESSAGE =
+  "Existe um registro mais recente para esta cor. Atualize a lista.";
+export const IMAGENS_PRODUTO_ERRO_REAQUISICAO_PENDENTE_MESSAGE =
+  "Já existe uma nova aquisição solicitada para esta cor.";
+export const IMAGENS_PRODUTO_ERRO_SEM_IMAGENS_MESSAGE =
+  "Não há imagens adquiridas para corrigir. Solicite uma nova aquisição.";
+export const IMAGENS_PRODUTO_ERRO_PUBLICACAO_MESSAGE =
+  "Esta publicação não está mais ativa. Atualize a lista.";
+
 // Consulta de Estoque — published product images.
 export const PRODUTO_IMAGENS_BUCKET = "produto-imagens-publicadas";
 export const ESTOQUE_IMAGEM_ABRIR_LABEL = "Ver imagens da cor";
