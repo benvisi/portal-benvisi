@@ -24,7 +24,14 @@ import { LOCKS_HERDADOS_ENV, acquireRunLock, descreverLocksHerdados } from "./ru
 import { defaultLoteLockFile, keyOf } from "./lote-selecao.mjs";
 import { readRuntimeConfig } from "./runtime.mjs";
 import { runWorker } from "./lote.mjs";
-import { codigoSaida, executarPipeline, parsePipelineArgs } from "./pipeline-core.mjs";
+import {
+  codigoSaida,
+  executarPipeline,
+  parsePipelineArgs,
+  resumoDeFalhaInicial,
+} from "./pipeline-core.mjs";
+import { ocultarSegredos } from "./notificacoes.mjs";
+import { notificarResumo } from "./notificacoes-envio.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(here, "..", ".env") });
@@ -41,9 +48,10 @@ function lerJson(file) {
 }
 
 /**
- * Columns and RPCs of migrations 20261201_001 (automatic approval) and
+ * Columns and RPCs of migrations 20261201_001 (automatic approval),
  * 20261201_002 (exige_aprovacao_humana: corrections and reacquisitions are
- * never approved automatically), checked read-only.
+ * never approved automatically) and 20261201_003 (exhausted publications,
+ * for the exception e-mails), checked read-only.
  */
 async function verificarCompatibilidade(supabase) {
   const faltando = [];
@@ -61,6 +69,8 @@ async function verificarCompatibilidade(supabase) {
     faltando.push(
       "produto_imagem_candidatos.{aprovacao_automatica,pontuacao_tentativa_id,exige_aprovacao_humana}",
     );
+  const esg = await supabase.rpc("listar_publicacoes_imagem_esgotadas", { p_limite: 1 });
+  if (esg.error) faltando.push("listar_publicacoes_imagem_esgotadas()");
   return { ok: faltando.length === 0, faltando };
 }
 
@@ -179,24 +189,64 @@ function criarDeps(supabase) {
         }
       );
     },
+
+    listarPublicacoesEsgotadas: async () => {
+      const { data, error } = await supabase.rpc("listar_publicacoes_imagem_esgotadas", {
+        p_limite: 50,
+      });
+      if (error) throw new Error(`listar_publicacoes_imagem_esgotadas: ${error.message}`);
+      return (data ?? []).map((p) => ({
+        publicacaoId: p.publicacao_id,
+        produto: p.produto,
+        corCodigo: p.cor_codigo,
+        tentativas: p.tentativas,
+        ultimoErro: p.ultimo_erro ? String(p.ultimo_erro).slice(0, 200) : null,
+        falhaPermanenteEm: p.falha_permanente_em,
+      }));
+    },
   };
 }
 
-async function main() {
-  const opts = parsePipelineArgs(process.argv.slice(2));
+async function executar(argv) {
+  const opts = parsePipelineArgs(argv);
   stamp(
     `modo=${opts.persist ? "PERSIST" : "prévia (somente leitura)"} max-candidatos=${opts.maxCandidatos} ` +
       `max-chamadas=${opts.maxChamadas} max-minutos=${opts.maxMinutos} max-publicacoes=${opts.maxPublicacoes}`,
   );
-  const supabase = createWorkerClient();
-  const resumo = await executarPipeline(opts, criarDeps(supabase));
+  return executarPipeline(opts, criarDeps(createWorkerClient()));
+}
 
-  console.log(JSON.stringify(resumo, null, 2));
-  if (opts.persist) {
-    const dir = logDir();
+async function main() {
+  const argv = process.argv.slice(2);
+  let resumo;
+  try {
+    resumo = await executar(argv);
+  } catch (e) {
+    // Failed before a summary existed (missing .env, bad arguments, client).
+    console.error(
+      `${new Date().toISOString()} [pipeline] ERRO: ${ocultarSegredos(e?.message ?? e)}`,
+    );
+    resumo = resumoDeFalhaInicial(e, {
+      persist: argv.includes("--persist"),
+      agora: Date.now(),
+      execucaoId: crypto.randomUUID(),
+    });
+  }
+
+  const dir = logDir();
+  const nome = `pipeline-${resumo.inicio.replace(/[-:]/g, "").replace(/\..*$/, "")}.json`;
+  // Exception e-mail first, so its outcome is part of the saved summary. It
+  // never throws and never changes the run's result or exit code.
+  resumo.notificacao = await notificarResumo(resumo, {
+    logs: { resumo: path.join(dir, nome), pasta: dir },
+    log: stamp,
+  });
+
+  const json = ocultarSegredos(JSON.stringify(resumo, null, 2));
+  console.log(json);
+  if (resumo.modo === "persist") {
     fs.mkdirSync(dir, { recursive: true });
-    const nome = `pipeline-${resumo.inicio.replace(/[-:]/g, "").replace(/\..*$/, "")}.json`;
-    fs.writeFileSync(path.join(dir, nome), JSON.stringify(resumo, null, 2));
+    fs.writeFileSync(path.join(dir, nome), json);
     stamp(`resumo gravado em ${path.join(dir, nome)}`);
   }
   stamp(
@@ -207,6 +257,9 @@ async function main() {
 
 if (process.argv[1]?.endsWith("pipeline.mjs"))
   main().catch((e) => {
-    console.error(`${new Date().toISOString()} [pipeline] ERRO: ${e.message}`);
+    // Last resort (e.g. the log folder is not writable): still exit non-zero.
+    console.error(
+      `${new Date().toISOString()} [pipeline] ERRO: ${ocultarSegredos(e?.message ?? e)}`,
+    );
     process.exit(1);
   });

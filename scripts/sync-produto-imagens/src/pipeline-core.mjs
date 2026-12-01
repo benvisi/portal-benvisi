@@ -30,13 +30,17 @@ export const LOTE_SISTEMICO = Object.freeze([
 ]);
 const LOTE_LIMITE = ["limite_chamadas", "tempo_limite"];
 
-// Alerts that describe normal operation (limits doing their job); everything
-// else marks the run as needing attention (future exception e-mail).
+// Alerts that describe normal operation (limits doing their job, failures that
+// retry on their own, a deliberate stop); everything else marks the run as
+// needing attention (exception e-mail, see notificacoes.mjs).
 export const ALERTAS_ROTINA = Object.freeze([
   "aprovacao_desativada",
+  "aprovacao_desligada_durante_execucao", // kill switch turned off on purpose
   "tempo_limite",
   "limite_chamadas",
   "limite_diario",
+  "publicacao_falhas", // retried automatically with backoff (20261103_001)
+  "interrompido", // operator stop; the next run resumes
 ]);
 
 // Refusals from the approval RPC that end the approval step for this run.
@@ -126,6 +130,7 @@ function etapasVazias() {
       processadas: 0,
       ativadas: 0,
       falhas: 0,
+      esgotadas: [],
     },
   };
 }
@@ -140,7 +145,9 @@ function etapasVazias() {
  *   previaLote(opts): lote summary, previaPublicacao(): {fila},
  *   executarLote({limit, maxChamadas, maxMinutos}): lote summary,
  *   lerCandidatos(keys): rows, aprovar(id): {ok, publicacaoId?, codigo?},
- *   executarPublicacao({limit, maxMinutos}): publish summary }
+ *   executarPublicacao({limit, maxMinutos}): publish summary,
+ *   listarPublicacoesEsgotadas(): [{publicacaoId, produto, corCodigo, tentativas,
+ *     ultimoErro, falhaPermanenteEm}] }
  */
 export async function executarPipeline(opts, deps) {
   const t0 = deps.now();
@@ -177,9 +184,7 @@ export async function executarPipeline(opts, deps) {
     resumo.precisaAtencao =
       [RESULTADO.FALHA_CONFIGURACAO, RESULTADO.FALHA_SISTEMICA, RESULTADO.ERRO].includes(
         resultado,
-      ) ||
-      resumo.etapas.publicacao.falhas > 0 ||
-      resumo.alertas.some((a) => !ALERTAS_ROTINA.includes(a.codigo));
+      ) || resumo.alertas.some((a) => !ALERTAS_ROTINA.includes(a.codigo));
     return resumo;
   };
 
@@ -188,7 +193,7 @@ export async function executarPipeline(opts, deps) {
   if (!resumo.compatibilidade.ok) {
     alerta(
       "migracao_ausente",
-      `migrações 20261201_001/002 ausentes ou desatualizadas: ${resumo.compatibilidade.faltando.join(", ")}`,
+      `migrações 20261201_001/002/003 ausentes ou desatualizadas: ${resumo.compatibilidade.faltando.join(", ")}`,
     );
     return finalizar(RESULTADO.FALHA_CONFIGURACAO, "migracao_ausente");
   }
@@ -343,6 +348,14 @@ export async function executarPipeline(opts, deps) {
     if (!config.habilitada)
       alerta("aprovacao_desativada", "aprovação automática desativada (normal)");
 
+    // Publications whose 5 attempts are used up need a person (re-queue or revoke).
+    pubEtapa.esgotadas = await deps.listarPublicacoesEsgotadas();
+    if (pubEtapa.esgotadas.length > 0)
+      alerta(
+        "publicacao_esgotada",
+        `${pubEtapa.esgotadas.length} publicação(ões) com tentativas esgotadas aguardando intervenção`,
+      );
+
     const nadaAFazer =
       lote.codigo === "sem_elegiveis" &&
       (lote.prontos ?? 0) === 0 &&
@@ -359,6 +372,37 @@ export async function executarPipeline(opts, deps) {
   } finally {
     locks.release();
   }
+}
+
+const ERRO_CONFIGURACAO =
+  /SUPABASE_URL|SERVICE_ROLE|ANTHROPIC_API_KEY|.env|opção desconhecida|deve ser um inteiro|não aceita valor/i;
+
+/**
+ * Summary for a run that failed before executarPipeline could produce one
+ * (missing .env, bad arguments, client creation). Shaped like a normal summary
+ * so the exception e-mail and the exit code work the same way.
+ */
+export function resumoDeFalhaInicial(erro, { persist, agora, execucaoId }) {
+  const mensagem = String(erro?.message ?? erro).slice(0, 500);
+  const config = ERRO_CONFIGURACAO.test(mensagem);
+  const codigo = config ? "configuracao_invalida" : "erro";
+  const quando = new Date(agora).toISOString();
+  return {
+    versao: RESUMO_VERSAO,
+    execucaoId,
+    modo: persist ? "persist" : "previa",
+    inicio: quando,
+    fim: quando,
+    duracaoS: 0,
+    resultado: config ? RESULTADO.FALHA_CONFIGURACAO : RESULTADO.ERRO,
+    codigoParada: codigo,
+    precisaAtencao: true,
+    limites: null,
+    compatibilidade: null,
+    aprovacaoConfig: null,
+    etapas: etapasVazias(),
+    alertas: [{ codigo, mensagem }],
+  };
 }
 
 /** Process exit code for a summary: 0 = nothing for a human to fix. */

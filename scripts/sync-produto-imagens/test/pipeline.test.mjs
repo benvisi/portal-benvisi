@@ -82,6 +82,7 @@ function deps(over = {}) {
       calls.pub.push(o);
       return { codigo: "ok", fila: 2, processadas: 2, ativadas: 2, falhas: 0 };
     },
+    listarPublicacoesEsgotadas: async () => [],
     ...over,
   };
   return d;
@@ -259,7 +260,8 @@ test("kill switch flipped during the run stops the approval step", async () => {
   const r = await executarPipeline(persist(), d);
   assert.equal(d.calls.aprovar.length, 1);
   assert.ok(r.alertas.some((x) => x.codigo === "aprovacao_desligada_durante_execucao"));
-  assert.equal(r.precisaAtencao, true);
+  // Turning automatic approval off is deliberate: no exception e-mail.
+  assert.equal(r.precisaAtencao, false);
 });
 
 test("systemic acquisition/scoring failure stops cleanly: no approval, no publication", async () => {
@@ -300,7 +302,7 @@ test("unexpected errors are reported and locks are always released", async () =>
   assert.equal(codigoSaida(r), 1);
 });
 
-test("publication outcomes: run error is systemic; item failures are partial and need attention", async () => {
+test("publication outcomes: run error is systemic; retryable item failures are routine", async () => {
   const erro = await executarPipeline(
     persist(),
     deps({ executarPublicacao: async () => ({ codigo: "erro", erro: "bucket indisponível" }) }),
@@ -319,7 +321,27 @@ test("publication outcomes: run error is systemic; item failures are partial and
     }),
   );
   assert.equal(falhas.resultado, RESULTADO.PARCIAL);
-  assert.equal(falhas.precisaAtencao, true);
+  // Retried automatically with backoff; only exhausted retries need a person.
+  assert.equal(falhas.precisaAtencao, false);
+});
+
+test("exhausted publication retries need attention even on an otherwise good run", async () => {
+  const esgotada = {
+    publicacaoId: "pub-x",
+    produto: "L1212",
+    corCodigo: "001",
+    tentativas: 5,
+    ultimoErro: "timeout",
+    falhaPermanenteEm: "2026-12-01T10:00:00Z",
+  };
+  const r = await executarPipeline(
+    persist(),
+    deps({ listarPublicacoesEsgotadas: async () => [esgotada] }),
+  );
+  assert.equal(r.resultado, RESULTADO.SUCESSO);
+  assert.deepEqual(r.etapas.publicacao.esgotadas, [esgotada]);
+  assert.ok(r.alertas.some((a) => a.codigo === "publicacao_esgotada"));
+  assert.equal(r.precisaAtencao, true);
 });
 
 test("summary carries the fields a future exception e-mail needs", async () => {

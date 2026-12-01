@@ -463,7 +463,7 @@ npm run pipeline -- --persist --max-candidatos=40 --max-chamadas=50 --max-minuto
 
 The pipeline runs these steps in order:
 
-1. A read-only check of migrations `20261201_001` and `20261201_002`. If either is missing, the run
+1. A read-only check of migrations `20261201_001`, `20261201_002` and `20261201_003`. If any is missing, the run
    fails with `falha_configuracao` (exit 3) before any lock or write.
 2. It takes the `lote` and `publicar` locks without waiting, so a standalone
    worker or another pipeline run means `bloqueado` and nothing runs. Its
@@ -505,3 +505,63 @@ The summary is meant as the input for future exception e-mails. Its fields
 are `versao`, `execucaoId`, `inicio`/`fim`/`duracaoS`, `resultado`,
 `codigoParada`, `limites`, `compatibilidade`, `aprovacaoConfig`, `etapas`
 (`aquisicao`, `pontuacao`, `aprovacao`, `publicacao`) and `alertas`.
+
+### Exception e-mails
+
+At the end of every `npm run pipeline` run, the summary goes through
+`src/notificacoes.mjs`. Only problems that need a person send an e-mail, to
+`NOTIFICACAO_PARA` (default `josh@benvisi.com.br`):
+
+| Sends an e-mail                                                                                                   | Never sends an e-mail                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Lacoste acquisition failed after its automatic retries (`falha_sistemica_aquisicao`, `site_bloqueado`)            | Successful runs, empty queues                                               |
+| Anthropic credits or authentication (`creditos_anthropic`)                                                        | Candidates referred to human review                                         |
+| Migration or configuration incompatible (`migracao_ausente`, missing `.env`, invalid arguments)                   | Run, paid-call or daily-cap limits; overlapping runs                        |
+| Publications with exhausted retries (5 failures, `listar_publicacoes_imagem_esgotadas`, migration `20261201_003`) | Publication failures that are still being retried; an operator interruption |
+| Unexpected errors, including a failed publication run                                                             | Automatic approval switched off, before or during a run                     |
+
+Previews (`npm run pipeline` without `--persist`) never send an e-mail.
+
+- **One e-mail per run, in pt-BR.** It says what the problem is, what work it
+  affects and what to do, and gives the run summary file and the log folder.
+- **Deduplication.** The state is kept in `NOTIFICACAO_ESTADO_FILE`
+  (`%LOCALAPPDATA%\PortalBenvisi\notificacoes-estado.json`) and survives
+  across runs. The same problem is e-mailed once, then as a reminder every
+  24 h while it continues. Exhausted publications are e-mailed once per
+  publication. A completed run without the problem closes it, so a later
+  recurrence is new again; a blocked run or a failure at an earlier stage
+  closes nothing.
+- **Flood control.** At most 6 e-mails in any 24 h. Anything over the cap is
+  left for a later run.
+- **Delivery failures.** A failure to send is logged and recorded in the
+  summary (`notificacao`). It is never thrown, and it never changes the run's
+  result or exit code. Because it isn't recorded as sent, the next run tries
+  again.
+- **Credentials.** Keys, tokens and JWTs are redacted, together with the
+  value of any environment variable named like a key, secret, token or
+  password. This applies to the e-mail, the printed summary and the saved
+  summary.
+
+Safe test mode (no database, no API, never sends):
+
+```powershell
+npm run notificacoes -- --simular=anthropic   # aquisicao | anthropic | configuracao | publicacao_esgotada | erro | sucesso
+```
+
+It always uses the mock transport and a temporary state file, and prints the
+e-mail it would send.
+
+**Transport.** The default is `mock`: each e-mail is written as JSON to
+`%LOCALAPPDATA%\PortalBenvisi\notificacoes-mock`. `desativado` turns e-mail
+off. **No real provider is wired yet**: choosing one needs an account and a
+credential, which is a separate decision.
+
+**Not covered: runs that never happen.** A server that is off, asleep, has
+lost its network or whose scheduled task is broken cannot report its own
+failure. Detecting a missed run needs an outside watcher, for example:
+
+- a heartbeat ping at the end of every run to a dead-man's-switch service
+  (Healthchecks.io, Better Stack, Cronitor) that e-mails when a ping is late;
+- or a check in Supabase on the latest `pipeline` run time.
+
+This is not implemented yet.
