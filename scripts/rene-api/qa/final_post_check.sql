@@ -1,8 +1,10 @@
 -- René API — final QA post-check (read-only). Run FIRST (pre-check) and LAST
 -- in the manual package. Expected values are the QA state verified after all
--- slices were applied (2026-12-01). Every row should read PASS; INFO rows
--- are context. A FAIL caused only by unrelated QA activity (another person
--- using QA) must be investigated, not ignored.
+-- slices were applied and the D2.1 correction (2026-12-01). Also detects a
+-- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
+-- Every row should read PASS; INFO rows are context. A FAIL caused only by
+-- unrelated QA activity (another person using QA) must be investigated, not
+-- ignored.
 with snap as (
   select 'f:' || p.oid::regprocedure::text k, md5(pg_get_functiondef(p.oid) || coalesce(p.proacl::text,'')) h
   from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.prokind in ('f','p')
@@ -28,9 +30,9 @@ atual(item, valor) as (
     ('failure-counter rows',           (select count(*)::text from public.api_falhas_autenticacao)),
     ('rate-limit windows',             (select count(*)::text from public.api_uso_janelas)),
     ('René suggestions',               (select count(*)::text from public.estoque_termos_busca t join public.funcionarios f on f.id = t.sugerido_por where f.cargo = 'Assistente')),
-    ('fixture employees',              (select count(*)::text from public.funcionarios where apelido::text ilike any (array['QA Ficticio%', 'QA Op %', 'QA Emb %', 'QA Regressao%']))),
+    ('fixture employees',              (select count(*)::text from public.funcionarios where apelido::text ilike any (array['QA Ficticio%', 'QA Op %', 'QA Emb %', 'QA Regressao%', 'QA Demo %']))),
     ('fixture inventory ZZQA*',        (select (count(*) + (select count(*) from public.estoque_barcodes where produto like 'ZZQA%') + (select count(*) from public.estoque_precos_atual where produto like 'ZZQA%'))::text from public.estoque_atual where produto like 'ZZQA%')),
-    ('fixture colour map *QA',         (select count(*)::text from public.estoque_cores_mapeamento where cor_codigo in ('0QA', '1QA', '2QA'))),
+    ('fixture colour map *QA',         (select count(*)::text from public.estoque_cores_mapeamento where cor_codigo in ('0QA', '1QA', '2QA', '0QD', '1QD'))),
     ('fixture search terms',           (select count(*)::text from public.estoque_termos_busca where produto like 'ZZQA%' or produto = 'TESTE-API-QA')),
     ('fixture image files',            (select count(*)::text from public.produto_imagem_publicacao_arquivos where storage_path like 'qa-ficticio/%')),
     ('fixture sales (QA90x)',          (select count(*)::text from public.vendas_diarias_vendedor where codigo_vendedor_linx like 'QA9%')),
@@ -42,7 +44,7 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '314'), ('schema fingerprint', '244bab123e2c288724859ddaa14ede58'),
+    ('schema objects', '314'), ('schema fingerprint', '58ffbe27b320d4a702fb7181d1d6207d'),
     ('rene_* endpoints', '19'), ('active catalogued endpoints', '19'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),

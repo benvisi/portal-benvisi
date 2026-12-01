@@ -17,8 +17,14 @@ begin;
 --     Manaus calendar day, configurable in api_config.limite_sugestoes_dia
 --     (default 20); serialized with an advisory transaction lock so
 --     concurrent requests cannot overshoot;
---   * the reference must exist in current inventory (estoque_atual) —
---     a conservative input check for a machine client (OPEN DECISION D2.1).
+--   * the reference must be a KNOWN catalog reference (DECISION D2.1,
+--     approved 2026-12-01): present in current inventory (estoque_atual)
+--     OR in the Linx barcode catalog (estoque_barcodes). estoque_atual drops
+--     a reference entirely when it sells out, while estoque_barcodes keeps
+--     out-of-stock references, so known-but-out-of-stock references are
+--     accepted and unknown references are rejected (PRODUTO_NAO_ENCONTRADO).
+--     Employees have no such check (terms outlive stock); the machine client
+--     gets this input guard against hallucinated references.
 -- Rejected attempts (invalid, duplicate, over limit) are audited and do not
 -- count toward the limit.
 --
@@ -95,7 +101,10 @@ begin
   end if;
   v_params := jsonb_build_object('produto', v_produto, 'termo', v_termo);
 
-  if not exists (select 1 from public.estoque_atual a where a.produto = v_produto) then
+  -- Known catalog reference (D2.1): in stock, or known to the Linx barcode
+  -- catalog even when out of stock. Both lookups use the produto indexes.
+  if not exists (select 1 from public.estoque_atual a where a.produto = v_produto)
+     and not exists (select 1 from public.estoque_barcodes b where b.produto = v_produto) then
     perform public.api_registrar_auditoria(v_auth.id_credencial, 'termos_busca_sugerir', 'parametro_invalido', null, v_params);
     return public.api_resposta_erro('PRODUTO_NAO_ENCONTRADO');
   end if;

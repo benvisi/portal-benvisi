@@ -57,7 +57,7 @@ begin
   assert not exists (select 1 from public.estoque_termos_busca where produto = 'ZZQA-T2' and termo = 'termo novo qa'), 'A3 row written';
   perform pg_temp.hdr(c_tok);
 
-  -- B. Input validation (existing helpers) and inventory existence
+  -- B. Input validation (existing helpers) and known-reference check (D2.1)
   assert public.rene_termos_busca_sugerir('ZZQA-T2', 'ab') ->> 'erro' = 'TERMO_INVALIDO', 'B1 2-char term';
   assert public.rene_termos_busca_sugerir('ZZQA-T2', repeat('x', 31)) ->> 'erro' = 'TERMO_INVALIDO', 'B1 31-char term';
   assert public.rene_termos_busca_sugerir('ZZQA-T2', 'drop; table') ->> 'erro' = 'TERMO_INVALIDO', 'B1 punctuation';
@@ -132,6 +132,37 @@ begin
                      and exists (select 1 from jsonb_object_keys(parametros) k where k not in ('produto', 'termo', 'desde', 'limite'))), 'H1 audit keys';
   select count(*) into v_n from public.api_auditoria where id_credencial = v_cred and endpoint = 'termos_busca_sugerir' and resultado = 'ok';
   assert v_n = 4, 'H2 ok audit count ' || v_n;
+
+  -- I. Decision D2.1: known catalog references are accepted even when out of
+  --    stock; unknown references are rejected. (Placed last so the counts in
+  --    B–H are unaffected.) ZZQA-T2B is known to the Linx barcode catalog but
+  --    has no estoque_atual row (sold out); ZZQA-T2C only has search-term
+  --    history, which is NOT a catalog source.
+  insert into public.estoque_barcodes (codigo_barra, produto, cor_codigo, tamanho_key, tamanho_venda, desc_produto, cor_descricao_linx)
+  values ('0QA T2B 000001', 'ZZQA-T2B', '0QA', 1, 'U', 'BERMUDA FICTICIA QA ESGOTADA', 'VERDE QA LINX');
+  insert into public.estoque_termos_busca (produto, termo, termo_sugerido, status, origem, sugerido_por, moderado_por, moderado_em)
+  values ('ZZQA-T2C', 'termo historico qa', 'termo historico qa', 'aprovado', 'admin', v_ger, v_ger, now());
+  assert not exists (select 1 from public.estoque_atual where produto in ('ZZQA-T2B', 'ZZQA-T2C'))
+     and not exists (select 1 from public.estoque_barcodes where produto = 'ZZQA-T2C'), 'I0 fixture shape';
+
+  v_r := public.rene_termos_busca_sugerir(' zzqa-t2b ', 'bermuda esgotada qa');
+  assert (v_r ->> 'ok')::boolean and v_r #>> '{dados,produto}' = 'ZZQA-T2B' and v_r #>> '{dados,status}' = 'pendente', 'I1 out-of-stock known reference rejected: ' || v_r::text;
+  assert exists (select 1 from public.estoque_termos_busca where produto = 'ZZQA-T2B' and termo = 'bermuda esgotada qa'
+                 and status = 'pendente' and origem = 'sugestao' and sugerido_por = v_rene), 'I1 row shape';
+  assert exists (select 1 from public.get_termos_busca_pendentes(v_sess) x where x.produto = 'ZZQA-T2B'), 'I1 not in moderation queue';
+  assert public.rene_termos_busca_sugerir('ZZQA-T2B', 'Bermuda Esgotada QA') ->> 'erro' = 'TERMO_JA_PENDENTE', 'I2 duplicate on out-of-stock reference';
+
+  select count(*) into v_n from public.api_auditoria where id_credencial = v_cred and resultado = 'parametro_invalido';
+  assert public.rene_termos_busca_sugerir('ZZQA-NAOEXISTE2', 'termo novo qa') ->> 'erro' = 'PRODUTO_NAO_ENCONTRADO', 'I3 unknown reference accepted';
+  assert public.rene_termos_busca_sugerir('ZZQA-T2C', 'outro termo qa') ->> 'erro' = 'PRODUTO_NAO_ENCONTRADO', 'I4 term history treated as catalog';
+  assert not exists (select 1 from public.estoque_termos_busca where produto in ('ZZQA-NAOEXISTE2') or (produto = 'ZZQA-T2C' and sugerido_por = v_rene)), 'I3 row written for unknown reference';
+  assert (select count(*) from public.api_auditoria where id_credencial = v_cred and resultado = 'parametro_invalido') = v_n + 2, 'I5 unknown references audited';
+  assert exists (select 1 from public.api_auditoria where id_credencial = v_cred and resultado = 'parametro_invalido'
+                 and parametros = '{"produto": "ZZQA-NAOEXISTE2", "termo": "termo novo qa"}'::jsonb), 'I5 audit parameters';
+  assert (select count(*) from public.api_auditoria where id_credencial = v_cred and endpoint = 'termos_busca_sugerir' and resultado = 'ok') = 5, 'I6 ok audit count';
+
+  -- Employee behaviour unchanged: employees still have no catalog check.
+  assert public.sugerir_termo_busca(v_sess, 'ZZQA-NAOEXISTE3', 'termo livre gerente qa') is not null, 'I7 employee path gained a catalog check';
 end;
 $$;
 

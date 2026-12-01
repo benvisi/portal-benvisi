@@ -3474,6 +3474,18 @@ The cargo is made safe server-side, never by the UI:
 
 Any new RPC that writes application state must call the guard (or use an inclusion cargo check), and any new query that enumerates active `funcionarios` for employee-facing lists must exclude non-operational cargos.
 
+## ADR-026 — René API Business Rules for the Machine Client
+
+**Status:** APPROVED 2026-12-01 — implemented on branch `feature/rene-api` and applied to QA only. Production release remains gated on privacy and data-handling approval. Full contract: `docs/api/rene-api.md`.
+
+René, the external AI management assistant, reads Portal Benvisi through dedicated `rene_*` RPCs as a non-operational `funcionarios` row with cargo `Assistente` (ADR-025 pattern, credential-based instead of PIN-based). Its only business write is a moderated search-term suggestion. The product owner confirmed these business rules:
+
+- **D2.1, search-term suggestions: known catalog references only, stock not required.** René may suggest a term for any reference known to the catalog, even when it is out of stock: present in `estoque_atual` (in stock) **or** in `estoque_barcodes` (the Linx barcode catalog, which keeps sold-out references; `estoque_atual` drops a reference entirely when it sells out). Unknown references are rejected (`PRODUTO_NAO_ENCONTRADO`); search-term history alone does not make a reference known. The employee path (`sugerir_termo_busca`) keeps having no catalog check; the guard exists because a machine client can invent references.
+- **D3.1, conversion over a period:** the approved Card #36 "today" conversion definition, applied unchanged to any window, counting every employee with concluded atendimentos in it (not only today's active Vendedor roster).
+- **D5.1, Escala days off:** `ferias` and `folga` are exposed to René as scheduling categories. No reason for an absence is recorded today; if one ever is, it must stay excluded from the API.
+- **D5.2, "operational controls":** a cross-module health overview (`rene_operacoes_controles`), not a new control mechanism.
+- **D6.1, training on older module versions:** each employee's latest attempt per module, flagged `versao_atual = false` when it was taken on an older published version.
+
 ---
 
 # 18. Open Decisions

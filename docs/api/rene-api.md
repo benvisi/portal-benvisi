@@ -4,12 +4,12 @@ Status:
 
 - **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
-- **Slice 2 (search-term suggestions):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1B).
+- **Slice 2 (search-term suggestions):** applied to QA; suite PASS (re-run 2026-12-01 after the D2.1 correction); rollback rehearsal pending manual run (§1B).
 - **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
 - **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
 - **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
 - **Slice 6 (packaging and training):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1F).
-- **Consolidated regression across all 19 endpoints:** PASS on QA (2026-12-01). The ordered manual package for the outstanding rehearsals is `scripts/rene-api/qa/rene_api_qa_package.md`.
+- **Consolidated regression across all 19 endpoints:** PASS on QA (2026-12-01). The manual package (three SQL Editor executions) is `scripts/rene-api/qa/rene_api_qa_package.md`.
 
 ### Endpoint inventory
 
@@ -29,15 +29,15 @@ All endpoints are `POST /rest/v1/rpc/<name>` with the `X-Rene-Api-Key` header. O
 | `embalagens` | `rene_embalagens` | no |
 | `treinamentos` | `rene_treinamentos` | no |
 
-### Open business decisions (implemented conservatively; confirm or change)
+### Business decisions (all confirmed 2026-12-01)
 
-| Id | Decision | Current implementation |
-|---|---|---|
-| D2.1 | May René suggest terms for references not in current inventory? | No: `PRODUTO_NAO_ENCONTRADO` (employees have no such check) |
-| D3.1 | Conversion over a period | Approved Card #36 "today" definition applied per window; includes every employee with concluded atendimentos, not only today's active Vendedor roster |
-| D5.1 | Escala `ferias`/`folga` | Exposed as scheduling categories; no sensitive absence reasons exist in the data |
-| D5.2 | Meaning of "operational controls" | Cross-module health overview (`rene_operacoes_controles`) |
-| D6.1 | Training progress on older module versions | Latest attempt per module, flagged `versao_atual = false` |
+| Id | Decision | Status | Implementation |
+|---|---|---|---|
+| D2.1 | Which references may René suggest terms for? | **Corrected and approved** | Any **known catalog reference**, even when out of stock: present in current inventory (`estoque_atual`) **or** in the Linx barcode catalog (`estoque_barcodes`). Unknown references are rejected with `PRODUTO_NAO_ENCONTRADO`. Employees keep having no such check. See §1B. |
+| D3.1 | Conversion over a period | **Approved as implemented** | Approved Card #36 "today" definition applied per window; includes every employee with concluded atendimentos, not only today's active Vendedor roster |
+| D5.1 | Escala `ferias`/`folga` | **Approved as implemented** | Exposed as scheduling categories; no sensitive absence reasons exist in the data. If a reason for days off is ever recorded, it must stay excluded. |
+| D5.2 | Meaning of "operational controls" | **Approved as implemented** | Cross-module health overview (`rene_operacoes_controles`) |
+| D6.1 | Training progress on older module versions | **Approved as implemented** | Latest attempt per module, flagged `versao_atual = false` |
 
 ### Security considerations (Slices 2–6)
 
@@ -280,11 +280,13 @@ A suggestion enters the **existing moderation queue** exactly like an employee's
 
 René cannot moderate: the database rejects René in every moderator column.
 
+**Known catalog reference (decision D2.1, 2026-12-01).** Portal Benvisi has no permanent product table. `estoque_atual` holds only references currently in stock: a sold-out reference disappears from it entirely at the next sync. `estoque_barcodes`, the Linx barcode catalog, keeps out-of-stock references (in Production on 2026-12-01: 2,568 references against 615 in stock; every in-stock reference and every existing search-term reference is in it). A reference is therefore *known* when it appears in either table. Search-term history alone does not make a reference known. The employee RPC `sugerir_termo_busca` deliberately has no catalog check (terms outlive stock); René gets this input guard against invented references because it is a machine client.
+
 | Rule | Value |
 |---|---|
 | Daily limit | **20 successful** suggestions per **Manaus calendar day**. Configurable in `api_config.limite_sugestoes_dia` (0–200; 0 disables). Rejected attempts don't count. Concurrent requests are serialized, so the limit cannot be overshot. |
 | Term | 3–30 characters; letters (including accented), digits, spaces, hyphens. Normalised to lower case with single spaces. |
-| Reference | 1–30 characters, case-insensitive, and must **exist in current inventory** (open decision D2.1). |
+| Reference | 1–30 characters, case-insensitive, and must be a **known catalog reference** (decision D2.1): in current inventory **or** in the Linx barcode catalog. Out-of-stock references are accepted; unknown references are rejected. |
 
 ### `rene_termos_busca_sugerir`
 
@@ -303,7 +305,7 @@ René cannot moderate: the database rejects René in every moderator column.
 | `erro` | Meaning | Audit `resultado` |
 |---|---|---|
 | `TERMO_INVALIDO` / `PRODUTO_INVALIDO` | Fails the rules above | `parametro_invalido` |
-| `PRODUTO_NAO_ENCONTRADO` | Reference not in current inventory | `parametro_invalido` |
+| `PRODUTO_NAO_ENCONTRADO` | Unknown reference: neither in current inventory nor in the barcode catalog | `parametro_invalido` |
 | `TERMO_JA_PENDENTE` / `TERMO_JA_APROVADO` | Same normalised term already pending or approved for this reference | `conflito` |
 | `TERMO_DESATIVADO_PELA_GESTAO` | Management deactivated this term for this reference; do not resubmit | `conflito` |
 | `LIMITE_SUGESTOES_EXCEDIDO` | Daily limit reached; try the next Manaus day | `limite_negocio_excedido` |
@@ -356,7 +358,7 @@ Anything else returns `PARAMETRO_INVALIDO`.
 | `rene_atendimentos_resumo` | `atendimentos` | `p_data_inicio`, `p_data_fim` | `loja` totals: `atendimentos`, `clientes`, `convertidos`, `nao_convertidos`, `conversao_percentual`. `por_vendedor` (apelido ascending; not a ranking). `resultados`: count per category (`convertido`/`nao_convertido`) and motive label. |
 | `rene_desempenho_individual` | `desempenho` | `p_data_inicio`, `p_data_fim` | `vendedores` (apelido ascending): sales metrics side by side with atendimentos, clientes, convertidos and `conversao_percentual`. Excludes `Outros`/total, Observador and Assistente. |
 
-**Conversion definition.** This is the approved Card #36 definition, generalised from "today" to a window (open decision D3.1):
+**Conversion definition.** This is the approved Card #36 definition, generalised from "today" to a window (decision D3.1, approved 2026-12-01):
 
 - Only **concluded** atendimentos count, by the Manaus date of `concluido_em`, attributed to the responsible employee.
 - `conversao_percentual = round(100 × convertido outcomes ÷ all customer outcomes)`. It is `null` when there are no outcomes.
@@ -481,7 +483,7 @@ Rules carried over from the Portal:
   "meta": { "gerado_em": "…", "versao_api": 1 } }
 ```
 
-Open decision D5.1: Escala `ferias` and `folga` are exposed as scheduling categories, because the Escala holds no medical or other sensitive absence reasons today. If a reason for days off is ever recorded, it must stay excluded. Open decision D5.2: "operational controls" was interpreted as the health overview above.
+Decision D5.1 (approved 2026-12-01): Escala `ferias` and `folga` are exposed as scheduling categories, because the Escala holds no medical or other sensitive absence reasons today. If a reason for days off is ever recorded, it must stay excluded. Decision D5.2 (approved 2026-12-01): "operational controls" means the health overview above.
 
 ---
 
@@ -497,7 +499,7 @@ Migration: `20261201_301_add_rene_embalagens_treinamentos.sql`. Both endpoints a
 How the figures are defined:
 
 - **Packaging:** `total_unidades = pacotes_fechados × unidades_por_pacote + unidades_avulsas`, the Portal's own formula (as in the Administrador count detail). Only **reviewed** counts appear, as in the Portal history. The employee's free-text note is not returned.
-- **Training:** each employee's most recent attempt per module. `versao_atual = false` means the attempt was on an older published version (open decision D6.1). Scenario answers are not returned. Observador and Assistente are excluded.
+- **Training:** each employee's most recent attempt per module. `versao_atual = false` means the attempt was on an older published version (decision D6.1, approved 2026-12-01). Scenario answers are not returned. Observador and Assistente are excluded.
 
 ```json
 // rene_treinamentos
@@ -695,6 +697,9 @@ QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambien
 | Slice 6 suite `api_embalagens_treinamentos.sql` (25) | 2026-12-01 (MCP) | **PASS** (after fixing a fixture issue: a required column) |
 | Consolidated regression `api_regressao_consolidada.sql`: all 19 endpoints, grants, attributes, catalogue, authentication and scope denial on every endpoint, audit, rate limit, table privileges, employee RPC contracts, operational exclusion, René and Observador exclusions | 2026-12-01 (MCP) | **PASS** |
 | Static checks: moved bodies identical to the originals; rollbacks restore the Production hashes | 2026-11-30/12-01 | **PASS** |
-| Final post-check `final_post_check.sql` (27 checks): 314 objects, fingerprint `244bab123e2c288724859ddaa14ede58`, 0 active credentials, 0 residual fixtures | 2026-12-01 (MCP) | **27/27 PASS** |
-| Rollback rehearsals, Slices 2–6, and the full-chain rehearsal (6 → 0) | — | **PENDING manual** (MCP declines destructive DDL). See `scripts/rene-api/qa/rene_api_qa_package.md` |
-| Slice 0 and Slice 1 suites re-run after Slices 2–6 | — | **PENDING manual** (covered in part by the consolidated regression) |
+| Final post-check `final_post_check.sql` (27 checks): 314 objects, fingerprint `244bab123e2c288724859ddaa14ede58`, 0 active credentials, 0 residual fixtures | 2026-12-01 (MCP) | **27/27 PASS** (superseded by the D2.1 baseline below) |
+| **D2.1 correction:** `rene_termos_busca_sugerir` accepts known out-of-stock references (`estoque_barcodes`) and still rejects unknown ones; function body on QA matches the migration file (source md5 `2743cae078b674ef2d16d4427f0462d0`), grants unchanged | 2026-12-01 (MCP) | **PASS** |
+| Slice 2 suite re-run with new section I (60 assertion statements): out-of-stock known reference accepted and moderated; duplicate on it detected; unknown reference and term-history-only reference rejected and audited; employee path still has no catalog check | 2026-12-01 (MCP) | **PASS** |
+| Post-check baseline after D2.1: 314 objects, fingerprint `58ffbe27b320d4a702fb7181d1d6207d` (only `rene_termos_busca_sugerir` changed); audit, failure-counter and rate-limit rows unchanged (62/3/3) | 2026-12-01 (MCP) | **PASS** |
+| Rollback rehearsals, Slices 2–6, and the full-chain rehearsal (6 → 0) | — | **PENDING manual** (MCP declines destructive DDL). Consolidated runner, see `scripts/rene-api/qa/rene_api_qa_package.md` |
+| Slice 0 and Slice 1 suites re-run after Slices 2–6 | — | **PENDING manual** (in the consolidated runner; covered in part by the consolidated regression) |
