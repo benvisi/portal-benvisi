@@ -1,6 +1,6 @@
 # Portal Benvisi API — René
 
-Status: **Slice 0 (foundation) — QA only.** Only `rene_status` exists. No business data is exposed and no business write is enabled.
+Status: **Slice 0 (foundation) — CLOSED 2026-11-30, QA only** (verification record in §8). Only `rene_status` exists. No business data is exposed and no business write is enabled.
 
 René is an external AI management assistant running on a Linux machine outside our infrastructure. It calls Portal Benvisi through Supabase PostgREST using a dedicated machine identity and a revocable API credential.
 
@@ -199,3 +199,20 @@ Production provisioning is blocked in the database (`PROVISIONAMENTO_SOMENTE_QA`
   - audit allowlisting and bounded growth
   - retention
 - `scripts/rene-api/teste_http_qa.py` is the end-to-end suite over HTTP against QA: concurrent burst, transport rules and gateway behavior.
+
+### Slice 0 verification record — CLOSED 2026-11-30
+
+All runs on QA (`fupdeihsucacsprunljk`), with fictional data only. Transactional runs were rolled back.
+
+| Check | Date | Result |
+|---|---|---|
+| Database suite `api_maquina_foundation.sql`: 104 assertions, including B7 (Escala exclusion) and the minute-scoped failure-counter checks | 2026-11-30 (manual, SQL Editor) | **PASS** ("Success. No rows returned") |
+| Rollback rehearsal: committed rollback plus 14 end-state checks (including the `get_escala_periodo` restore to the Production `20261130_101` body), rolled back | 2026-11-30 (manual, SQL Editor) | **PASS** |
+| Post-check against the pre-run baseline | 2026-11-30 | **19/19 PASS** + 1 INFO (37 employee sessions) |
+| Schema fingerprint before and after both suites (283 objects) | 2026-11-30 | Unchanged: `443eacc6099d78f9390840877946f50d` |
+| Residual state after both suites | 2026-11-30 | 0 fictional rows, 0 active API credentials, catalogs unchanged |
+| HTTP suite: 80 concurrent requests → exactly 60 admitted and 20 rate-limited; transport rules; gateway behavior | 2026-11-27 | **PASS** (not repeated: no authentication, rate-limit or permission code changed since) |
+| Credential log exposure: identifier absent from edge, PostgREST and Postgres logs after 80+ calls | 2026-11-27 | **PASS** |
+| Before/after fingerprint of existing objects at first application (only `list_active_employees` changed among existing functions) | 2026-11-27 | **PASS** |
+
+QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambiente = 'qa'`, one credential on record (revoked), René identity present. Production has no René objects.
