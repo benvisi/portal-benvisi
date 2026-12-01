@@ -9,6 +9,42 @@ Status:
 - **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
 - **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
 - **Slice 6 (packaging and training):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1F).
+- **Consolidated regression across all 19 endpoints:** PASS on QA (2026-12-01). The ordered manual package for the outstanding rehearsals is `scripts/rene-api/qa/rene_api_qa_package.md`.
+
+### Endpoint inventory
+
+All endpoints are `POST /rest/v1/rpc/<name>` with the `X-Rene-Api-Key` header. One credential can hold several scopes.
+
+| Scope | Endpoints | Writes? |
+|---|---|---|
+| `status` | `rene_status` | no |
+| `catalogo` | `rene_catalogo_buscar`, `rene_catalogo_produto`, `rene_catalogo_codigo_barra` | no |
+| `termos_busca` | `rene_termos_busca_sugerir`, `rene_termos_busca_minhas_sugestoes` | **only** `rene_termos_busca_sugerir` (pending suggestion, moderated) |
+| `vendas` | `rene_vendas_periodo`, `rene_vendas_comparativo` | no |
+| `atendimentos` | `rene_atendimentos_resumo` | no |
+| `desempenho` | `rene_desempenho_individual` | no |
+| `checklist` | `rene_checklist_conformidade` | no |
+| `escala` | `rene_escala`, `rene_presenca` | no |
+| `operacoes` | `rene_lista_vez`, `rene_limpeza`, `rene_organizacao`, `rene_operacoes_controles` | no |
+| `embalagens` | `rene_embalagens` | no |
+| `treinamentos` | `rene_treinamentos` | no |
+
+### Open business decisions (implemented conservatively; confirm or change)
+
+| Id | Decision | Current implementation |
+|---|---|---|
+| D2.1 | May René suggest terms for references not in current inventory? | No: `PRODUTO_NAO_ENCONTRADO` (employees have no such check) |
+| D3.1 | Conversion over a period | Approved Card #36 "today" definition applied per window; includes every employee with concluded atendimentos, not only today's active Vendedor roster |
+| D5.1 | Escala `ferias`/`folga` | Exposed as scheduling categories; no sensitive absence reasons exist in the data |
+| D5.2 | Meaning of "operational controls" | Cross-module health overview (`rene_operacoes_controles`) |
+| D6.1 | Training progress on older module versions | Latest attempt per module, flagged `versao_atual = false` |
+
+### Security considerations (Slices 2–6)
+
+- **One write path.** `rene_termos_busca_sugerir` only inserts `pendente` suggestions attributed to René, using the existing helpers. It is limited per Manaus day under an advisory lock. Every other endpoint is read-only, and the database triggers still block René from every operational table.
+- **Employee RPCs were refactored.** Six employee RPCs now call shared internal `*_dados` functions: `buscar_produtos_estoque`, `get_produto_estoque_detalhe`, `get_estoque_por_codigo_barra`, `get_produto_imagens_publicadas`, `get_escala_periodo` and `get_lista_vez_estado`. Their bodies were verified identical to Production and their behaviour identical to verbatim copies. Deploying Slices 1 and 5 to Production therefore changes these employee functions; that is behaviour-neutral, but part of the release.
+- **Entry points.** All `rene_*` entry points are SECURITY DEFINER with a pinned `search_path`, executable by `anon` only, and every one authorizes first and audits. Internal helpers and `*_dados` functions have no grants.
+- **Request load.** Some endpoints aggregate over windows of up to 366 days. They are bounded, but each is a heavier query; the 3 s anon timeout and the rate limits cap them.
 
 The only business write is search-term suggestions (§1B).
 
@@ -646,3 +682,19 @@ QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambien
 - Search performance at production scale has not been benchmarked. The search scans the full inventory on every call, as the Portal does, within anon's 3 s statement timeout.
 - QA inventory is small (4 real references, 454 barcodes).
 - Prices are list prices only; at most 50 matches per search; unmapped colours return `cor_nome: null`; stock is as fresh as the hourly sync.
+
+
+### Slices 2–6 verification record (QA, fictional data, rolled back)
+
+| Check | Date | Result |
+|---|---|---|
+| Slice 2 suite `api_termos_busca.sql` (48 assertion statements) | 2026-11-30 (MCP) | **PASS** |
+| Slice 3 suite `api_vendas_desempenho.sql` (52) | 2026-12-01 (MCP) | **PASS** (after fixing two fixture issues: a generated column and a required column) |
+| Slice 4 suite `api_checklist.sql` (32) | 2026-12-01 (MCP) | **PASS** |
+| Slice 5 suite `api_operacoes.sql` (55, including old-vs-new equivalence of `get_escala_periodo` and `get_lista_vez_estado`) | 2026-12-01 (MCP) | **PASS** |
+| Slice 6 suite `api_embalagens_treinamentos.sql` (25) | 2026-12-01 (MCP) | **PASS** (after fixing a fixture issue: a required column) |
+| Consolidated regression `api_regressao_consolidada.sql`: all 19 endpoints, grants, attributes, catalogue, authentication and scope denial on every endpoint, audit, rate limit, table privileges, employee RPC contracts, operational exclusion, René and Observador exclusions | 2026-12-01 (MCP) | **PASS** |
+| Static checks: moved bodies identical to the originals; rollbacks restore the Production hashes | 2026-11-30/12-01 | **PASS** |
+| Final post-check `final_post_check.sql` (27 checks): 314 objects, fingerprint `244bab123e2c288724859ddaa14ede58`, 0 active credentials, 0 residual fixtures | 2026-12-01 (MCP) | **27/27 PASS** |
+| Rollback rehearsals, Slices 2–6, and the full-chain rehearsal (6 → 0) | — | **PENDING manual** (MCP declines destructive DDL). See `scripts/rene-api/qa/rene_api_qa_package.md` |
+| Slice 0 and Slice 1 suites re-run after Slices 2–6 | — | **PENDING manual** (covered in part by the consolidated regression) |

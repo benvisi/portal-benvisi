@@ -23,7 +23,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-ESCOPOS_CONHECIDOS = {"status", "catalogo"}
+ESCOPOS_CONHECIDOS = {
+    "status", "catalogo", "termos_busca", "vendas", "atendimentos", "desempenho",
+    "checklist", "escala", "operacoes", "embalagens", "treinamentos",
+}
 
 
 def raiz_git(caminho: Path) -> Path | None:
