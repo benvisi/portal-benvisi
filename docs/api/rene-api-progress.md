@@ -18,7 +18,7 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 |---|---|---|---|---|
 | 0 Foundation | CLOSED | 59df1d4, 25cbe24, 533b4a8 | `20261127_101`, `20261130_201` applied | PASS (manual 2026-11-30) |
 | 1 Catalog | CLOSED | 9abf6ba (+ closure commit) | `20261130_301` applied | PASS (manual 2026-11-30) |
-| 2 Search-term suggestions | not started | — | — | — |
+| 2 Search-term suggestions | IMPLEMENTED | (this commit) | `20261130_401` applied (verified) | suite PASS via MCP (48 assertions); rollback rehearsal PENDING manual (`scripts/rene-api/qa/slice2_rollback_rehearsal.sql`) |
 | 3 Sales and performance | not started | — | — | — |
 | 4 Checklist compliance | not started | — | — | — |
 | 5 Operations (Escala, attendance, Lista da Vez, Limpeza, Organização) | not started | — | — | — |
@@ -26,7 +26,7 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 
 ## QA database state (project `fupdeihsucacsprunljk`)
 
-- Applied: `20261127_101`, `20261130_201`, `20261130_301`.
+- Applied: `20261127_101`, `20261130_201`, `20261130_301`, `20261130_401`.
 - Pending: none.
 - Uncertain: none.
 - Baseline after Slice 1: 292 public objects; 0 active credentials; 62 audit rows; 3 failure-counter rows; 3 rate-limit windows; `api_config.ambiente = 'qa'`.
@@ -41,7 +41,9 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 ## Outstanding decisions / blockers
 
 - Production privacy and data-handling approval: a mandatory release gate (`rene-api.md` §6).
+- D2.1: René suggestions require the reference to exist in current inventory (employee suggestions do not). Conservative; confirm.
+- MCP permissions overnight: transactional test suites run; destructive-DDL rollback rehearsals are declined, so they go in the manual package.
 
 ## Next action
 
-Start Slice 2.
+Start Slice 3 (sales and performance).

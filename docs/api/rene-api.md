@@ -4,8 +4,9 @@ Status:
 
 - **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
+- **Slice 2 (search-term suggestions):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1B).
 
-No business write is enabled.
+The only business write is search-term suggestions (§1B).
 
 René is an external AI management assistant running on a Linux machine outside our infrastructure. It calls Portal Benvisi through Supabase PostgREST using a dedicated machine identity and a revocable API credential.
 
@@ -224,6 +225,70 @@ def baixar_imagem(path: str) -> bytes:   # path from dados.cores[].imagens
 ```
 
 Audit parameters (allowlisted): `termo` (truncated to 100 characters) and `limite`; `produto`; `codigo_barra`. `linhas` records how many items, detail rows or barcode matches were returned.
+
+---
+
+## 1B. Search-term suggestions (Slice 2) — the only business write
+
+Scope **`termos_busca`**. Migration: `20261130_401_add_rene_termos_busca.sql`.
+
+A suggestion enters the **existing moderation queue** exactly like an employee's. Specifically:
+
+- status `pendente`, origem `sugestao`, `sugerido_por` = René, so moderators see "René" as the author;
+- the existing canonicalisation and duplicate-prevention helpers are used unchanged;
+- a pending term never affects search; only an approved one does, after a manager approves it in the Portal.
+
+René cannot moderate: the database rejects René in every moderator column.
+
+| Rule | Value |
+|---|---|
+| Daily limit | **20 successful** suggestions per **Manaus calendar day**. Configurable in `api_config.limite_sugestoes_dia` (0–200; 0 disables). Rejected attempts don't count. Concurrent requests are serialized, so the limit cannot be overshot. |
+| Term | 3–30 characters; letters (including accented), digits, spaces, hyphens. Normalised to lower case with single spaces. |
+| Reference | 1–30 characters, case-insensitive, and must **exist in current inventory** (open decision D2.1). |
+
+### `rene_termos_busca_sugerir`
+
+`POST /rest/v1/rpc/rene_termos_busca_sugerir` — `{ "p_produto": "<ref>", "p_termo": "<term>" }`
+
+```json
+// request
+{ "p_produto": "zzqa-t2", "p_termo": "Camiseta Básica Verde" }
+// response
+{ "ok": true,
+  "dados": { "id": "8b0c…", "produto": "ZZQA-T2", "termo": "camiseta básica verde", "status": "pendente",
+             "sugestoes_hoje": 1, "limite_dia": 20 },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+```
+
+| `erro` | Meaning | Audit `resultado` |
+|---|---|---|
+| `TERMO_INVALIDO` / `PRODUTO_INVALIDO` | Fails the rules above | `parametro_invalido` |
+| `PRODUTO_NAO_ENCONTRADO` | Reference not in current inventory | `parametro_invalido` |
+| `TERMO_JA_PENDENTE` / `TERMO_JA_APROVADO` | Same normalised term already pending or approved for this reference | `conflito` |
+| `TERMO_DESATIVADO_PELA_GESTAO` | Management deactivated this term for this reference; do not resubmit | `conflito` |
+| `LIMITE_SUGESTOES_EXCEDIDO` | Daily limit reached; try the next Manaus day | `limite_negocio_excedido` |
+
+### `rene_termos_busca_minhas_sugestoes`
+
+`POST /rest/v1/rpc/rene_termos_busca_minhas_sugestoes` — `{ "p_desde": "2026-11-01", "p_limite": 50 }`. Both are optional:
+
+- `p_desde`: a Manaus date, default 30 days ago; at most 366 days back and not in the future.
+- `p_limite`: 1–200, default 50.
+
+Newest first. Returns René's own suggestions with their moderation outcome. The moderator's identity is never returned.
+
+```json
+{ "ok": true,
+  "dados": { "desde": "2026-10-31", "quantidade": 1, "sugestoes_hoje": 1, "limite_dia": 20,
+             "itens": [ { "id": "8b0c…", "produto": "ZZQA-T2", "termo_sugerido": "camiseta básica verde",
+                          "termo": "camiseta básica verde", "status": "pendente",
+                          "sugerido_em": "…", "moderado_em": null } ] },
+  "meta": { "gerado_em": "…", "versao_api": 1 } }
+```
+
+`status` is one of `pendente`, `aprovado`, `rejeitado`, `desativado`. `termo` may differ from `termo_sugerido` when the moderator edited it.
+
+Audit parameters: `produto`, `termo`; `desde`, `limite`.
 
 ---
 
