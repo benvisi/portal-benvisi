@@ -9,6 +9,7 @@ QA project `fupdeihsucacsprunljk` only. Production is untouched; it stays gated 
 | This runbook | Stage A (connectivity), then Stage B (functional) |
 | `docs/api/rene-api-contract.json` | Machine-readable contract to load into René's tool layer |
 | `docs/api/rene-e2e-matriz-whatsapp.md` | WhatsApp acceptance matrix (pt-BR questions, expected results) |
+| `docs/api/rene-setup-qa-ptbr.md` | Setup message for René (pt-BR, no secrets) |
 | `docs/api/rene-e2e-qa-dataset.md` | Fictional dataset: contents, expected results, procedure |
 
 **Roles.**
@@ -21,85 +22,65 @@ If these are the same person over SSH, both columns apply to you.
 
 ## Credential handling rules (both stages)
 
-1. **The secret is generated on René's Linux machine and never leaves it.** `gerar_credencial.py` writes the key to a `0600` file and prints only the non-secret identifier plus a SQL statement containing the **SHA-256 hash**. Only that statement travels to the Portal operator.
-2. **Never put the key in Git, WhatsApp, chat, e-mail, tickets, screenshots, the SQL Editor, a URL, the `Authorization` header, shell history, logs, environment dumps, crash reports, or the language model's prompt, memory or context.** René's tool layer reads the file and injects `X-Rene-Api-Key` itself; the model only sees endpoint names, parameters and responses.
-3. **Storage on Linux:**
-   - a dedicated service account (for example `rene`);
-   - the directory `~rene/.config/rene-api/` at mode `0700`, with the key files at `0600`, owned by that account;
-   - backups excluded.
+**Transport (approved architecture, unchanged).** Every call is `POST {url}/rest/v1/rpc/{endpoint}` with a JSON body holding only the endpoint's parameters. Two headers:
 
-   Prefer systemd `LoadCredential=` (or the tool reading `RENE_API_KEY_FILE`) over `Environment=`/exported variables, which are visible in `systemctl show` and inherited by child processes. Disable HTTP debug logging (`http.client` debuglevel, `httpx`/`requests` loggers) wherever requests are made.
+| Header | Value | Secret? |
+|---|---|---|
+| `apikey` | QA Supabase publishable key | No |
+| `X-Rene-Api-Key` | René's API credential | **Yes** |
+
+There is **no `p_api_key` body parameter**. The credential travels only in the `X-Rene-Api-Key` header (`api_token_da_requisicao()` in migration `20261127_101`), so it never appears in URLs, request bodies or the `Authorization` header.
+
+1. **The secret is generated on the Portal operator's Windows machine**, written by `gerar_credencial.py` to a file outside OneDrive and Git, and moved once into René's **native secret input**, which injects it as the environment variable `RENE_API_KEY`. After the smoke test passes, the local file is deleted. Only the SHA-256 hash goes to the SQL Editor.
+2. **The key must never enter** Git, WhatsApp, an AI conversation or prompt (René's model or Claude), e-mail, screenshots, the SQL Editor, a URL, the `Authorization` header, shell history, logs, environment dumps or a clipboard history. René's tool code reads `RENE_API_KEY` and adds the header; the model sees only endpoint names, parameters and responses. Disable HTTP debug logging wherever requests are made.
+3. **Accepted risk: shared OS user (owner decision, 2026-12-01).** All of the owner's bots on René's Linux host run as the same OS user, so file permissions and per-process environment do not isolate the credential from the other bots. The owner explicitly accepts this. It is **not a release blocker**, and no extra isolation infrastructure is required. Mitigations already in place: the credential is QA-only, read-only, scope-limited, rate-limited (60/min, 3,000/day), expires in 3 days, is audited per call, and can be revoked instantly. The host also has a dynamic outbound IP, so no IP allowlist is used.
 4. **Short-lived and revocable.** Each credential lasts 3 days and is revoked as soon as its stage ends. Emergency kill switch, from `scripts/rene-api/qa_operacoes.sql` step 7: `update public.funcionarios set is_active = false where cargo = 'Assistente' and apelido = 'René';` stops every credential at once.
 
 ---
 
 # Stage A — Connectivity
 
-Goal: prove transport, authentication, scope enforcement and auditing with a credential that can only call `rene_status`.
-
-### A0. Preconditions (Portal operator)
-
-- The QA package passed (recorded 2026-12-01).
-- Run the post-check on the day: `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" | Set-Clipboard`. Expect **27 PASS + 1 INFO**, including `ACTIVE API credentials = 0`.
+Goal: prove transport, authentication, scope enforcement and auditing with a **3-day, `status`-only** credential.
 
 ```powershell
 $W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-api'
+$K = "$env:LOCALAPPDATA\rene-api-qa"     # outside OneDrive and Git
 ```
 
-### A1. Prepare René's machine (René operator)
+### A0. Preconditions — done 2026-12-01 (27 PASS + 1 INFO, 0 active credentials)
 
-Requires Python 3.8+ (standard library only).
+### A1. Send René the package (non-secret)
 
-```bash
-install -d -m 700 ~/.config/rene-api ~/rene-api-tools
-```
+Send these two files over WhatsApp. René saves them in `/workspace/portal-benvisi/`.
 
-Copy the two non-secret tools from the Portal machine and verify them on both ends:
+- `$W\scripts\rene-api\smoke_rene.py`
+- `$W\docs\api\rene-api-contract.json`
 
 ```powershell
-# Portal machine: note the two hashes
-Get-FileHash -Algorithm SHA256 "$W\scripts\rene-api\gerar_credencial.py", "$W\scripts\rene-api\smoke_rene.py"
-scp "$W\scripts\rene-api\gerar_credencial.py" "$W\scripts\rene-api\smoke_rene.py" rene@<host>:rene-api-tools/
+Get-FileHash -Algorithm SHA256 "$W\scripts\rene-api\smoke_rene.py", "$W\docs\api\rene-api-contract.json"
 ```
 
-```bash
-# René's machine: the hashes must equal the ones above (scp copies bytes unchanged)
-sha256sum ~/rene-api-tools/gerar_credencial.py ~/rene-api-tools/smoke_rene.py
-```
+René replies with `sha256sum` of the saved files. The hashes must be identical; WhatsApp sends documents byte for byte.
 
-Create the **non-secret** connection settings. The URL is the QA project's. The publishable key is in Supabase → QA project → Project Settings → API Keys (publishable / anon).
+Then send the setup message in `docs/api/rene-setup-qa-ptbr.md`. It contains the QA URL and publishable key, which are not secret. The publishable key is in Supabase → QA → Project Settings → API Keys.
 
-```bash
-umask 077
-cat > ~/.config/rene-api/qa.conf <<'EOF'
-RENE_API_URL=https://fupdeihsucacsprunljk.supabase.co
-RENE_API_ANON_KEY=<QA publishable key>
-EOF
-```
+### A2. Generate the credential (Portal operator, PowerShell)
 
-### A2. Generate the Stage A credential (René operator)
-
-```bash
-cd ~/rene-api-tools
-python3 -I gerar_credencial.py --saida ~/.config/rene-api/qa-a.env \
-  --escopos status --validade-dias 3 --rotulo "René QA E2E etapa A"
-ls -l ~/.config/rene-api/qa-a.env      # expect: -rw------- rene rene
+```powershell
+New-Item -ItemType Directory -Force $K | Out-Null
+python -I "$W\scripts\rene-api\gerar_credencial.py" --saida "$K\qa-a.env" --escopos status --validade-dias 3 --rotulo "René QA E2E etapa A"
 ```
 
 Expected output:
-- `Credential written to: …/qa-a.env`;
+- `Credential written to: …\qa-a.env`;
 - `Identifier (not secret): rene_qa_xxxxxxxx`;
 - one `select public.api_provisionar_credencial('rene_qa_xxxxxxxx', '<64 hex>', array['status'], 'René QA E2E etapa A', 3);` line.
 
-**Do not open, `cat` or copy `qa-a.env`.** The script refuses to overwrite an existing file and refuses paths inside a Git repository.
+The key is never printed. Do not open `qa-a.env` in an editor; Notepad's session restore can keep a copy.
 
-### A3. Hand over the provisioning statement (non-secret)
+### A3. Provision (Portal operator, QA SQL Editor)
 
-The René operator sends the `select …` line to the Portal operator over any channel. The hash cannot be reversed into the key. To protect against tampering in transit, confirm the identifier and the **first and last 8 hex characters** of the hash over a second channel (for example a call). A substituted hash would also make A5 fail, because René's key would not match.
-
-### A4. Provision (Portal operator, QA SQL Editor)
-
-Paste and run the statement. Expected: one row containing a UUID. Then inspect, using `qa_operacoes.sql` step 3 narrowed to the identifier:
+Paste and run **only the `select …` line**. It holds the hash, never the key. Expected: one row with a UUID. Then inspect it:
 
 ```sql
 select identificador, ambiente, rotulo, criado_em, expira_em, revogado_em, limite_por_minuto, limite_por_dia,
@@ -107,22 +88,37 @@ select identificador, ambiente, rotulo, criado_em, expira_em, revogado_em, limit
 from public.api_credenciais c where identificador = 'rene_qa_xxxxxxxx';
 ```
 
-Expected: `qa`, `René QA E2E etapa A`, `expira_em` ≈ now + 3 days, `revogado_em` null, limits 60 / 3000, scopes `{status}`.
+Expected: `qa`, `René QA E2E etapa A`, `expira_em` about now + 3 days, `revogado_em` null, limits 60 / 3000, scopes `{status}`.
 
 | Error | Meaning |
 |---|---|
 | `PROVISIONAMENTO_SOMENTE_QA` | Wrong project, or malformed identifier. Stop. |
 | `HASH_INVALIDO` | The line was altered. Regenerate in A2 with a new file name. |
 
-### A5. Smoke test (René operator)
+### A4. Enter the key in René's secret input (Portal operator)
+
+1. **Clipboard history must be off.** This command must return `0` or nothing; otherwise go to Settings → System → Clipboard, turn off history and sync, and clear it.
+   ```powershell
+   (Get-ItemProperty HKCU:\Software\Microsoft\Clipboard -ErrorAction SilentlyContinue).EnableClipboardHistory
+   ```
+2. Open René's native secret input for the variable **`RENE_API_KEY`**. This is **not** a WhatsApp message or a chat with the model.
+3. Copy the value, paste it into the secret input, then clear the clipboard straight away:
+   ```powershell
+   ((Get-Content "$K\qa-a.env") -replace '^RENE_API_KEY=', '') | Set-Clipboard
+   # paste into René's secret input now, then:
+   Set-Clipboard -Value ' '
+   ```
+4. Keep `qa-a.env` until A5 passes, in case the key has to be entered again.
+
+### A5. Smoke test (René runs it)
+
+With `RENE_API_URL`, `RENE_API_ANON_KEY` and the injected `RENE_API_KEY`:
 
 ```bash
-cd ~/rene-api-tools
-set -a; . ~/.config/rene-api/qa.conf; set +a        # non-secret settings only
-python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --etapa a
+python3 -I /workspace/portal-benvisi/smoke_rene.py --etapa a
 ```
 
-Expected:
+Expected (René replies with this output, which contains no secret):
 
 ```
 Credential identifier (not secret): rene_qa_xxxxxxxx
@@ -137,19 +133,18 @@ PASS  catalogo without scope -> ESCOPO_NEGADO
 7/7 PASS
 ```
 
-Raw response of `rene_status`, for reference (`dados`):
+The identifier shown must match A2.
 
-```json
-{ "identidade": { "apelido": "René", "cargo": "Assistente" },
-  "credencial": { "identificador": "rene_qa_xxxxxxxx", "ambiente": "qa", "expira_em": "…", "escopos": ["status"] },
-  "limites": { "por_minuto": 60, "por_dia": 3000, "usados_minuto": 1, "usados_dia": 1 } }
-```
+| Result | Meaning |
+|---|---|
+| `wrong format` | Paste error, checked locally before any call. Repeat A4. |
+| `rene_status` → `NAO_AUTENTICADO` | The key doesn't match the hash. Revoke and repeat from A2. |
 
-**Stop condition:** any FAIL. `rene_status` failing with `NAO_AUTENTICADO` means the provisioned hash does not match the key: revoke the identifier and repeat from A2.
+**After 7/7, delete the local copy:** `Remove-Item "$K\qa-a.env"`.
 
-### A6. Connect René's tool layer (René operator)
+### A6. WhatsApp connectivity rows
 
-Point the tool layer at `qa.conf` plus `RENE_API_KEY_FILE=~/.config/rene-api/qa-a.env` (or `LoadCredential=`), and give it `rene-api-contract.json`. Then run matrix rows **A-01** and **A-02** over WhatsApp (connectivity, and the expected scope denial).
+Run matrix rows **A-01** ("René, você está conectado ao Portal?") and **A-02** (a catalog question; René must say it has no permission and must not invent data).
 
 ### A7. Verify in the audit records (Portal operator)
 
@@ -168,11 +163,18 @@ from public.api_falhas_autenticacao where janela_inicio > now() - interval '2 ho
 select ultimo_uso_em from public.api_credenciais where identificador = 'rene_qa_xxxxxxxx';   -- not null
 ```
 
-Expected: only the `status` and `catalogo_buscar` endpoints appear for this identifier, and `parametros` never holds anything except the allowlisted keys.
+Expected: only `status` and `catalogo_buscar` appear for this identifier, and `parametros` holds only allowlisted keys.
 
-**Optional leak check.** Supabase → QA → Logs Explorer → API Gateway and Postgres: search for the identifier `rene_qa_xxxxxxxx` over the last hour. Expect **0 results**, as verified on 2026-11-27, because the header is not logged.
+**Optional leak check.** Supabase → QA → Logs Explorer: search the API Gateway and Postgres logs for `rene_qa_xxxxxxxx` over the last hour. Expect **0 results**; the header is not logged.
 
-**Stage A done** when A5 is 7/7, A-01/A-02 match, and A7 matches. Keep the Stage A credential until Stage B step B5 replaces it, or revoke it now if Stage B is not the same week (`select public.api_revogar_credencial('rene_qa_xxxxxxxx', 'etapa A concluida');`).
+**Stage A done** when all three hold:
+- A5 shows 7/7;
+- A-01 and A-02 match;
+- A7 matches.
+
+If Stage B isn't the same week, revoke now with `select public.api_revogar_credencial('rene_qa_xxxxxxxx', 'etapa A concluida');` and have René remove `RENE_API_KEY` from its secret store.
+
+> **Stage B note:** step B5 (rotation to the 11-scope key) will use this same mechanism: generate `qa-b.env` locally, replace `RENE_API_KEY` in the secret input, delete the file. That adaptation is pending review.
 
 ---
 

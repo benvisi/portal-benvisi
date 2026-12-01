@@ -1,17 +1,20 @@
 """René API smoke test for the end-to-end QA integration (stdlib only).
 
-Runs on René's machine with the key file written by gerar_credencial.py.
-The credential is read from the file, sent ONLY in the X-Rene-Api-Key
-header, and never printed; only the non-secret identifier is shown.
+Runs on René's machine. The credential is read from the RENE_API_KEY
+environment variable (injected by René's secret input) or, alternatively,
+from a key file (--arquivo). It is sent ONLY in the X-Rene-Api-Key header and
+never printed; only the non-secret identifier is shown.
 
-Environment (not secret):
-    RENE_API_URL       https://fupdeihsucacsprunljk.supabase.co   (QA)
-    RENE_API_ANON_KEY  QA publishable key
+Environment:
+    RENE_API_URL       https://fupdeihsucacsprunljk.supabase.co   (QA, not secret)
+    RENE_API_ANON_KEY  QA publishable key, sent in the apikey header (not secret)
+    RENE_API_KEY       René's credential (SECRET; omit when using --arquivo)
 
 Usage:
+    python3 -I smoke_rene.py --etapa a
+    python3 -I smoke_rene.py --etapa b
+    python3 -I smoke_rene.py --revogada
     python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --etapa a
-    python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-b.env --etapa b
-    python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --revogada
 
 Exit code 0 = every check PASS.
 """
@@ -21,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import stat
 import sys
 import urllib.error
@@ -31,6 +35,15 @@ TODOS_ESCOPOS = sorted([
     "atendimentos", "catalogo", "checklist", "desempenho", "embalagens", "escala",
     "operacoes", "status", "termos_busca", "treinamentos", "vendas",
 ])
+
+
+FORMATO = re.compile(r"rene_qa_[0-9a-f]{8}\.[A-Za-z0-9_-]{43}")
+
+
+def validar(chave: str) -> str:
+    if not FORMATO.fullmatch(chave):  # never echo the value
+        raise SystemExit("FAIL: credential has the wrong format (expected rene_qa_<8 hex>.<43 chars>); re-enter it")
+    return chave
 
 
 def ler_chave(caminho: Path) -> str:
@@ -61,7 +74,7 @@ def chamar(url: str, anon: str, endpoint: str, chave: str | None, corpo: dict | 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--arquivo", required=True, type=Path, help="key file written by gerar_credencial.py")
+    ap.add_argument("--arquivo", type=Path, help="key file written by gerar_credencial.py (default: read RENE_API_KEY)")
     modo = ap.add_mutually_exclusive_group(required=True)
     modo.add_argument("--etapa", choices=["a", "b"], help="a: status-only credential; b: all 11 scopes")
     modo.add_argument("--revogada", action="store_true", help="expect the credential to be rejected")
@@ -71,7 +84,13 @@ def main() -> int:
     anon = os.environ["RENE_API_ANON_KEY"]
     if "fupdeihsucacsprunljk" not in url:
         raise SystemExit("FAIL: RENE_API_URL is not the QA project")
-    chave = ler_chave(args.arquivo.expanduser())
+    if args.arquivo:
+        chave = validar(ler_chave(args.arquivo.expanduser()))
+    else:
+        chave = os.environ.get("RENE_API_KEY", "").strip()
+        if not chave:
+            raise SystemExit("FAIL: RENE_API_KEY is not set (inject it with René's secret input)")
+        validar(chave)
     identificador = chave.split(".", 1)[0]
     print(f"Credential identifier (not secret): {identificador}")
 
