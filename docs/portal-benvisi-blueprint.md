@@ -3476,7 +3476,7 @@ Any new RPC that writes application state must call the guard (or use an inclusi
 
 ## ADR-026 — René API Business Rules for the Machine Client
 
-**Status:** APPROVED 2026-12-01 — implemented on branch `feature/rene-api` and applied to QA only. Production release remains gated on privacy and data-handling approval. Full contract: `docs/api/rene-api.md`.
+**Status:** APPROVED 2026-12-01 — implemented on branch `feature/rene-api` and applied to QA only. **The database QA implementation phase closed on 2026-12-01:** the consolidated QA runner passed 15/15 steps, including per-slice and full-chain rollback to the exact pre-René Production state; the integrity post-check passed 27/27; and the end-to-end dataset dry run passed. Next: René's first end-to-end QA integration (`docs/api/rene-e2e-integracao.md`). Production release remains gated on privacy and data-handling approval. Full contract: `docs/api/rene-api.md`; machine-readable summary: `docs/api/rene-api-contract.json`.
 
 René, the external AI management assistant, reads Portal Benvisi through dedicated `rene_*` RPCs as a non-operational `funcionarios` row with cargo `Assistente` (ADR-025 pattern, credential-based instead of PIN-based). Its only business write is a moderated search-term suggestion. The product owner confirmed these business rules:
 

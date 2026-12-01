@@ -4,13 +4,9 @@ Status:
 
 - **Slice 0 (foundation): CLOSED 2026-11-30, QA only.** Verification record in §8.
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
-- **Slice 2 (search-term suggestions):** applied to QA; suite PASS (re-run 2026-12-01 after the D2.1 correction); rollback rehearsal pending manual run (§1B).
-- **Slice 3 (sales, conversion, performance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1C).
-- **Slice 4 (checklist compliance):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1D).
-- **Slice 5 (operations):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1E).
-- **Slice 6 (packaging and training):** applied to QA; suite PASS; rollback rehearsal pending manual run (§1F).
-- **Consolidated regression across all 19 endpoints:** PASS on QA (2026-12-01). The manual package (three SQL Editor executions) is `scripts/rene-api/qa/rene_api_qa_package.md`.
-- **End-to-end demo dataset:** prepared, not applied; its plan and expected results are in `docs/api/rene-e2e-qa-dataset.md`.
+- **Slices 2–6 (search-term suggestions, sales/conversion/performance, checklist, operations, packaging/training): CLOSED 2026-12-01, QA only.** Every suite and rollback rehearsal passed (§8). Endpoints are in §1B–§1F.
+- **Database QA implementation phase: CLOSED 2026-12-01.** The consolidated runner passed 15/15 steps (all suites, every per-slice rollback rehearsal, and the full-chain rollback to the exact pre-René state), and the final integrity post-check passed 27/27. All business decisions are confirmed (ADR-026). Production remains untouched and gated on §6.
+- **Next phase: first end-to-end integration with René on QA.** It runs in two stages (A connectivity, B functional); runbook `docs/api/rene-e2e-integracao.md`. The machine-readable contract is `docs/api/rene-api-contract.json`, and the WhatsApp acceptance matrix is `docs/api/rene-e2e-matriz-whatsapp.md`. The fictional dataset (`docs/api/rene-e2e-qa-dataset.md`) is prepared, not applied; its dry run passed once, and must be re-run because the cleanup predicate was narrowed afterwards.
 
 ### Endpoint inventory
 
@@ -704,4 +700,7 @@ QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambien
 | Post-check baseline after D2.1: 314 objects, fingerprint `58ffbe27b320d4a702fb7181d1d6207d` (only `rene_termos_busca_sugerir` changed); audit, failure-counter and rate-limit rows unchanged (62/3/3) | 2026-12-01 (MCP) | **PASS** |
 | Consolidated runner, first manual run: S01–S08 (all suites, including the Slice 0/1 re-runs and D2.1) and S09–S13 (rollback rehearsals, Slices 6 → 2) | 2026-12-01 (manual, SQL Editor) | **PASS** |
 | S14 Slice 1 rollback rehearsal | 2026-12-01 (manual) | **FAILED on a stale assertion; fixed.** R3 assumed only Slices 0–1 were installed ("only `status` remains"). The rollback itself is independent of Slices 2–6 and correct. R3 now snapshots and compares all 258 objects outside Slice 1. QA was verified identical to the baseline after the failed run. |
-| S14 (fixed) and S15 full-chain rehearsal (6 → 0) | — | **PENDING manual** re-run of the consolidated runner |
+| Consolidated runner re-run after the S14 fix (`rene_api_qa_runner.sql`; `--check` OK): S01–S15, including the fixed S14 and the S15 full-chain rollback 6 → 0 with hash-checked return to the pre-René Production state | 2026-12-01 (manual, SQL Editor) | **PASS 15/15** |
+| Final integrity post-check after the runner | 2026-12-01 (manual) | **27 PASS + 1 INFO** (314 objects, fingerprint `58ffbe27…`, 0 active credentials, 0 residue) |
+| End-to-end dataset dry run (`dataset_dryrun.sql`: apply + verify V0–V16 + cleanup + exact restoration, rolled back) | 2026-12-01 (manual) | **PASS**. Re-run required: the cleanup was narrowed afterwards (René suggestions limited to the session window), and decoy rows that cleanup must preserve were added |
+| **Database QA implementation phase** | 2026-12-01 | **CLOSED** |

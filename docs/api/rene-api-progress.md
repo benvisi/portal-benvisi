@@ -53,12 +53,26 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 - Open: end-to-end training data (option A, no data, recommended; or option B, a permanent fictional module). See `rene-e2e-qa-dataset.md`.
 - MCP permissions overnight: transactional test suites run; destructive-DDL rollback rehearsals are declined, so they go in the manual package.
 
+## Phase status
+
+- **Database QA implementation phase: CLOSED 2026-12-01.** The product owner's manual run:
+  - runner `--check` OK; consolidated runner **PASS 15/15** (all suites, per-slice rollback rehearsals, full-chain rollback);
+  - final post-check **27 PASS + 1 INFO**;
+  - end-to-end dataset dry run **PASS**;
+  - training option **A** (empty state) approved.
+- **Current phase: first end-to-end QA integration (prepared, not executed).**
+  - Runbook: `docs/api/rene-e2e-integracao.md`, Stage A connectivity, then Stage B functional.
+  - Contract: `docs/api/rene-api-contract.json`; matrix: `docs/api/rene-e2e-matriz-whatsapp.md`; smoke tool: `scripts/rene-api/smoke_rene.py`.
+  - No credential is provisioned and the dataset is not applied.
+- **Changed after the dry run passed:** `dataset_cleanup.sql` now deletes René suggestions only from the session window (on or after the dataset apply time), and the dry run plants decoy rows (`dataset_dryrun_decoys.sql`). **The dry run must be re-run** (runbook B1).
+- QA facts on 2026-12-01: no QA inventory sync active or scheduled; the local sync `.env` targets Production; QA has **no search-term moderator** (runbook B4 grants one temporarily and B10 reverts it); Sunday store hours 14:00–21:00 (run Stage B Monday to Saturday).
+
 ## Next action
 
-2026-12-01 review round COMPLETE (D2.1 correction, three-execution QA package, end-to-end dataset prepared). Waiting on the user:
+Waiting on the user's review of the Stage A instructions and the Stage B plan. On approval:
 
-1. Run the three executions in `scripts/rene-api/qa/rene_api_qa_package.md` again. The first run on 2026-12-01 passed S01–S13 and failed S14 on a stale R3 assertion, now fixed. S14 and S15 are still unexecuted.
-2. Run the dataset dry run (`scripts/rene-api/qa/e2e/dataset_dryrun.sql`, rolled back).
-3. Decide on the training data (A/B), then schedule the end-to-end session: provision the credential, apply the dataset, verify, run the session, clean up, post-check.
+1. Execute Stage A (A0–A7).
+2. Then Stage B (B0–B12) on one D0, Monday to Saturday.
+3. After B11, re-baseline `final_post_check.sql` (API credentials 3, audit/failure/window counts) in a follow-up commit.
 
 Do not start new slices without instruction.

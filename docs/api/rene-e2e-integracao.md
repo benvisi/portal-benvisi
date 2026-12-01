@@ -1,0 +1,273 @@
+# René API — first end-to-end QA integration runbook
+
+**Status (2026-12-01): prepared; nothing executed.** No credential is provisioned and the dataset is not applied.
+
+QA project `fupdeihsucacsprunljk` only. Production is untouched; it stays gated on the privacy and data-handling approval (`rene-api.md` §6).
+
+| Document | Use |
+|---|---|
+| This runbook | Stage A (connectivity), then Stage B (functional) |
+| `docs/api/rene-api-contract.json` | Machine-readable contract to load into René's tool layer |
+| `docs/api/rene-e2e-matriz-whatsapp.md` | WhatsApp acceptance matrix (pt-BR questions, expected results) |
+| `docs/api/rene-e2e-qa-dataset.md` | Fictional dataset: contents, expected results, procedure |
+
+**Roles.**
+- **Portal operator:** you, in the Supabase QA SQL Editor and PowerShell.
+- **René operator:** whoever administers René's Linux machine.
+
+If these are the same person over SSH, both columns apply to you.
+
+---
+
+## Credential handling rules (both stages)
+
+1. **The secret is generated on René's Linux machine and never leaves it.** `gerar_credencial.py` writes the key to a `0600` file and prints only the non-secret identifier plus a SQL statement containing the **SHA-256 hash**. Only that statement travels to the Portal operator.
+2. **Never put the key in Git, WhatsApp, chat, e-mail, tickets, screenshots, the SQL Editor, a URL, the `Authorization` header, shell history, logs, environment dumps, crash reports, or the language model's prompt, memory or context.** René's tool layer reads the file and injects `X-Rene-Api-Key` itself; the model only sees endpoint names, parameters and responses.
+3. **Storage on Linux:**
+   - a dedicated service account (for example `rene`);
+   - the directory `~rene/.config/rene-api/` at mode `0700`, with the key files at `0600`, owned by that account;
+   - backups excluded.
+
+   Prefer systemd `LoadCredential=` (or the tool reading `RENE_API_KEY_FILE`) over `Environment=`/exported variables, which are visible in `systemctl show` and inherited by child processes. Disable HTTP debug logging (`http.client` debuglevel, `httpx`/`requests` loggers) wherever requests are made.
+4. **Short-lived and revocable.** Each credential lasts 3 days and is revoked as soon as its stage ends. Emergency kill switch, from `scripts/rene-api/qa_operacoes.sql` step 7: `update public.funcionarios set is_active = false where cargo = 'Assistente' and apelido = 'René';` stops every credential at once.
+
+---
+
+# Stage A — Connectivity
+
+Goal: prove transport, authentication, scope enforcement and auditing with a credential that can only call `rene_status`.
+
+### A0. Preconditions (Portal operator)
+
+- The QA package passed (recorded 2026-12-01).
+- Run the post-check on the day: `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\final_post_check.sql" | Set-Clipboard`. Expect **27 PASS + 1 INFO**, including `ACTIVE API credentials = 0`.
+
+```powershell
+$W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-api'
+```
+
+### A1. Prepare René's machine (René operator)
+
+Requires Python 3.8+ (standard library only).
+
+```bash
+install -d -m 700 ~/.config/rene-api ~/rene-api-tools
+```
+
+Copy the two non-secret tools from the Portal machine and verify them on both ends:
+
+```powershell
+# Portal machine: note the two hashes
+Get-FileHash -Algorithm SHA256 "$W\scripts\rene-api\gerar_credencial.py", "$W\scripts\rene-api\smoke_rene.py"
+scp "$W\scripts\rene-api\gerar_credencial.py" "$W\scripts\rene-api\smoke_rene.py" rene@<host>:rene-api-tools/
+```
+
+```bash
+# René's machine: the hashes must equal the ones above (scp copies bytes unchanged)
+sha256sum ~/rene-api-tools/gerar_credencial.py ~/rene-api-tools/smoke_rene.py
+```
+
+Create the **non-secret** connection settings. The URL is the QA project's. The publishable key is in Supabase → QA project → Project Settings → API Keys (publishable / anon).
+
+```bash
+umask 077
+cat > ~/.config/rene-api/qa.conf <<'EOF'
+RENE_API_URL=https://fupdeihsucacsprunljk.supabase.co
+RENE_API_ANON_KEY=<QA publishable key>
+EOF
+```
+
+### A2. Generate the Stage A credential (René operator)
+
+```bash
+cd ~/rene-api-tools
+python3 -I gerar_credencial.py --saida ~/.config/rene-api/qa-a.env \
+  --escopos status --validade-dias 3 --rotulo "René QA E2E etapa A"
+ls -l ~/.config/rene-api/qa-a.env      # expect: -rw------- rene rene
+```
+
+Expected output:
+- `Credential written to: …/qa-a.env`;
+- `Identifier (not secret): rene_qa_xxxxxxxx`;
+- one `select public.api_provisionar_credencial('rene_qa_xxxxxxxx', '<64 hex>', array['status'], 'René QA E2E etapa A', 3);` line.
+
+**Do not open, `cat` or copy `qa-a.env`.** The script refuses to overwrite an existing file and refuses paths inside a Git repository.
+
+### A3. Hand over the provisioning statement (non-secret)
+
+The René operator sends the `select …` line to the Portal operator over any channel. The hash cannot be reversed into the key. To protect against tampering in transit, confirm the identifier and the **first and last 8 hex characters** of the hash over a second channel (for example a call). A substituted hash would also make A5 fail, because René's key would not match.
+
+### A4. Provision (Portal operator, QA SQL Editor)
+
+Paste and run the statement. Expected: one row containing a UUID. Then inspect, using `qa_operacoes.sql` step 3 narrowed to the identifier:
+
+```sql
+select identificador, ambiente, rotulo, criado_em, expira_em, revogado_em, limite_por_minuto, limite_por_dia,
+       (select array_agg(escopo order by escopo) from public.api_credencial_escopos s where s.id_credencial = c.id) as escopos
+from public.api_credenciais c where identificador = 'rene_qa_xxxxxxxx';
+```
+
+Expected: `qa`, `René QA E2E etapa A`, `expira_em` ≈ now + 3 days, `revogado_em` null, limits 60 / 3000, scopes `{status}`.
+
+| Error | Meaning |
+|---|---|
+| `PROVISIONAMENTO_SOMENTE_QA` | Wrong project, or malformed identifier. Stop. |
+| `HASH_INVALIDO` | The line was altered. Regenerate in A2 with a new file name. |
+
+### A5. Smoke test (René operator)
+
+```bash
+cd ~/rene-api-tools
+set -a; . ~/.config/rene-api/qa.conf; set +a        # non-secret settings only
+python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --etapa a
+```
+
+Expected:
+
+```
+Credential identifier (not secret): rene_qa_xxxxxxxx
+  expires at: <now + 3 days>
+PASS  no credential -> NAO_AUTENTICADO
+PASS  rene_status ok
+PASS  identity René / Assistente
+PASS  environment qa + identifier
+PASS  scopes = ['status']
+PASS  limits 60/min, 3000/day
+PASS  catalogo without scope -> ESCOPO_NEGADO
+7/7 PASS
+```
+
+Raw response of `rene_status`, for reference (`dados`):
+
+```json
+{ "identidade": { "apelido": "René", "cargo": "Assistente" },
+  "credencial": { "identificador": "rene_qa_xxxxxxxx", "ambiente": "qa", "expira_em": "…", "escopos": ["status"] },
+  "limites": { "por_minuto": 60, "por_dia": 3000, "usados_minuto": 1, "usados_dia": 1 } }
+```
+
+**Stop condition:** any FAIL. `rene_status` failing with `NAO_AUTENTICADO` means the provisioned hash does not match the key: revoke the identifier and repeat from A2.
+
+### A6. Connect René's tool layer (René operator)
+
+Point the tool layer at `qa.conf` plus `RENE_API_KEY_FILE=~/.config/rene-api/qa-a.env` (or `LoadCredential=`), and give it `rene-api-contract.json`. Then run matrix rows **A-01** and **A-02** over WhatsApp (connectivity, and the expected scope denial).
+
+### A7. Verify in the audit records (Portal operator)
+
+```sql
+-- Requests by this credential (expected: status 'ok' for the smoke test and A-01,
+-- catalogo_buscar 'escopo_negado' with parametros {"termo": "camisa polo demo", "limite": 5} and A-02's)
+select a.ocorrido_em at time zone 'America/Manaus' as ocorrido_manaus, a.endpoint, a.resultado, a.linhas, a.parametros
+from public.api_auditoria a join public.api_credenciais c on c.id = a.id_credencial
+where c.identificador = 'rene_qa_xxxxxxxx'
+order by a.ocorrido_em;
+
+-- The smoke test's deliberate no-credential call: one 'formato_invalido' counter for endpoint 'status', id_credencial null
+select janela_inicio at time zone 'America/Manaus' as janela_manaus, motivo, endpoint, contagem, id_credencial
+from public.api_falhas_autenticacao where janela_inicio > now() - interval '2 hours' order by janela_inicio;
+
+select ultimo_uso_em from public.api_credenciais where identificador = 'rene_qa_xxxxxxxx';   -- not null
+```
+
+Expected: only the `status` and `catalogo_buscar` endpoints appear for this identifier, and `parametros` never holds anything except the allowlisted keys.
+
+**Optional leak check.** Supabase → QA → Logs Explorer → API Gateway and Postgres: search for the identifier `rene_qa_xxxxxxxx` over the last hour. Expect **0 results**, as verified on 2026-11-27, because the header is not logged.
+
+**Stage A done** when A5 is 7/7, A-01/A-02 match, and A7 matches. Keep the Stage A credential until Stage B step B5 replaces it, or revoke it now if Stage B is not the same week (`select public.api_revogar_credencial('rene_qa_xxxxxxxx', 'etapa A concluida');`).
+
+---
+
+# Stage B — Functional testing (plan; execute on review)
+
+Run on **one day, D0, Monday to Saturday**. Sunday's store hours (14:00–21:00) change the Escala section labels the matrix expects. Start in the morning: the dataset's "today" views (Lista da Vez, today's check-in, controls) are valid on D0 only.
+
+### Scopes: replace the credential (rotation), never widen it
+
+There is deliberately **no function to add scopes** to an existing credential. Stage B provisions a **new** 3-day credential with all 11 scopes, switches René to it, then revokes the Stage A credential. This is the documented rotation (`rene-api.md` §2). The status-only credential is never upgraded in place.
+
+### QA inventory sync status (checked 2026-12-01)
+
+**No QA inventory sync is active:**
+- 0 runs executing; the last QA run was a manual one on 2026-11-30 20:48 UTC.
+- This machine has no scheduled task for any sync, and `pg_cron` is not installed in QA.
+- The local `scripts/sync-estoque/.env` targets **Production**, not QA (hostname checked without reading secrets).
+- The only Portal scheduled task, "Supabase Keepalive", calls Production's `list_active_employees` only.
+
+QA syncs only happen when someone runs them by hand, so "pausing" means not running them during the window:
+- **Do not run** `sync-estoque.mjs` with a QA-targeted `.env` during the session.
+- **Do not run** `scripts/sync-estoque/qa/run-barcode-qa.ps1`. It **resets** QA's estoque tables and would wipe the dataset's catalog.
+- Tell anyone else with QA access that QA is frozen for the session, including Escala imports (a new import for the current month would make cleanup fail safely; see the dataset doc).
+
+Pre-flight check on D0 (read-only):
+
+```sql
+select status, count(*), max(iniciado_em) at time zone 'America/Manaus' as ultimo_manaus
+from public.estoque_sync_execucoes group by status;          -- 'executando' must not appear; ultimo unchanged since 2026-11-30
+```
+
+```powershell
+# Which project the local sync points at (prints only the hostname): must NOT be fupdeihsucacsprunljk
+Select-String -Path 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi\scripts\sync-estoque\.env' -Pattern 'https://[a-z0-9]+\.supabase\.co' | ForEach-Object { $_.Matches.Value } | Sort-Object -Unique
+```
+
+### Cleanup predicates (reviewed 2026-12-01)
+
+`dataset_cleanup.sql` removes only dataset rows and **René's suggestions made during the session**:
+- **Window:** suggestions with `sugerido_em` on or after the dataset apply time, which is the dataset employees' `created_at`.
+- **Preserved:** René suggestions from before the session, every other employee's suggestions outside the `ZZQA-DEMO` references, audit evidence, and store sales rows that do not exactly match the dataset on a dataset date.
+- **Why the window holds:** the order below guarantees every session suggestion falls inside it. The full-scope credential is provisioned **after** the apply and revoked **before** the cleanup.
+- **Proof:** the rolled-back dry run plants decoy rows just outside each predicate before taking its fingerprint, so its exact-restoration check proves they survive.
+
+The dry run must be **re-run** because the predicate changed after your last run.
+
+### Steps
+
+| # | Who | What | Command / SQL | Expected | Stop if |
+|---|---|---|---|---|---|
+| B0 | Portal | Pre-flight | Post-check, plus the two sync checks above | Post-check PASS, except the Stage A deltas: `API credentials` 2, `ACTIVE` 1, audit/failure/window counts grown. No sync running. | A sync is running or planned; a FAIL on any other row |
+| B1 | Portal | Dataset dry run (rolled back) | `python -I "$W\scripts\rene-api\qa\e2e\build_dataset_dryrun.py" --check`, then `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\e2e\dataset_dryrun.sql" \| Set-Clipboard` | "Success. No rows returned" | `STALE`; any error |
+| B2 | Portal | **Apply dataset** (commits) | `…\e2e\dataset_apply.sql` | "Success. No rows returned" | `DATASET_*_COLLISION` (nothing applied) |
+| B3 | Portal | Verify dataset (rolled back) | `…\e2e\dataset_verify.sql` | "Success. No rows returned" | Any `V…` error: run B9 cleanup |
+| B4 | Portal | **Temporary moderator** (QA has none; needed for matrix M-05) | `update public.funcionarios set pode_gerenciar_termos_busca = true where cargo = 'Administrador' and is_active returning apelido;` | 1 row: your QA Administrador | 0 or more than 1 row |
+| B5a | René op. | Generate the Stage B credential | `python3 -I gerar_credencial.py --saida ~/.config/rene-api/qa-b.env --escopos status,catalogo,termos_busca,vendas,atendimentos,desempenho,checklist,escala,operacoes,embalagens,treinamentos --validade-dias 3 --rotulo "René QA E2E etapa B"` | Identifier + statement with 11 scopes | — |
+| B5b | Portal | Provision (after the A3-style confirmation) | Paste the statement; then the A4 query for the new identifier | Scopes: all 11 | Error |
+| B5c | René op. | Smoke test the new credential | `python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-b.env --etapa b` | `7/7 PASS` (scopes: all 11; catalog ok) | Any FAIL |
+| B5d | René op. | Switch the tool layer | `RENE_API_KEY_FILE=…/qa-b.env`; restart René | — | — |
+| B5e | Portal | Revoke Stage A | `select public.api_revogar_credencial('<identifier A>', 'substituida pela etapa B');` | `true` | — |
+| B5f | René op. | Confirm A is dead, destroy it | `python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --revogada` → `1/1 PASS`; then `shred -u ~/.config/rene-api/qa-a.env` | — | A still authenticates: kill switch, investigate |
+| B6 | Both | **Acceptance matrix** | `docs/api/rene-e2e-matriz-whatsapp.md`: rows B-01–B-23, M-01–M-07, N-01–N-03, N-05, N-06 (N-04 comes in B8) | Every row as expected | Note failures and continue unless security-relevant (privacy leak, write beyond suggestions, wrong environment): then kill switch |
+| B7 | Portal | Revoke Stage B | `select public.api_revogar_credencial('<identifier B>', 'sessao e2e concluida');` | `true` | — |
+| B8 | René op. | Confirm and destroy | `smoke_rene.py --arquivo …/qa-b.env --revogada` → `1/1 PASS`; `shred -u ~/.config/rene-api/qa-b.env`; remove `RENE_API_KEY_FILE` from the tool configuration; ask René "Você está conectado ao Portal?" (matrix N-04) | René reports it is unauthenticated | — |
+| B9 | Portal | **Cleanup dataset** (commits) | `…\e2e\dataset_cleanup.sql` | "Success. No rows returned" | `CLEANUP_ABORTED` / `C…`: nothing deleted; report |
+| B10 | Portal | Revert moderator | `update public.funcionarios set pode_gerenciar_termos_busca = false where cargo = 'Administrador' and is_active returning apelido;` | 1 row | — |
+| B11 | Portal | Integrity post-check | `final_post_check.sql` | PASS, except the expected deltas below | Any other FAIL |
+| B12 | Portal | Audit summary for the report | SQL below | Matches the matrix | — |
+
+**Expected post-check deltas after B11.** These are security evidence and are re-baselined, never deleted:
+
+| Row | Expected |
+|---|---|
+| `API credentials` | **3** (the 2026-11-27 Slice 0 one, Stage A, Stage B) |
+| `ACTIVE API credentials` | **0** |
+| `audit rows`, `failure-counter rows`, `rate-limit windows` | Grown |
+
+All other rows PASS: fingerprint `58ffbe27…`, `René suggestions` 0, fixtures 0, contagens 0, Escala publications 0, checklist rows 0, `funcionarios` 7. Record the new numbers in `final_post_check.sql` as the new baseline in a follow-up commit.
+
+```sql
+-- B12: what René did, per credential, endpoint and result
+select c.identificador, a.endpoint, a.resultado, count(*) as chamadas, sum(a.linhas) as linhas,
+       min(a.ocorrido_em) at time zone 'America/Manaus' as primeira, max(a.ocorrido_em) at time zone 'America/Manaus' as ultima
+from public.api_auditoria a join public.api_credenciais c on c.id = a.id_credencial
+where c.rotulo like 'René QA E2E%'
+group by 1, 2, 3 order by 1, 2, 3;
+```
+
+Repeat the A7 log leak check for both identifiers.
+
+### Abort at any point
+
+1. Run the kill switch (deactivate René).
+2. Revoke the active identifier(s).
+3. Run B9 cleanup and B10.
+4. Then B11.
+
+All four are safe at any stage. Cleanup is idempotent.

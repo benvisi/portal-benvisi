@@ -1,0 +1,305 @@
+{
+  "contrato": "Portal Benvisi API para René",
+  "versao_api": 1,
+  "gerado_em": "2026-12-01",
+  "fonte_da_verdade": "docs/api/rene-api.md (este arquivo é o resumo legível por máquina; em caso de divergência, vale rene-api.md)",
+  "ambiente": {
+    "qa": { "url": "https://fupdeihsucacsprunljk.supabase.co", "prefixo_credencial": "rene_qa_" },
+    "producao": "NÃO CONFIGURADO — depende de aprovação de privacidade e tratamento de dados"
+  },
+  "transporte": {
+    "metodo": "POST (GET retorna 405)",
+    "url": "{url}/rest/v1/rpc/{endpoint}",
+    "cabecalhos": {
+      "apikey": "chave publicável do projeto (não secreta)",
+      "Content-Type": "application/json",
+      "X-Rene-Api-Key": "credencial do René (SECRETA)"
+    },
+    "corpo": "objeto JSON com os parâmetros do endpoint ({} quando não há parâmetros)",
+    "regras_da_credencial": [
+      "Enviar SOMENTE no cabeçalho X-Rene-Api-Key.",
+      "Nunca na URL, no corpo, em Authorization, em logs, no prompt ou no contexto do modelo de linguagem.",
+      "A camada de ferramentas injeta o cabeçalho; o modelo só vê o nome do endpoint, os parâmetros e a resposta.",
+      "Formato: rene_<ambiente>_<8 hex>.<43 caracteres url-safe>; a parte antes do ponto é um identificador não secreto."
+    ],
+    "parametros_desconhecidos": "HTTP 404 PGRST202 (PostgREST rejeita nomes de parâmetro inexistentes)",
+    "timeout_servidor_segundos": 3
+  },
+  "envelope": {
+    "sucesso": { "ok": true, "dados": "objeto específico do endpoint", "meta": { "gerado_em": "timestamptz", "versao_api": 1 } },
+    "erro": { "ok": false, "erro": "código", "meta": { "gerado_em": "timestamptz", "versao_api": 1 } },
+    "http": "Respostas da API são sempre HTTP 200 com envelope; erros de gateway (chave publicável inválida) vêm como não-200."
+  },
+  "erros_globais": {
+    "NAO_AUTENTICADO": "Credencial ausente, malformada, desconhecida, expirada ou revogada; identidade desativada; ou ambiente errado. Deliberadamente indiferenciado. Não tentar novamente; avisar o operador.",
+    "ESCOPO_NEGADO": "A credencial não tem o escopo do endpoint.",
+    "LIMITE_EXCEDIDO": "Limite de taxa atingido (por minuto UTC ou por dia de Manaus). Aguardar a próxima janela.",
+    "ENDPOINT_INDISPONIVEL": "Endpoint desativado por um administrador.",
+    "PARAMETRO_INVALIDO": "Parâmetro fora das regras do endpoint. Conta para o limite de taxa e é auditado."
+  },
+  "limites": {
+    "por_minuto": 60,
+    "por_dia": 3000,
+    "janela_minuto": "minuto UTC",
+    "janela_dia": "dia civil de Manaus (America/Manaus, UTC-4)",
+    "negacoes_nao_consomem_cota": true,
+    "sugestoes_de_termos_por_dia": "20 bem-sucedidas por dia de Manaus (api_config.limite_sugestoes_dia); tentativas rejeitadas não contam"
+  },
+  "convencoes": {
+    "fuso_horario": "Todas as datas de parâmetros são datas civis de Manaus (YYYY-MM-DD). Timestamps de resposta são ISO-8601 com fuso.",
+    "identificacao_de_pessoas": "Somente apelido (campo 'vendedor', 'submetido_por', 'revisada_por', 'concluido_por'). Nunca nome legal, id, código Linx, autor de ações administrativas, texto livre de clientes ou funcionários.",
+    "numeros": "Valores monetários em BRL. Razões (ticket_medio, pa, pm) vêm sem arredondamento; arredondar para exibição.",
+    "frescor": {
+      "estoque": "meta.estoque_atualizado_em (catálogo) e dados.estoque_atualizado_em (controles): fim da última sincronização de estoque BEM-SUCEDIDA; null se nunca houve. Sincronização ~horária na produção.",
+      "vendas": "meta.vendas_atualizado_em: maior atualizado_em das linhas de venda da janela; null se a janela não tem dados.",
+      "demais": "Dados operacionais em tempo real (consultados no momento da chamada)."
+    },
+    "somente_leitura": "Todos os endpoints são leitura, exceto rene_termos_busca_sugerir (cria sugestão PENDENTE, moderada por um gestor no Portal)."
+  },
+  "escopos": ["status", "catalogo", "termos_busca", "vendas", "atendimentos", "desempenho", "checklist", "escala", "operacoes", "embalagens", "treinamentos"],
+  "endpoints": [
+    {
+      "nome": "rene_status", "escopo": "status", "codigo_auditoria": "status",
+      "parametros": [],
+      "dados": {
+        "identidade": { "apelido": "string", "cargo": "'Assistente'" },
+        "credencial": { "identificador": "string", "ambiente": "'qa'", "expira_em": "timestamptz", "escopos": ["string"] },
+        "limites": { "por_minuto": "int", "por_dia": "int", "usados_minuto": "int", "usados_dia": "int" }
+      },
+      "uso": "Teste de conectividade e verificação de escopos/limites."
+    },
+    {
+      "nome": "rene_catalogo_buscar", "escopo": "catalogo", "codigo_auditoria": "catalogo_buscar",
+      "parametros": [
+        { "nome": "p_termo", "tipo": "string", "obrigatorio": true, "regra": "2–100 caracteres após normalizar espaços" },
+        { "nome": "p_limite", "tipo": "integer", "obrigatorio": false, "padrao": 20, "regra": "1–50" }
+      ],
+      "dados": {
+        "termo": "string", "quantidade": "int", "truncado": "boolean (mais resultados que p_limite)",
+        "itens": [{ "produto": "string", "descricao": "string", "tipo": "string", "linha": "string", "cores_disponiveis": "int", "unidades_total": "int" }]
+      },
+      "meta_extra": ["estoque_atualizado_em"],
+      "definicao": "Mesma busca do Portal: 1) referência exata; 2) prefixo de referência (hífens ignorados); 3) todas as palavras (sem acento, sem stop-words) na referência, descrição, tipo, linha, nome PT-BR da cor ou termos de busca APROVADOS. Só produtos com estoque atual. Máximo 50 considerados."
+    },
+    {
+      "nome": "rene_catalogo_produto", "escopo": "catalogo", "codigo_auditoria": "catalogo_produto",
+      "parametros": [{ "nome": "p_produto", "tipo": "string", "obrigatorio": true, "regra": "referência, 1–30 caracteres imprimíveis; maiúsculas/minúsculas e espaços externos ignorados" }],
+      "dados": {
+        "encontrado": "boolean (false = referência sem estoque atual ou desconhecida; só 'produto' vem junto)",
+        "produto": "string", "descricao": "string", "tipo": "string", "linha": "string", "grade": "string", "unidades_total": "int",
+        "cores": [{
+          "cor_codigo": "string", "cor_nome": "string|null", "cor_familia": "string|null", "preco": "number|null (preço cheio R3, BRL)", "unidades_total": "int",
+          "tamanhos": [{ "tamanho_key": "int", "tamanho": "string", "quantidade": "int" }],
+          "imagens": "null | { principal: path, secundaria: path|null } — GET {url}{path}, arquivo público"
+        }]
+      },
+      "meta_extra": ["estoque_atualizado_em"]
+    },
+    {
+      "nome": "rene_catalogo_codigo_barra", "escopo": "catalogo", "codigo_auditoria": "catalogo_codigo_barra",
+      "parametros": [{ "nome": "p_codigo_barra", "tipo": "string (NUNCA número)", "obrigatorio": true, "regra": "1–64 caracteres; comparação exata; zeros à esquerda e espaços internos são significativos" }],
+      "dados": {
+        "resultado": "NAO_ENCONTRADO | DISPONIVEL | TAMANHO_ESGOTADO | COR_ESGOTADA | REFERENCIA_ESGOTADA",
+        "codigo_barra": "string", "produto": "string|null", "descricao": "string|null", "cor_codigo": "string|null", "cor_nome": "string|null", "cor_familia": "string|null",
+        "tamanho_key": "int|null", "tamanho": "string|null", "quantidade": "int|null", "outras_cores_disponiveis": "int|null", "preco": "number|null"
+      },
+      "meta_extra": ["estoque_atualizado_em"],
+      "definicao": "REFERENCIA_ESGOTADA = código conhecido no catálogo Linx mas sem nenhum estoque; NAO_ENCONTRADO = código desconhecido (demais campos null)."
+    },
+    {
+      "nome": "rene_termos_busca_sugerir", "escopo": "termos_busca", "codigo_auditoria": "termos_busca_sugerir", "escreve": true,
+      "parametros": [
+        { "nome": "p_produto", "tipo": "string", "obrigatorio": true, "regra": "1–30 caracteres; deve ser referência CONHECIDA no catálogo (em estoque OU no catálogo de códigos de barras Linx, mesmo esgotada)" },
+        { "nome": "p_termo", "tipo": "string", "obrigatorio": true, "regra": "3–30 caracteres; letras (com acento), dígitos, espaços e hífens; normalizado para minúsculas" }
+      ],
+      "dados": { "id": "uuid", "produto": "string", "termo": "string", "status": "'pendente'", "sugestoes_hoje": "int", "limite_dia": "int" },
+      "erros": {
+        "TERMO_INVALIDO": "termo fora das regras", "PRODUTO_INVALIDO": "referência vazia ou longa demais",
+        "PRODUTO_NAO_ENCONTRADO": "referência desconhecida no catálogo (decisão D2.1)",
+        "TERMO_JA_PENDENTE": "mesmo termo normalizado já pendente para a referência", "TERMO_JA_APROVADO": "mesmo termo já aprovado",
+        "TERMO_DESATIVADO_PELA_GESTAO": "a gestão desativou este termo; não reenviar",
+        "LIMITE_SUGESTOES_EXCEDIDO": "limite diário atingido; tentar no próximo dia de Manaus"
+      },
+      "definicao": "Entra na fila de moderação existente, com autoria 'René'. Termo pendente nunca afeta a busca; só depois de aprovado por um gestor no Portal. René não pode moderar."
+    },
+    {
+      "nome": "rene_termos_busca_minhas_sugestoes", "escopo": "termos_busca", "codigo_auditoria": "termos_busca_minhas",
+      "parametros": [
+        { "nome": "p_desde", "tipo": "date", "obrigatorio": false, "padrao": "hoje − 30 dias", "regra": "não no futuro; no máximo 366 dias atrás" },
+        { "nome": "p_limite", "tipo": "integer", "obrigatorio": false, "padrao": 50, "regra": "1–200" }
+      ],
+      "dados": {
+        "desde": "date", "quantidade": "int", "sugestoes_hoje": "int", "limite_dia": "int",
+        "itens": [{ "id": "uuid", "produto": "string", "termo_sugerido": "string", "termo": "string (pode diferir se o moderador editou)", "status": "pendente|aprovado|rejeitado|desativado", "sugerido_em": "timestamptz", "moderado_em": "timestamptz|null" }]
+      },
+      "definicao": "Somente as sugestões do próprio René, mais recentes primeiro. Nunca informa quem moderou."
+    },
+    {
+      "nome": "rene_vendas_periodo", "escopo": "vendas", "codigo_auditoria": "vendas_periodo",
+      "parametros": [
+        { "nome": "p_periodo", "tipo": "string", "obrigatorio": "OU p_periodo OU (p_data_inicio + p_data_fim), nunca ambos", "regra": "hoje | mes | ano | ultimos_12_meses (definições do Portal)" },
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": "com p_data_fim" },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": "com p_data_inicio", "regra": "inicio ≤ fim ≤ hoje; no máximo 366 dias" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date",
+        "linhas": [{ "vendedor": "apelido | 'Outros' | 'Total da loja'", "tipo": "vendedor|outros|total", "venda_liquida": "number", "tickets": "int", "pecas_brutas": "int", "pecas_troca": "int", "pecas_liquidas": "int", "ticket_medio": "number|null", "pa": "number|null", "pm": "number|null" }]
+      },
+      "meta_extra": ["vendas_atualizado_em"],
+      "definicao": "Vendedores por venda_liquida decrescente, depois 'Outros' (vendas sem vendedor mapeado, só aparece se ≠ 0) e 'Total da loja'. ticket_medio = venda_liquida / tickets; pa = pecas_liquidas / tickets; pm = venda_liquida / pecas_liquidas; null quando o divisor é 0. pecas_liquidas = pecas_brutas − pecas_troca."
+    },
+    {
+      "nome": "rene_vendas_comparativo", "escopo": "vendas", "codigo_auditoria": "vendas_comparativo",
+      "parametros": [
+        { "nome": "p_periodo", "tipo": "string", "obrigatorio": true, "regra": "hoje | mes | ano | ultimos_12_meses" },
+        { "nome": "p_incluir_hoje", "tipo": "boolean", "obrigatorio": false, "padrao": true },
+        { "nome": "p_anos", "tipo": "integer", "obrigatorio": false, "padrao": 4, "regra": "1–10" }
+      ],
+      "dados": {
+        "periodo": "string", "incluir_hoje": "boolean",
+        "janelas": [{ "anos_atras": "int", "data_inicio": "date", "data_fim": "date", "venda_liquida": "number", "tickets": "int", "pecas_liquidas": "int", "ticket_medio": "number|null", "pa": "number|null", "pm": "number|null" }]
+      },
+      "meta_extra": ["vendas_atualizado_em"],
+      "definicao": "Totais da loja na mesma janela em anos anteriores, do mais antigo ao atual. 'hoje' é alinhado por dia da semana, como no Portal."
+    },
+    {
+      "nome": "rene_atendimentos_resumo", "escopo": "atendimentos", "codigo_auditoria": "atendimentos_resumo",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim ≤ hoje; no máximo 366 dias" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date",
+        "loja": { "atendimentos": "int", "clientes": "int", "convertidos": "int", "nao_convertidos": "int", "conversao_percentual": "int|null" },
+        "por_vendedor": [{ "vendedor": "apelido", "atendimentos": "int", "clientes": "int", "convertidos": "int", "conversao_percentual": "int|null" }],
+        "resultados": [{ "categoria": "convertido|nao_convertido", "motivo": "string", "quantidade": "int" }]
+      },
+      "definicao": "Somente atendimentos CONCLUÍDOS, pela data de Manaus da conclusão, atribuídos ao responsável. conversao_percentual = round(100 × convertidos ÷ resultados de clientes); null sem resultados. Um atendimento pode ter vários clientes ou nenhum. Cancelados e em andamento excluídos (decisão D3.1). por_vendedor em ordem alfabética de apelido; não é ranking."
+    },
+    {
+      "nome": "rene_desempenho_individual", "escopo": "desempenho", "codigo_auditoria": "desempenho_individual",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim ≤ hoje; no máximo 366 dias" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date",
+        "vendedores": [{ "vendedor": "apelido", "venda_liquida": "number", "tickets": "int", "pecas_liquidas": "int", "ticket_medio": "number|null", "pa": "number|null", "pm": "number|null", "atendimentos": "int", "clientes": "int", "convertidos": "int", "conversao_percentual": "int|null" }]
+      },
+      "meta_extra": ["vendas_atualizado_em"],
+      "definicao": "Métricas de venda lado a lado com atendimentos e conversão (mesmas definições acima). Sem 'Outros'/total; exclui Observador e Assistente. Ordem alfabética de apelido."
+    },
+    {
+      "nome": "rene_checklist_conformidade", "escopo": "checklist", "codigo_auditoria": "checklist_conformidade",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim ≤ hoje; no máximo 366 dias" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date", "politica_atual": "required|defer_allowed|periodic_verification",
+        "mudancas_politica": [{ "em": "timestamptz", "anterior": "string", "nova": "string" }],
+        "loja": {
+          "atendimentos_concluidos": "int",
+          "categorias": { "concluido_no_fechamento": "int", "concluido_pela_gestao": "int", "excecao_gestao_sem_validacao": "int", "adiado_resolvido_no_fechamento": "int", "adiado_resolvido_avulso": "int", "adiado_pendente": "int", "dispensado_verificacao_periodica": "int", "sem_registro": "int" },
+          "verificacao_periodica": { "sorteio": "int", "gap_maximo": "int", "pos_obrigatorio": "int", "nao_selecionado": "int" },
+          "adiamentos_resolvidos": { "quantidade": "int", "horas_mediana": "number|null", "horas_maximo": "number|null" },
+          "pendencias_abertas_agora": { "quantidade": "int", "horas_mais_antiga": "number|null" },
+          "checklists_avulsos": "int"
+        },
+        "por_vendedor": [{ "vendedor": "apelido", "atendimentos_concluidos": "int", "categorias": "mesmo objeto de loja.categorias", "pendencias_abertas_agora": "int", "checklists_avulsos": "int" }],
+        "itens_nao_confirmados_em_excecoes": [{ "versao": "int", "codigo": "string", "titulo": "string", "quantidade": "int" }]
+      },
+      "definicao": "Cada atendimento concluído cai em exatamente UMA categoria. NÃO existe percentual único de conformidade (decisão aprovada): reportar as métricas complementares. Os ticks do checklist são autodeclarados. pendencias_abertas_agora vale para todas as datas, no momento da consulta."
+    },
+    {
+      "nome": "rene_escala", "escopo": "escala", "codigo_auditoria": "escala",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim; no máximo 31 dias; fim até 62 dias no futuro" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date",
+        "itens": [{ "data": "date", "vendedor": "apelido", "secao": "seção do turno (ex.: manha, intermediario, tarde, ...) | folga | ferias | feriado | a_confirmar", "hora_inicio": "time|null", "hora_fim": "time|null", "feriado": "string|null" }],
+        "meses_publicados": [{ "mes": "date", "publicado_em": "timestamptz" }]
+      },
+      "definicao": "Mesma lógica do Portal. Inclui o grupo Gestão, cujos horários ficam null como no Portal. folga/ferias são categorias de escala (decisão D5.1). Observador e Assistente nunca aparecem. Ordem: dia, depois apelido."
+    },
+    {
+      "nome": "rene_presenca", "escopo": "escala", "codigo_auditoria": "presenca",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim ≤ hoje; no máximo 31 dias" }
+      ],
+      "dados": { "data_inicio": "date", "data_fim": "date", "itens": [{ "data": "date", "vendedor": "apelido", "primeiro_registro_em": "timestamptz", "ultimo_registro_em": "timestamptz", "registros": "int" }] },
+      "definicao": "Registros de 'Iniciar atividades' por funcionário por dia."
+    },
+    {
+      "nome": "rene_lista_vez", "escopo": "operacoes", "codigo_auditoria": "lista_vez",
+      "parametros": [{ "nome": "p_data", "tipo": "date", "obrigatorio": false, "padrao": "hoje", "regra": "até 366 dias atrás; não no futuro" }],
+      "dados": {
+        "data": "date",
+        "estado_atual": "null para dias passados | [{ vendedor: apelido, status: disponivel|em_atendimento|finalizando, ordem: int|null (só disponíveis têm ordem), em_atendimento_desde: timestamptz|null }]",
+        "eventos": [{ "em": "timestamptz", "vendedor": "apelido", "tipo": "saida_voluntaria|reingresso|remocao_admin" }]
+      },
+      "definicao": "Regras do Portal. O autor de remoções administrativas nunca é informado."
+    },
+    {
+      "nome": "rene_limpeza", "escopo": "operacoes", "codigo_auditoria": "limpeza",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "inicio ≤ fim; no máximo 62 dias; fim até 31 dias no futuro" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date", "falhas_sincronizacao_abertas": "int",
+        "resumo": { "total": "int", "concluidas": "int", "pendentes": "int", "atrasadas": "int", "conflitos": "int", "sem_candidato": "int", "requer_atencao": "int" },
+        "itens": [{ "data": "date", "turno": "manha|tarde", "tarefa": "varrer|passar_pano", "vendedor": "apelido|null", "origem": "automatica|manual", "status": "pendente|concluida|conflito|sem_candidato", "bloqueada": "boolean", "atrasada": "boolean", "requer_atencao": "boolean", "concluido_por": "apelido|null", "concluido_em": "timestamptz|null" }]
+      },
+      "definicao": "requer_atencao = conflito, sem candidato, bloqueada ou atrasada (pendente em dia passado), como na visão de gestão do Portal. O motivo do conflito (texto livre) nunca é informado."
+    },
+    {
+      "nome": "rene_organizacao", "escopo": "operacoes", "codigo_auditoria": "organizacao",
+      "parametros": [{ "nome": "p_semana_inicio", "tipo": "date", "obrigatorio": true, "regra": "um DOMINGO; de 371 dias atrás até 7 dias à frente" }],
+      "dados": {
+        "semana_inicio": "date", "falhas_sincronizacao_abertas": "int",
+        "resumo": { "estantes": "int", "estantes_concluidas": "int", "prateleiras_concluidas": "int", "prateleiras_total": "int" },
+        "itens": [{ "estante": "int", "vendedor": "apelido", "prateleiras_concluidas": "int", "prateleiras_total": "int (5)", "concluida": "boolean", "concluido_por": "apelido|null", "concluido_em": "timestamptz|null" }]
+      }
+    },
+    {
+      "nome": "rene_operacoes_controles", "escopo": "operacoes", "codigo_auditoria": "operacoes_controles",
+      "parametros": [],
+      "dados": {
+        "data": "date (hoje)", "estoque_atualizado_em": "timestamptz|null",
+        "escala": { "mes_atual_publicado": "boolean", "proximo_mes_publicado": "boolean" },
+        "lista_vez": { "na_fila": "int", "disponiveis": "int" },
+        "presenca_hoje": "int",
+        "limpeza_hoje": { "total": "int", "concluidas": "int", "requer_atencao": "int (últimos 30 dias)" },
+        "checklist": { "politica_atual": "string", "pendencias_abertas": "int" },
+        "falhas_sincronizacao_abertas": { "limpeza": "int", "organizacao": "int" }
+      },
+      "definicao": "Visão de saúde operacional de HOJE entre módulos (decisão D5.2)."
+    },
+    {
+      "nome": "rene_embalagens", "escopo": "embalagens", "codigo_auditoria": "embalagens",
+      "parametros": [
+        { "nome": "p_data_inicio", "tipo": "date", "obrigatorio": true },
+        { "nome": "p_data_fim", "tipo": "date", "obrigatorio": true, "regra": "datas de REVISÃO; inicio ≤ fim ≤ hoje; no máximo 366 dias" }
+      ],
+      "dados": {
+        "data_inicio": "date", "data_fim": "date", "quantidade": "int", "pendentes_revisao": "int (agora)",
+        "contagens": [{ "submetido_em": "timestamptz", "submetido_por": "apelido", "revisada_em": "timestamptz", "revisada_por": "apelido", "itens": [{ "familia": "string", "tamanho": "string", "rotulo": "string", "unidades_por_pacote": "int", "pacotes_fechados": "int", "unidades_avulsas": "int", "total_unidades": "int" }] }]
+      },
+      "definicao": "Somente contagens REVISADAS, mais recentes primeiro, no máximo 100. total_unidades = pacotes_fechados × unidades_por_pacote + unidades_avulsas. A observação livre nunca é informada."
+    },
+    {
+      "nome": "rene_treinamentos", "escopo": "treinamentos", "codigo_auditoria": "treinamentos",
+      "parametros": [],
+      "dados": {
+        "modulos": [{ "modulo": "slug", "titulo": "string", "versao_publicada": "int", "publicado_em": "timestamptz", "duracao_estimada_min": "int|null", "concluidos": "int", "em_andamento": "int", "nao_iniciados": "int" }],
+        "progresso": [{ "vendedor": "apelido", "modulos": [{ "modulo": "slug", "status": "concluido|em_andamento|nao_iniciado", "versao": "int|null", "versao_atual": "boolean|null", "tentativa": "int|null", "iniciado_em": "timestamptz|null", "concluido_em": "timestamptz|null" }] }]
+      },
+      "definicao": "Módulos publicados e a tentativa mais recente de cada funcionário ativo por módulo; versao_atual = false quando feita em versão anterior (decisão D6.1). modulos = [] quando não há módulo publicado: responder que não há treinamentos publicados, nunca inventar. Respostas de cenário não são expostas."
+    }
+  ],
+  "auditoria": "Cada requisição autenticada gera uma linha (credencial, endpoint, resultado, linhas, parâmetros permitidos). Nunca a credencial nem o corpo da resposta."
+}
