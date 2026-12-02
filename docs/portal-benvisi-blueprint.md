@@ -1147,7 +1147,7 @@ Its purpose is fast product availability lookup while the employee remains focus
 - **Superseded (Milestone 4F, V2 — current production model):** the sync now maintains a current-state table (`estoque_atual`) instead of inserting a full snapshot every run; identical RPC signatures/results, zero employee-facing change. `estoque_snapshot` and `estoque_sync_atual()` were retired and dropped 2026-09-11 (`chore/estoque-v1-cleanup`) once a live dependency audit confirmed nothing still referenced them. Linx remains the source of truth; the lightweight `estoque_sync_execucoes` sync-execution history is retained unchanged.
 - **Implemented (Consulta de Estoque UI V1, browser-QA'd 2026-09-10):** the employee-facing frontend — product search screen, colour × size matrix, freshness banner (sections 9.3–9.11) — is live at `/estoque`. (An earlier revision of this status section described the frontend as not-yet-built; that was stale relative to the actual UI V1 QA already recorded in section 9.12 and has been corrected here.)
 - **Implemented (Milestone 4G — Price V1, 2026-09-14):** the stock matrix now shows one full/list price per product+colour (`Preço` column, right after `Cor`), sourced from Linx R3. See section 9.8 for the data model and Milestone 4G (section 16.2) for the full scope/QA record.
-- **Still deferred from the Sep 16 critical path:** barcode / SKU scanning and lookup (section 9.4) — no barcode work yet; `PRODUTOS_BARRA` is intentionally not joined by the inventory sync.
+- **Barcode lookup (section 9.4) — historical note:** deferred from the Sep 16 critical path, and `PRODUTOS_BARRA` was intentionally not joined by the inventory sync at that milestone. Delivered later as Trello #13 (Milestone 4H, Slices 1–2); in Production since 2026-11-30 and accepted 2026-12-02.
 
 ---
 
@@ -2668,7 +2668,7 @@ Validated: `npm run typecheck`, `npm run lint`, and `npm run build` all pass cle
 7. Operações — Consulta de Estoque — Inventory Sync V2 (Milestone 4F, below) — **complete, QA passed**, current-state inventory + deterministic diff + minimal writes, employee UI unchanged;
 8. Operações — Consulta de Estoque — Price V1 (Milestone 4G, below) — **complete, QA passed**, full/list price per produto+colour, deployed and validated on the existing scheduled-sync pipeline.
 
-Barcode / SKU scanning stays deferred from the Sep 16 critical path. Windows Task Scheduler runs the sync automatically on its existing hourly schedule (server root `C:\Benvisi_Automacao\PortalEstoqueSync`) — Milestone 4G deployed its two new sync files onto that same pipeline and validated one unattended scheduled run; no Consulta de Estoque milestone has modified the wrapper, bundled Node runtime, or the Task Scheduler configuration itself.
+Barcode / SKU scanning was deferred from the Sep 16 critical path at this milestone and later delivered (Milestone 4H; Production since 2026-11-30 on this same pipeline). Windows Task Scheduler runs the sync automatically on its existing hourly schedule (server root `C:\Benvisi_Automacao\PortalEstoqueSync`) — Milestone 4G deployed its two new sync files onto that same pipeline and validated one unattended scheduled run; no Consulta de Estoque milestone has modified the wrapper, bundled Node runtime, or the Task Scheduler configuration itself.
 
 ### Milestone 4A — Links Importantes
 
@@ -3082,7 +3082,7 @@ Scope delivered:
 
 **Validation** (corrected snapshot): latest execution `sucesso`, `linhas_extraidas = linhas_publicadas = 15 506`, Supabase row count matches; 0 duplicate `(sync_id, produto, cor_codigo, tamanho_key)`; **0 rows with a null/blank `tamanho_venda`** (no padding in the visible snapshot); every qualifying produto/cor represented; **colour-map coverage 100 %** (419 distinct `(cor_codigo, cor_descricao_linx)` pairs, all 419 mapped, 0 unmapped); prefix search `L1212` → only `L1212-21/23`, `PH` → 50 hits all `PH*`; `get_produto_estoque_detalhe` returns every colour with its labelled grade ordered by `tamanho_key` (zeros retained), `cor_nome_portal`/`cor_familia` populated, no `cor_descricao_linx`, single `sync_concluido_em`; a newer `erro`/`executando` execution does not change visibility or freshness; invalid session raises `INVALID_SESSION`. `npm run typecheck`, `npm run lint`, `npm run build` all pass.
 
-Not in scope / next milestone: the Consulta de Estoque employee frontend (search screen, colour × size matrix, freshness banner, availability treatments); barcode / SKU lookup (still deferred from the Sep 16 critical path); Task Scheduler automation; snapshot cleanup/retention policy.
+Not in scope / next milestone: the Consulta de Estoque employee frontend (search screen, colour × size matrix, freshness banner, availability treatments); barcode / SKU lookup (deferred at this milestone; later delivered in Milestone 4H); Task Scheduler automation; snapshot cleanup/retention policy.
 
 Superseded by Milestone 4F below: the sync no longer inserts a full ~15k-row snapshot every run. `estoque_snapshot` / `estoque_sync_atual()` are left in place (untouched, unread by any RPC) as V1 history pending Joshua's approval to clean up.
 
@@ -3168,7 +3168,7 @@ A failed price read/validate aborts the whole run (`markErro`) before either del
 
 ### Milestone 4H — Consulta de Estoque — Barcode Lookup, Slice 1 (backend only)
 
-**Status: implemented on branch `feat/estoque-barcode` (Trello #13); migration `20261125_001` applied to QA (`fupdeihsucacsprunljk`) and validated there by `scripts/sync-estoque/qa/test-barcode-qa.mjs`; NOT applied to production; scheduled task not changed.** No frontend work in this slice.
+**Status: implemented on branch `feat/estoque-barcode` (Trello #13); migration `20261125_001` applied to QA (`fupdeihsucacsprunljk`) and validated there by `scripts/sync-estoque/qa/test-barcode-qa.mjs`. Production: migration applied as version `20261130221109`; server package installed on the scheduled-task server 2026-11-30 (no new scheduled task; existing hourly task unchanged); initial publication of 45,049 barcodes.** No frontend work in this slice.
 
 **Architecture.** Barcodes ride the existing hourly sync (no new scheduled task, no SQL Server Change Tracking) as a third pass with its **own cadence and failure isolation**; its outcome is recorded in the same `estoque_aplicar_sync` transaction as inventory and price.
 
@@ -3186,7 +3186,7 @@ A failed price read/validate aborts the whole run (`markErro`) before either del
 
 ### Milestone 4H — Consulta de Estoque — Barcode Lookup, Slice 2 (frontend)
 
-**Status: implemented on branch `feat/estoque-barcode` (Trello #13, PR #31); no backend/schema/sync change. Not deployed; depends on Slice 1's migration reaching Production.**
+**Status: implemented on branch `feat/estoque-barcode` (Trello #13, PR #31); no backend/schema/sync change. Deployed: PR #31 merged into `main` at `65b21bc`, Vercel Production READY; Slice 1's migration was already in Production.**
 
 - **Entry — existing search field, no new screen.** Enter (keyboard or a USB scanner, which types the code and sends Enter) resolves the term as an exact barcode only when: no suggestion is an exact reference match, and the term is either a single token that is digits-only with ≥ 8 digits (EAN-8 and up) or ≥ 12 characters (longer than any current reference: live references are 6–11 characters, none digits-only — checked 2026-11-27), or a multi-word term of ≥ 12 characters containing a digit (real Linx codes have internal spaces, e.g. `0ML 181200101`; internal spaces are sent exactly as typed). Short numbers, plain-text multi-word searches (no digit, e.g. "camisa polo manga curta") and references keep the previous Enter behaviour; a spaced term is never digits-only, so a miss falls back to the ordinary search. A digits-only code that is not a barcode shows "Código de barras não encontrado"; an alphanumeric one falls back to what Enter used to open. Codes are always strings — leading zeros preserved, only surrounding whitespace/CR/LF trimmed. On desktop the field keeps focus and selects the code so the next scan replaces it.
 - **Resolution.** `get_estoque_por_codigo_barra` (session-validated) gives the outcome and SKU; the existing `get_produto_estoque_detalhe` + `EstoqueMatrix` render the stock — no new read path. The query is keyed by the code, so a newer scan supersedes a stale in-flight response and a repeated scan shares one request.
@@ -3198,7 +3198,13 @@ A failed price read/validate aborts the whole run (`markErro`) before either del
 
 **Live Linx barcode validation (2026-11-30, read-only, store scope, 45,053 records before grade-label exclusions):** 44,775 numeric 13-digit codes; 277 alphanumeric codes of 13–16 characters (some with internal spaces, e.g. `0ML 181200101`); one 2-digit code `00` (investigation closed 2026-11-30: the sole active/default barcode of produto `41060000999` LENTE DE OCULOS, cor `999`, size ONE, zero stock and zero cost, last stock withdrawal 2024-11-03; accepted edge case — kept in the sync, intentionally outside the manual barcode routing heuristic, no special-case filtering and no Linx change); zero 12-digit numeric codes and zero UPC-A/EAN-13 collisions, so no UPC-A normalization is applied; 7 codes with leading zeros. Matching stays exact-string: no zeros are added or stripped.
 
-**Not in scope (Slice 2):** physical-device camera testing on iOS/Android (emulation + fake camera only), SKU-string lookup, any backend change, Production deployment.
+**Not in scope (Slice 2, at implementation time):** physical-device camera testing on iOS/Android (emulation + fake camera only), SKU-string lookup, any backend change, Production deployment.
+
+**Production acceptance (Trello #13, accepted 2026-12-02).**
+- Rollout: Slice 1 migration `20261130221109` and server package (2026-11-30) → initial publication of 45,049 barcodes → Slice 2 frontend via PR #31 (`65b21bc`, Vercel Production READY).
+- Device validation: Production iPhone smoke test passed; staff confirmed successful scanning on Android. This closes the physical-device gap listed above.
+- 2026-12-02 health check: 24 successful recorded executions since installation; 3,661/3,661 positive-stock SKUs covered; zero missing prices; zero pending barcode retries; Windows Task Scheduler last result 0.
+- Open observation: one 11:55 audit record is absent; cause unconfirmed. Intermittent JWT failures are tracked separately in Trello #71.
 
 ## 16.3 Planned Operational Modules
 

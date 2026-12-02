@@ -118,6 +118,8 @@ rejected; `max_tamanho_key` is reported per run and is data, not a cap.
 
 ## Barcode Slice 1
 
+**Status: in Production** — migration `20261130221109` applied and server package installed 2026-11-30 (initial publication: 45,049 barcodes); accepted 2026-12-02 (Trello #13). The hourly scheduled task is unchanged.
+
 Each run may also maintain `estoque_barcodes` (barcode → produto/cor/tamanho_key)
 from `PRODUTOS_BARRA` via [`linx-barcode-query.sql`](./linx-barcode-query.sql)
 and [`estoque-barcode-diff.mjs`](./estoque-barcode-diff.mjs). Scope: active,
