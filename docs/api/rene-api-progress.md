@@ -69,7 +69,18 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   - Read-back: 4 dataset employees, 6 stock rows plus 8 barcodes, 1 approved term, 0 René suggestions, store sales D-2..D-1 = R$ 3.660,00, 2 credentials with 1 active (Stage A).
   - **Stopped at B5 readiness:** the full-scope credential is not generated or provisioned, and Stage A is not revoked.
   - **D0 is today:** the "today" views (Lista da Vez, check-in, controls) hold only until midnight Manaus, so B5–B8 must finish today. Otherwise run B9/B10 (cleanup) and re-apply on another morning.
-- **Stage B (functional): in progress, see above.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
+- **B5 DONE 2026-12-02 (user, confirmed by a read-only QA check):**
+  - Stage B credential `rene_qa_f924e2fa`: 11 scopes, expires 2026-12-05 21:52 UTC, active;
+  - René's smoke test 7/7 PASS;
+  - Stage A `rene_qa_e9dcd486` revoked at 22:19:27 UTC;
+  - 3 credentials in total, only Stage B active.
+- **B6 prepared:** `docs/api/rene-e2e-b6-mensagens.md` (copy-ready English messages, no expected results) and `docs/api/rene-e2e-b6-esperado.md` (review copy).
+  - Batch 1A and 1B are read-only (Q1–Q28, 17 endpoints plus the negative tests).
+  - Batch 2 is suggestions (Q29–Q32).
+  - Then the operator approves in the Portal (M-05).
+  - Then Batch 3 (Q33–Q34).
+  - N-04 and the revoked-key tests are reserved for B8.
+- **Stage B (functional): in progress. Next: send Batch 1A and 1B.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
 - **Current phase: first end-to-end QA integration.**
   - Runbook: `docs/api/rene-e2e-integracao.md`, Stage A connectivity, then Stage B functional.
   - Contract: `docs/api/rene-api-contract.json`; matrix: `docs/api/rene-e2e-matriz-whatsapp.md`; smoke tool: `scripts/rene-api/smoke_rene.py`.
