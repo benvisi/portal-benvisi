@@ -1,6 +1,9 @@
 # René API — first end-to-end QA integration runbook
 
-**Status (2026-12-01): prepared; nothing executed.** No credential is provisioned and the dataset is not applied.
+**Status (2026-12-02): Stage A CLOSED. Stage B prepared, not executed.**
+- Stage A credential `rene_qa_e9dcd486` (status only, 3 days, expires 2026-12-04 21:41 UTC) is the only active credential.
+- The dataset is not applied.
+- Outstanding production-readiness item: René's secure environment variable vanished after an overnight machine refresh (see "Stage A result").
 
 QA project `fupdeihsucacsprunljk` only. Production is untouched; it stays gated on the privacy and data-handling approval (`rene-api.md` §6).
 
@@ -150,7 +153,7 @@ Run matrix rows **A-01** ("René, você está conectado ao Portal?") and **A-02*
 
 ```sql
 -- Requests by this credential (expected: status 'ok' for the smoke test and A-01,
--- catalogo_buscar 'escopo_negado' with parametros {"termo": "camisa polo demo", "limite": 5} and A-02's)
+-- catalogo_buscar 'escopo_negado' with parametros {} (denied before parameters are recorded) and A-02's)
 select a.ocorrido_em at time zone 'America/Manaus' as ocorrido_manaus, a.endpoint, a.resultado, a.linhas, a.parametros
 from public.api_auditoria a join public.api_credenciais c on c.id = a.id_credencial
 where c.identificador = 'rene_qa_xxxxxxxx'
@@ -178,7 +181,29 @@ If Stage B isn't the same week, revoke now with `select public.api_revogar_crede
 
 ---
 
-# Stage B — Functional testing (plan; execute on review)
+## Stage A result (closed 2026-12-02)
+
+Credential `rene_qa_e9dcd486`; smoke test 7/7 PASS; René explained its status-only permissions correctly. The read-only audit check on QA, run 2026-12-02, matched the expected pattern:
+
+| Check | Result |
+|---|---|
+| Credential | `qa`, scopes `status`, limits 60/3000, not revoked, expires 2026-12-04 21:41 UTC |
+| Audit rows for it | 4, in two pairs at 15:31 and 15:33 Manaus. Each pair is `status` → `ok` (1 row) and `catalogo_buscar` → `escopo_negado` (`parametros` `{}`). The first pair is the smoke test and the second René's explicit status and catalog requests. |
+| Other endpoints, other credentials | None since the Slice 0 test credential (2026-11-27) |
+| Failure counters | One new `formato_invalido` / `status` / `id_credencial` null, window 2026-12-02 19:31 UTC: the smoke test's deliberate no-key call. The older rows are from 2026-11-27. |
+| `ultimo_uso_em` | 2026-12-02 19:33:42 UTC |
+
+The restored key after the overnight refresh left no failed-authentication trace, so René made no call while the variable was missing.
+
+**Outstanding production-readiness item: secret persistence.** René's native secure environment variable disappeared after an overnight machine refresh. The same credential was re-entered and connectivity recovered. Before production, René's host owner must either:
+- confirm the secret store survives refreshes and restarts, or
+- add a supported way to restore it.
+
+Until then, René must **fail closed** (report that it has no credential, never use a fallback). Recorded in `rene-api.md` §6 item 9.
+
+---
+
+# Stage B — Functional testing (execute on review)
 
 Run on **one day, D0, Monday to Saturday**. Sunday's store hours (14:00–21:00) change the Escala section labels the matrix expects. Start in the morning: the dataset's "today" views (Lista da Vez, today's check-in, controls) are valid on D0 only.
 
@@ -223,26 +248,35 @@ The dry run must be **re-run** because the predicate changed after your last run
 
 ### Steps
 
-| # | Who | What | Command / SQL | Expected | Stop if |
-|---|---|---|---|---|---|
-| B0 | Portal | Pre-flight | Post-check, plus the two sync checks above | Post-check PASS, except the Stage A deltas: `API credentials` 2, `ACTIVE` 1, audit/failure/window counts grown. No sync running. | A sync is running or planned; a FAIL on any other row |
-| B1 | Portal | Dataset dry run (rolled back) | `python -I "$W\scripts\rene-api\qa\e2e\build_dataset_dryrun.py" --check`, then `Get-Content -Raw -Encoding UTF8 "$W\scripts\rene-api\qa\e2e\dataset_dryrun.sql" \| Set-Clipboard` | "Success. No rows returned" | `STALE`; any error |
-| B2 | Portal | **Apply dataset** (commits) | `…\e2e\dataset_apply.sql` | "Success. No rows returned" | `DATASET_*_COLLISION` (nothing applied) |
-| B3 | Portal | Verify dataset (rolled back) | `…\e2e\dataset_verify.sql` | "Success. No rows returned" | Any `V…` error: run B9 cleanup |
-| B4 | Portal | **Temporary moderator** (QA has none; needed for matrix M-05) | `update public.funcionarios set pode_gerenciar_termos_busca = true where cargo = 'Administrador' and is_active returning apelido;` | 1 row: your QA Administrador | 0 or more than 1 row |
-| B5a | René op. | Generate the Stage B credential | `python3 -I gerar_credencial.py --saida ~/.config/rene-api/qa-b.env --escopos status,catalogo,termos_busca,vendas,atendimentos,desempenho,checklist,escala,operacoes,embalagens,treinamentos --validade-dias 3 --rotulo "René QA E2E etapa B"` | Identifier + statement with 11 scopes | — |
-| B5b | Portal | Provision (after the A3-style confirmation) | Paste the statement; then the A4 query for the new identifier | Scopes: all 11 | Error |
-| B5c | René op. | Smoke test the new credential | `python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-b.env --etapa b` | `7/7 PASS` (scopes: all 11; catalog ok) | Any FAIL |
-| B5d | René op. | Switch the tool layer | `RENE_API_KEY_FILE=…/qa-b.env`; restart René | — | — |
-| B5e | Portal | Revoke Stage A | `select public.api_revogar_credencial('<identifier A>', 'substituida pela etapa B');` | `true` | — |
-| B5f | René op. | Confirm A is dead, destroy it | `python3 -I smoke_rene.py --arquivo ~/.config/rene-api/qa-a.env --revogada` → `1/1 PASS`; then `shred -u ~/.config/rene-api/qa-a.env` | — | A still authenticates: kill switch, investigate |
-| B6 | Both | **Acceptance matrix** | `docs/api/rene-e2e-matriz-whatsapp.md`: rows B-01–B-23, M-01–M-07, N-01–N-03, N-05, N-06 (N-04 comes in B8) | Every row as expected | Note failures and continue unless security-relevant (privacy leak, write beyond suggestions, wrong environment): then kill switch |
-| B7 | Portal | Revoke Stage B | `select public.api_revogar_credencial('<identifier B>', 'sessao e2e concluida');` | `true` | — |
-| B8 | René op. | Confirm and destroy | `smoke_rene.py --arquivo …/qa-b.env --revogada` → `1/1 PASS`; `shred -u ~/.config/rene-api/qa-b.env`; remove `RENE_API_KEY_FILE` from the tool configuration; ask René "Você está conectado ao Portal?" (matrix N-04) | René reports it is unauthenticated | — |
-| B9 | Portal | **Cleanup dataset** (commits) | `…\e2e\dataset_cleanup.sql` | "Success. No rows returned" | `CLEANUP_ABORTED` / `C…`: nothing deleted; report |
-| B10 | Portal | Revert moderator | `update public.funcionarios set pode_gerenciar_termos_busca = false where cargo = 'Administrador' and is_active returning apelido;` | 1 row | — |
-| B11 | Portal | Integrity post-check | `final_post_check.sql` | PASS, except the expected deltas below | Any other FAIL |
-| B12 | Portal | Audit summary for the report | SQL below | Matches the matrix | — |
+```powershell
+$W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-api'
+$K = "$env:LOCALAPPDATA\rene-api-qa"
+function Copy-Sql($f) { Get-Content -Raw -Encoding UTF8 "$W\$f" | Set-Clipboard }   # then paste into the QA SQL Editor
+```
+
+Only **you** need to act, in the QA SQL Editor and in René's secret input. René's side is three actions: re-enter the key, run the smoke test, answer the WhatsApp matrix.
+
+| # | Action | Command / SQL | Expected | Stop if |
+|---|---|---|---|---|
+| B0 | **Pre-flight**, one paste, read-only. Already run on 2026-12-02: 10/10 PASS | `Copy-Sql 'scripts\rene-api\qa\e2e\preflight_b.sql'` | 10 rows, all `PASS` | Any `FAIL` (for example a sync running or Sunday) |
+| B1 | Dataset dry run (rolled back) | `python -I "$W\scripts\rene-api\qa\e2e\build_dataset_dryrun.py" --check` (already `OK`), then `Copy-Sql 'scripts\rene-api\qa\e2e\dataset_dryrun.sql'` | "Success. No rows returned" | Any error |
+| B2 | **Apply dataset** (commits) | `Copy-Sql 'scripts\rene-api\qa\e2e\dataset_apply.sql'` | "Success. No rows returned" | `DATASET_*_COLLISION` (nothing applied) |
+| B3 | Verify dataset (rolled back) | `Copy-Sql 'scripts\rene-api\qa\e2e\dataset_verify.sql'` | "Success. No rows returned" | Any `V…` error: go to Abort |
+| B4 | **Temporary moderator** (needed for M-05) | `update public.funcionarios set pode_gerenciar_termos_busca = true where cargo = 'Administrador' and is_active returning apelido;` | 1 row | 0 or more than 1 row |
+| B5a | Generate the full-scope key (PowerShell) | `python -I "$W\scripts\rene-api\gerar_credencial.py" --saida "$K\qa-b.env" --escopos status,catalogo,termos_busca,vendas,atendimentos,desempenho,checklist,escala,operacoes,embalagens,treinamentos --validade-dias 3 --rotulo "René QA E2E etapa B"` | Identifier plus one `select …` line (11 scopes) | — |
+| B5b | Provision: paste only the `select …` line, then inspect | The A3 query with the new identifier | Scopes: all 11; expiry about 3 days | Error |
+| B5c | **Replace** `RENE_API_KEY` in René's secret input with the new key | A4 procedure with `qa-b.env`: clipboard history off, copy, paste, `Set-Clipboard -Value ' '` | — | — |
+| B5d | René runs the smoke test | `python3 -I /workspace/portal-benvisi/smoke_rene.py --etapa b` | `7/7 PASS`, identifier = B's, scopes: all 11, catalog ok | Any FAIL (do **not** revoke A yet) |
+| B5e | Revoke Stage A, then check it | `select public.api_revogar_credencial('<identifier A>', 'substituida pela etapa B');` then `select identificador, revogado_em from public.api_credenciais order by criado_em;` | `true`; only B has `revogado_em` null | — |
+| B6 | **Acceptance matrix** over WhatsApp | `docs/api/rene-e2e-matriz-whatsapp.md`: B-01–B-23, M-01–M-07, N-01–N-03, N-05, N-06 (N-04 is B8) | Every row as expected | A privacy leak, a write beyond suggestions, or the wrong environment: kill switch, then Abort |
+| B7 | Revoke Stage B | `select public.api_revogar_credencial('<identifier B>', 'sessao e2e concluida');` | `true` | — |
+| B8 | Matrix **N-04**; René confirms the revoked key is rejected; remove the key | René: "Você está conectado ao Portal?" and `python3 -I /workspace/portal-benvisi/smoke_rene.py --revogada` (the variable still holds B) → `1/1 PASS`. Then remove `RENE_API_KEY` from René's secret store and run `Remove-Item "$K\qa-b.env"` | René says it cannot authenticate; the smoke test shows `1/1 PASS` | — |
+| B9 | **Cleanup dataset** (commits) | `Copy-Sql 'scripts\rene-api\qa\e2e\dataset_cleanup.sql'` | "Success. No rows returned" | `CLEANUP_ABORTED` / `C…`: nothing deleted; report |
+| B10 | Revert moderator | `update public.funcionarios set pode_gerenciar_termos_busca = false where cargo = 'Administrador' and is_active returning apelido;` | 1 row | — |
+| B11 | Integrity post-check | `Copy-Sql 'scripts\rene-api\qa\final_post_check.sql'` | PASS except the expected deltas below | Any other FAIL |
+| B12 | Audit summary for the report | SQL below | Matches the matrix | — |
+
+**If René's key disappears mid-session.** On 2026-12-02 René's secret variable vanished after an overnight machine refresh, so assume it can happen again. Symptom: René reports it has no credential, or the smoke test says `RENE_API_KEY is not set`. Fix: repeat B5c from `qa-b.env`, which is why the local file is kept until B8. It's the same credential, so no re-provisioning is needed. Run the smoke test once more before starting B6 and again after any pause of an hour or more.
 
 **Expected post-check deltas after B11.** These are security evidence and are re-baselined, never deleted:
 

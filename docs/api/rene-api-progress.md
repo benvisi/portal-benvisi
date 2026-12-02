@@ -60,7 +60,9 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   - final post-check **27 PASS + 1 INFO**;
   - end-to-end dataset dry run **PASS**;
   - training option **A** (empty state) approved.
-- **Current phase: first end-to-end QA integration (prepared, not executed).**
+- **Stage A (connectivity): CLOSED 2026-12-02.** Credential `rene_qa_e9dcd486`, smoke test 7/7, audit verified read-only (status ok, catalog `escopo_negado`, one expected failure counter, no other endpoint). René's secure variable vanished after an overnight refresh and was restored: outstanding production-readiness item (`rene-api.md` §6 item 8).
+- **Stage B (functional): prepared, not executed.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
+- **Current phase: first end-to-end QA integration.**
   - Runbook: `docs/api/rene-e2e-integracao.md`, Stage A connectivity, then Stage B functional.
   - Contract: `docs/api/rene-api-contract.json`; matrix: `docs/api/rene-e2e-matriz-whatsapp.md`; smoke tool: `scripts/rene-api/smoke_rene.py`.
   - No credential is provisioned and the dataset is not applied.
@@ -69,10 +71,9 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 
 ## Next action
 
-Waiting on the user's review of the Stage A instructions and the Stage B plan. On approval:
+Waiting on the user's review of the Stage B instructions. On approval:
 
-1. Execute Stage A (A0–A7).
-2. Then Stage B (B0–B12) on one D0, Monday to Saturday.
+1. Execute Stage B (B0–B12) on one D0, Monday to Saturday. The Stage A credential stays active until B5e.
 3. After B11, re-baseline `final_post_check.sql` (API credentials 3, audit/failure/window counts) in a follow-up commit.
 
 Do not start new slices without instruction.

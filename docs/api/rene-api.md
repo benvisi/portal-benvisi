@@ -605,7 +605,8 @@ Production provisioning is blocked in the database (`PROVISIONAMENTO_SOMENTE_QA`
 5. **Card #48** (Observador, `20261127_001`) released to production first. This migration depends on it.
 6. **Credential custody.** A named person owns provisioning, rotation (at most 90 days) and revocation. The incident runbook is tested, including the kill switch.
 7. **Business endpoints approved slice by slice** against §5, with field allowlists reviewed.
-8. `api_config.ambiente` set to `'prod'` deliberately, as the last step.
+8. **Secret persistence on René's host.** During Stage A (2026-12-02) René's native secure environment variable disappeared after an overnight machine refresh and had to be re-entered. Before production, the host owner confirms the secret survives refreshes and restarts or provides a supported restore. René must fail closed (no credential, no calls) while it is missing. The shared OS user across the owner's bots is an accepted risk (2026-12-01).
+9. `api_config.ambiente` set to `'prod'` deliberately, as the last step.
 
 ---
 
