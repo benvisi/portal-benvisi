@@ -61,7 +61,15 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   - end-to-end dataset dry run **PASS**;
   - training option **A** (empty state) approved.
 - **Stage A (connectivity): CLOSED 2026-12-02.** Credential `rene_qa_e9dcd486`, smoke test 7/7, audit verified read-only (status ok, catalog `escopo_negado`, one expected failure counter, no other endpoint). René's secure variable vanished after an overnight refresh and was restored: outstanding production-readiness item (`rene-api.md` §6 item 8).
-- **Stage B (functional): prepared, not executed.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
+- **Stage B steps B1–B4 DONE 2026-12-02 (Manaus ~15:40–15:50), through MCP on QA only:**
+  - B1 dry run passed (user, manual);
+  - **B2 dataset applied** (D0 = Wed 2026-12-02);
+  - **B3 verify passed** (rolled back; no leftover test credential);
+  - **B4 temporary moderator granted** to `QA Admin` (the only active Administrador). **B10 must revert it.**
+  - Read-back: 4 dataset employees, 6 stock rows plus 8 barcodes, 1 approved term, 0 René suggestions, store sales D-2..D-1 = R$ 3.660,00, 2 credentials with 1 active (Stage A).
+  - **Stopped at B5 readiness:** the full-scope credential is not generated or provisioned, and Stage A is not revoked.
+  - **D0 is today:** the "today" views (Lista da Vez, check-in, controls) hold only until midnight Manaus, so B5–B8 must finish today. Otherwise run B9/B10 (cleanup) and re-apply on another morning.
+- **Stage B (functional): in progress, see above.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
 - **Current phase: first end-to-end QA integration.**
   - Runbook: `docs/api/rene-e2e-integracao.md`, Stage A connectivity, then Stage B functional.
   - Contract: `docs/api/rene-api-contract.json`; matrix: `docs/api/rene-e2e-matriz-whatsapp.md`; smoke tool: `scripts/rene-api/smoke_rene.py`.
