@@ -4,6 +4,7 @@ import { CONTAGEM_SALVAR_ERRO_MESSAGE } from "@/config/constants";
 import { supabase } from "@/integrations/supabase/client";
 import { useSessionErrorHandler } from "@/hooks/useSessionErrorHandler";
 import type { ContagemItemPayload } from "@/hooks/useFinalizarContagem";
+import { getObservadorReadOnlyMessage } from "@/lib/observador-error";
 
 /**
  * Milestone 4D.1 — explicit "Salvar" action (autosave was tried and dropped
@@ -36,7 +37,7 @@ export function useSalvarProgressoContagem(sessionToken: string | null) {
       } catch (error) {
         console.error("[useSalvarProgressoContagem] salvar_progresso_contagem failed:", error);
         if (handleSessionError(error)) return false;
-        setErrorMessage(CONTAGEM_SALVAR_ERRO_MESSAGE);
+        setErrorMessage(getObservadorReadOnlyMessage(error) ?? CONTAGEM_SALVAR_ERRO_MESSAGE);
         return false;
       } finally {
         setSaving(false);

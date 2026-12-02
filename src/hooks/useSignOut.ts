@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { OBSERVER_CARGO } from "@/config/constants";
 import { ROUTES } from "@/config/routes";
 import { supabase } from "@/integrations/supabase/client";
 import { AuthSession } from "@/lib/session";
@@ -17,6 +18,10 @@ import { AuthSession } from "@/lib/session";
  * session) would still be sitting in the cache the next time that same
  * employee logs in, and would render for a moment before the fresh
  * background refetch replaced it.
+ *
+ * Observador sessions return to their own login page (/observador); every
+ * other cargo returns to the normal employee login (/). The cargo is read
+ * before the local session is cleared.
  */
 export function useSignOut() {
   const navigate = useNavigate();
@@ -24,6 +29,7 @@ export function useSignOut() {
 
   return useCallback(async () => {
     const session = AuthSession.get();
+    const loginRoute = session?.cargo === OBSERVER_CARGO ? ROUTES.OBSERVADOR_LOGIN : ROUTES.LOGIN;
 
     if (session) {
       try {
@@ -37,6 +43,6 @@ export function useSignOut() {
 
     AuthSession.clear();
     queryClient.clear();
-    void navigate({ to: ROUTES.LOGIN, replace: true });
+    void navigate({ to: loginRoute, replace: true });
   }, [navigate, queryClient]);
 }

@@ -8,6 +8,7 @@ import { NumericKeypad } from "@/components/auth/NumericKeypad";
 import { PinDisplay } from "@/components/auth/PinDisplay";
 import { VerifyingOverlay } from "@/components/auth/VerifyingOverlay";
 import { PIN_LENGTH } from "@/config/constants";
+import { useEmployeeQuery } from "@/hooks/useEmployeeQuery";
 import { useLogin } from "@/hooks/useLogin";
 import { useRedirectIfAuthenticated } from "@/hooks/useRedirectIfAuthenticated";
 
@@ -26,7 +27,8 @@ export const Route = createFileRoute("/")({
 
 function LoginPage() {
   const { ready } = useRedirectIfAuthenticated();
-  const login = useLogin();
+  const employeesQuery = useEmployeeQuery();
+  const login = useLogin(employeesQuery);
   const showKeypad = login.stage !== "selecting";
 
   if (!ready) return null;

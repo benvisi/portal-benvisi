@@ -13,6 +13,19 @@ describe("classificarValorEscala", () => {
     expect(classificarValorEscala("FERIAS")).toEqual({ tipo: "ferias" });
   });
 
+  it("recognizes FERIADO (validity is decided server-side)", () => {
+    expect(classificarValorEscala("FERIADO")).toEqual({ tipo: "feriado" });
+    expect(classificarValorEscala(" feriado ")).toEqual({ tipo: "feriado" });
+  });
+
+  it("accepts the 23:59 midnight sentinel as an ordinary end time", () => {
+    expect(classificarValorEscala("18:00-23:59")).toEqual({
+      tipo: "trabalho",
+      horaInicio: "18:00",
+      horaFim: "23:59",
+    });
+  });
+
   it("classifies an explicit hour range", () => {
     expect(classificarValorEscala("10:00-16:00")).toEqual({
       tipo: "trabalho",

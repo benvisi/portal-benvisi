@@ -12,6 +12,7 @@ export const KEYPAD_BUTTON_MIN_PX = 64;
 
 export const SESSION_STORAGE_KEY = "benvisi.session";
 export const EMPLOYEES_QUERY_KEY = ["employees"] as const;
+export const OBSERVADORES_QUERY_KEY = ["observadores"] as const;
 
 export const MANAUS_TIMEZONE = "America/Manaus";
 export const LOCALE_PT_BR = "pt-BR";
@@ -35,6 +36,7 @@ export const TERMS_FULL_TEXT = TERMS_BODY_PARAGRAPHS.join("\n\n");
 
 export const TERMS_CHECKBOX_LABEL = "Li e declaro estar ciente das informações acima.";
 export const TERMS_ACCEPT_BUTTON_LABEL = "Aceitar e continuar";
+export const HOME_BUTTON_LABEL = "Início";
 export const SIGN_OUT_BUTTON_LABEL = "Sair";
 export const TERMS_LOADING_MESSAGE = "Verificando aceite do termo...";
 export const TERMS_ACCEPT_ERROR_MESSAGE = "Não foi possível registrar seu aceite. Tente novamente.";
@@ -59,6 +61,15 @@ export const MODULE_IN_PROGRESS_DESCRIPTION =
 export const MODULE_IN_PROGRESS_ACK_LABEL = "Entendi";
 
 export const SESSION_EXPIRED_MESSAGE = "Sua sessão expirou. Faça login novamente.";
+
+// Observador role: shown in place of a mutation's normal error message
+// whenever the server rejects the action with OBSERVADOR_SOMENTE_LEITURA
+// (see src/lib/observador-error.ts) — Observador sessions can read
+// everything but the server authoritatively blocks every mutation except
+// sugerir_termo_busca.
+export const OBSERVADOR_READONLY_MESSAGE = "Acesso somente para visualização.";
+
+export const OBSERVER_CARGO = "Observador";
 
 // Small accessibility MVP: larger-text preference. Deliberately plain
 // PT-BR wording (no "escala tipográfica" / "font scaling" / "A11y") per
@@ -399,7 +410,7 @@ export const ESCALA_TAB_SEMANA_LABEL = "Semana";
 export const ESCALA_TAB_MES_LABEL = "Mês";
 
 export const ESCALA_SECAO_LABELS: Record<
-  "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "a_confirmar",
+  "manha" | "intermediario" | "tarde" | "folga" | "ferias" | "feriado" | "a_confirmar",
   string
 > = {
   manha: "Manhã",
@@ -407,6 +418,7 @@ export const ESCALA_SECAO_LABELS: Record<
   tarde: "Tarde",
   folga: "Folga",
   ferias: "Férias",
+  feriado: "Feriado",
   a_confirmar: "A confirmar",
 };
 
@@ -611,8 +623,12 @@ export const CONSULTA_ESTOQUE_DASHBOARD_DESCRIPTION =
 // Termos de busca V1: the search understands codes AND natural vocabulary
 // (description, line, colour family/name, approved Benvisi terms), so the
 // copy invites both.
+// Barcode Slice 2: the camera sentence shows only where the camera button
+// does (touch devices).
 export const CONSULTA_ESTOQUE_PAGE_SUBTITLE =
-  "Busque pelo código, descrição, cor ou característica do produto para ver as cores e os tamanhos disponíveis no estoque atual.";
+  "Busque pela referência, código de barras, descrição, cor ou característica do produto.";
+export const CONSULTA_ESTOQUE_PAGE_SUBTITLE_CAMERA =
+  "Busque pela referência, código de barras, descrição, cor ou característica do produto. Você também pode escanear a etiqueta pela câmera.";
 
 export const ESTOQUE_BUSCA_PLACEHOLDER = "Buscar produto (ex.: PH4012, polo azul)...";
 export const ESTOQUE_BUSCA_MIN_CHARS = 2;
@@ -668,6 +684,49 @@ export function getEstoqueAtualizadoLabel(dataHora: string): string {
 // Consulta de Estoque V1).
 export const ESTOQUE_LEMBRETE_OPERACIONAL_MESSAGE =
   "Para quantidades baixas, confirme a disponibilidade física.";
+
+// Barcode Slice 2 — exact barcode entry (keyboard / USB scanner / camera).
+export const ESTOQUE_CODIGO_BARRA_CARREGANDO_MESSAGE = "Consultando código de barras...";
+export const ESTOQUE_CODIGO_BARRA_ERRO_MESSAGE =
+  "Não foi possível consultar o código de barras. Tente novamente.";
+export const ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_MESSAGE = "Código de barras não encontrado";
+export const ESTOQUE_CODIGO_BARRA_NAO_ENCONTRADO_DICA =
+  "Confira o código ou busque pela referência do produto.";
+export const ESTOQUE_PRODUTO_SEM_ESTOQUE_MESSAGE = "Produto sem estoque";
+export const ESTOQUE_VER_OUTRAS_CORES_LABEL = "Ver outras cores disponíveis";
+export const ESTOQUE_ESCOPO_COR_ARIA_LABEL = "Cores exibidas";
+export const ESTOQUE_ESCOPO_ESTA_COR_LABEL = "Esta cor";
+export const ESTOQUE_ESCOPO_TODAS_CORES_LABEL = "Todas as cores";
+
+export function getEstoqueTamanhoDisponivelLabel(tamanho: string, quantidade: number): string {
+  return `Tamanho ${tamanho}: ${quantidade === 1 ? "1 peça" : `${quantidade} peças`} em estoque`;
+}
+export function getEstoqueTamanhoEsgotadoLabel(tamanho: string): string {
+  return `Tamanho ${tamanho} esgotado nesta cor`;
+}
+export const ESTOQUE_COR_ESGOTADA_MESSAGE = "Esta cor está esgotada";
+export function getEstoqueOutrasCoresLabel(total: number): string {
+  return total === 1 ? "1 outra cor disponível" : `${total} outras cores disponíveis`;
+}
+
+// Camera scanner (mobile/tablet only).
+export const ESTOQUE_ESCANEAR_LABEL = "Escanear código de barras";
+export const ESTOQUE_ESCANEAR_TITULO = "Escanear código de barras";
+export const ESTOQUE_ESCANEAR_INSTRUCAO = "Aponte a câmera para o código de barras da etiqueta.";
+export const ESTOQUE_ESCANEAR_INICIANDO_MESSAGE = "Abrindo a câmera...";
+export const ESTOQUE_ESCANEAR_CANCELAR_LABEL = "Cancelar";
+export const ESTOQUE_ESCANEAR_DIGITAR_LABEL = "Digitar código";
+export const ESTOQUE_ESCANEAR_TENTAR_NOVAMENTE_LABEL = "Tentar novamente";
+export const ESTOQUE_ESCANEAR_PERMISSAO_NEGADA_MESSAGE =
+  "Permissão da câmera negada. Libere o acesso à câmera nas configurações do navegador ou digite o código.";
+export const ESTOQUE_ESCANEAR_SEM_CAMERA_MESSAGE =
+  "Nenhuma câmera encontrada neste aparelho. Digite o código de barras.";
+export const ESTOQUE_ESCANEAR_NAO_SUPORTADO_MESSAGE =
+  "Este navegador não permite ler códigos pela câmera. Digite o código de barras.";
+export const ESTOQUE_ESCANEAR_FALHA_MESSAGE =
+  "Não foi possível usar a câmera agora. Tente novamente ou digite o código.";
+export const ESTOQUE_ESCANEAR_LEITURA_FALHOU_MESSAGE =
+  "Não foi possível ler o código. Aproxime a etiqueta, melhore a iluminação ou digite o código.";
 
 export const CHECKLIST_POLICY_SECTION_TITLE = "Política do Checklist";
 export const CHECKLIST_POLICY_SECTION_SUBTITLE =
