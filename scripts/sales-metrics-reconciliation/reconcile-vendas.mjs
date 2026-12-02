@@ -126,13 +126,16 @@ export function parseArgs(argv) {
         "Example: --start 2026-09-01 --end 2026-09-30",
     );
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new Error(`--start must be YYYY-MM-DD, got "${start}"`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start))
+    throw new Error(`--start must be YYYY-MM-DD, got "${start}"`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new Error(`--end must be YYYY-MM-DD, got "${end}"`);
 
   const startDate = new Date(`${start}T00:00:00Z`);
   const endDateInclusive = new Date(`${end}T00:00:00Z`);
-  if (Number.isNaN(startDate.getTime())) throw new Error(`--start is not a valid calendar date: "${start}"`);
-  if (Number.isNaN(endDateInclusive.getTime())) throw new Error(`--end is not a valid calendar date: "${end}"`);
+  if (Number.isNaN(startDate.getTime()))
+    throw new Error(`--start is not a valid calendar date: "${start}"`);
+  if (Number.isNaN(endDateInclusive.getTime()))
+    throw new Error(`--end is not a valid calendar date: "${end}"`);
   if (endDateInclusive.getTime() < startDate.getTime()) {
     throw new Error(`--end (${end}) must not be before --start (${start})`);
   }
@@ -322,7 +325,10 @@ function fmtBRL(n) {
 }
 function fmtRatio(n, decimals = 2) {
   if (n == null) return "—";
-  return Number(n).toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return Number(n).toLocaleString("pt-BR", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 }
 
 export function printReport(report, { elapsedMs } = {}) {
@@ -340,7 +346,9 @@ export function printReport(report, { elapsedMs } = {}) {
   console.log(`Cancelled ticket count:                 ${fmtInt(report.cancelledTicketCount)}`);
   console.log(
     `Duplicate canonical keys:               ${fmtInt(report.duplicateCanonicalKeyCount)}` +
-      (report.duplicateCanonicalKeyCount > 0 ? `  <-- ANOMALY (${fmtInt(report.duplicateRowCount)} rows affected)` : ""),
+      (report.duplicateCanonicalKeyCount > 0
+        ? `  <-- ANOMALY (${fmtInt(report.duplicateRowCount)} rows affected)`
+        : ""),
   );
   console.log(
     `Tickets w/ ZERO salesperson attribution: ${fmtInt(report.zeroAttributionCount)}` +
@@ -366,8 +374,12 @@ export function printReport(report, { elapsedMs } = {}) {
   console.log("\n--- OVERALL (store-level, should reconcile directly to Power BI) ---");
   printKpiBlock(report.overallKpis);
 
-  console.log("\n--- PER SALESPERSON (LOJA_VENDA_VENDEDORES attribution — may differ from Power BI,");
-  console.log("    which currently filters by LOJA_VENDA.VENDEDOR. That difference is expected and");
+  console.log(
+    "\n--- PER SALESPERSON (LOJA_VENDA_VENDEDORES attribution — may differ from Power BI,",
+  );
+  console.log(
+    "    which currently filters by LOJA_VENDA.VENDEDOR. That difference is expected and",
+  );
   console.log("    should be reported, not corrected away.) ---\n");
 
   if (report.perSalesperson.length === 0) {
