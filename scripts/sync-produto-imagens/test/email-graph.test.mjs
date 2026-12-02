@@ -346,6 +346,122 @@ test("falha definitiva não é registrada e a próxima execução tenta de novo"
   assert.equal(r2.estado, "enviada");
 });
 
+const DIA = 24 * 3_600_000;
+const comEsgotadas = (...ids) => ({
+  ...incidente,
+  resultado: "sucesso",
+  codigoParada: "meta_atingida",
+  etapas: {
+    publicacao: {
+      estado: "executada",
+      esgotadas: ids.map((id) => ({
+        publicacaoId: id,
+        produto: "L1212",
+        corCodigo: "001",
+        tentativas: 5,
+        ultimoErro: "timeout",
+        falhaPermanenteEm: "2026-12-01T08:00:00Z",
+      })),
+    },
+  },
+});
+
+test("publicação esgotada com resultado incerto recebe lembrete após 24 h", async () => {
+  const dir = tmp();
+  const env = {
+    NOTIFICACAO_TRANSPORTE: "graph",
+    NOTIFICACAO_ESTADO_FILE: path.join(dir, "e.json"),
+  };
+  const resumo = comEsgotadas("pub-001");
+  const timeout = Object.assign(new Error("timeout"), { name: "TimeoutError" });
+
+  const a = montar([timeout]);
+  assert.equal(
+    (await notificarResumo(resumo, { env, transporte: a.transporte, agora: T0 })).estado,
+    "incerta",
+  );
+  // Not duplicated right away...
+  const b = montar([resposta(202)]);
+  const logo = await notificarResumo(resumo, {
+    env,
+    transporte: b.transporte,
+    agora: T0 + 3_600_000,
+  });
+  assert.equal(logo.estado, "suprimida");
+  assert.equal(b.chamadas.fetch.length, 0);
+  // ...but reminded after 24 h, flagged as a reminder.
+  const c = montar([resposta(202)]);
+  const lembrete = await notificarResumo(resumo, {
+    env,
+    transporte: c.transporte,
+    agora: T0 + DIA + 1000,
+  });
+  assert.equal(lembrete.estado, "enviada");
+  assert.match(lembrete.assunto, /continua/);
+  assert.match(JSON.parse(c.chamadas.fetch[0].init.body).message.body.content, /Continua pendente/);
+  // Once confirmed, it is never reminded again.
+  const d = montar([resposta(202)]);
+  const depois = await notificarResumo(resumo, {
+    env,
+    transporte: d.transporte,
+    agora: T0 + 3 * DIA,
+  });
+  assert.equal(depois.estado, "suprimida");
+  assert.equal(d.chamadas.fetch.length, 0);
+});
+
+test("publicação esgotada com envio confirmado nunca é reenviada", async () => {
+  const dir = tmp();
+  const env = {
+    NOTIFICACAO_TRANSPORTE: "graph",
+    NOTIFICACAO_ESTADO_FILE: path.join(dir, "e.json"),
+  };
+  const resumo = comEsgotadas("pub-002");
+  const a = montar([resposta(202)]);
+  assert.equal(
+    (await notificarResumo(resumo, { env, transporte: a.transporte, agora: T0 })).estado,
+    "enviada",
+  );
+  const b = montar([resposta(202)]);
+  const r = await notificarResumo(resumo, { env, transporte: b.transporte, agora: T0 + 5 * DIA });
+  assert.equal(r.estado, "suprimida");
+  assert.equal(b.chamadas.fetch.length, 0);
+});
+
+test("incidente com resultado incerto recebe lembrete após 24 h", async () => {
+  const dir = tmp();
+  const env = {
+    NOTIFICACAO_TRANSPORTE: "graph",
+    NOTIFICACAO_ESTADO_FILE: path.join(dir, "e.json"),
+  };
+  const a = montar([resposta(500)]);
+  assert.equal(
+    (await notificarResumo(incidente, { env, transporte: a.transporte, agora: T0 })).estado,
+    "incerta",
+  );
+  const b = montar([resposta(202)]);
+  const r = await notificarResumo(incidente, {
+    env,
+    transporte: b.transporte,
+    agora: T0 + DIA + 1000,
+  });
+  assert.equal(r.estado, "enviada");
+  assert.match(r.assunto, /continua/);
+});
+
+test("503 persistente é falha definitiva (não incerta) e a próxima execução tenta de novo", async () => {
+  const dir = tmp();
+  const env = {
+    NOTIFICACAO_TRANSPORTE: "graph",
+    NOTIFICACAO_ESTADO_FILE: path.join(dir, "e.json"),
+  };
+  const a = montar([resposta(503), resposta(503), resposta(503)]);
+  const r1 = await notificarResumo(incidente, { env, transporte: a.transporte, agora: T0 });
+  assert.equal(r1.estado, "falha");
+  assert.equal(a.chamadas.fetch.length, 3);
+  assert.equal(lerEstado(caminhoEstado(env)).envios.length, 0);
+});
+
 test("criarTransporte(graph) existe e o padrão continua sendo mock", () => {
   assert.equal(criarTransporte({}).tipo, "mock");
   assert.equal(criarTransporte({ NOTIFICACAO_TRANSPORTE: "graph" }).tipo, "graph");

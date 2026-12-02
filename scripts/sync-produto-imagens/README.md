@@ -595,13 +595,16 @@ Delivery rules (`src/email-graph.mjs`, covered by `test/email-graph.test.mjs`
 with mocked authentication and HTTP):
 
 - Bounded time: 15 s to obtain a token, 20 s per request, 90 s overall.
-- Retried because nothing was sent: `429`/`503` (waits `Retry-After`, at most
-  60 s, at most 3 attempts), one token refresh after a `401`, and DNS or
-  connection-refused errors before the request left the machine.
+- Retried: `429` (throttled before processing) and `503` (waits `Retry-After`,
+  at most 60 s, at most 3 attempts), one token refresh after a `401`, and DNS
+  or connection-refused errors before the request left the machine. `sendMail`
+  has no idempotency key, so after a `503` a duplicate is unlikely but not
+  ruled out; for an exception-only notice that is accepted over a lost one.
 - **Never retried** because the message may already have been processed:
   timeouts, connection loss after sending and `5xx` other than `503`. The
   e-mail is then recorded as sent (outcome `incerta`) so the next run does not
-  duplicate it; the 24 h reminder covers a genuinely lost one.
+  duplicate it; the 24 h reminder covers a genuinely lost one (incidents and
+  exhausted publications alike).
 - Authentication errors expose only the error code (for example
   `invalid_client`), never the message, token or secret.
 

@@ -109,13 +109,20 @@ export function classificarIncidentes(resumo) {
 }
 
 export function estadoVazio() {
-  return { versao: 1, incidentes: {}, publicacoesNotificadas: {}, envios: [] };
+  return {
+    versao: 1,
+    incidentes: {},
+    publicacoesNotificadas: {},
+    publicacoesIncertas: {},
+    envios: [],
+  };
 }
 
 /**
  * Decides what to send now. Rules: a new incident is sent at once; the same
  * incident again only after REENVIO_HORAS (marked as a reminder); exhausted
- * publications are sent only for ids not yet notified; at most
+ * publications are sent only for ids not yet notified (or whose last send had
+ * an uncertain outcome, which is reminded after REENVIO_HORAS); at most
  * MAX_EMAILS_POR_DIA e-mails in any 24 h. Incidents not seen in a run that
  * completed are closed, so a later recurrence is "new" again.
  * Returns { enviar: incidents (empty = no e-mail), suprimidos, estado }.
@@ -133,8 +140,18 @@ export function planejarEnvio(resumo, estadoAnterior, agoraMs, opts = {}) {
 
   for (const inc of incidentes) {
     if (inc.tipo === "publicacao_esgotada") {
-      const novas = inc.publicacoes.filter((p) => !estado.publicacoesNotificadas[p.publicacaoId]);
-      if (novas.length > 0) enviar.push({ ...inc, publicacoes: novas, lembrete: false });
+      const incertas = estado.publicacoesIncertas ?? {};
+      const novas = inc.publicacoes.filter((p) => {
+        if (!estado.publicacoesNotificadas[p.publicacaoId]) return true;
+        const incerta = incertas[p.publicacaoId];
+        return incerta !== undefined && agoraMs - Date.parse(incerta) >= reenvioMs;
+      });
+      if (novas.length > 0)
+        enviar.push({
+          ...inc,
+          publicacoes: novas,
+          lembrete: novas.every((p) => estado.publicacoesNotificadas[p.publicacaoId]),
+        });
       else suprimidos.push(inc.chave);
       continue;
     }
@@ -171,6 +188,8 @@ export function planejarEnvio(resumo, estadoAnterior, agoraMs, opts = {}) {
     const atuais = new Set(lista.map((p) => p.publicacaoId));
     for (const id of Object.keys(estado.publicacoesNotificadas))
       if (!atuais.has(id)) delete estado.publicacoesNotificadas[id];
+    for (const id of Object.keys(estado.publicacoesIncertas ?? {}))
+      if (!atuais.has(id)) delete estado.publicacoesIncertas[id];
   }
 
   if (enviar.length > 0 && estado.envios.length >= maxDia) {
@@ -185,15 +204,26 @@ export function planejarEnvio(resumo, estadoAnterior, agoraMs, opts = {}) {
   return { enviar, suprimidos, limiteDiario: false, estado };
 }
 
-/** Marks a successful delivery in the state (only then: a failed send is retried next run). */
-export function registrarEnvio(estado, enviados, agoraMs) {
+/**
+ * Marks a delivery in the state. A definitive failure is never recorded (the
+ * next run retries). With `incerto` the send may have been processed: it is
+ * recorded so it is not duplicated at once, but stays eligible for the 24 h
+ * reminder (incidents through ultimoEnvioEm, exhausted publications through
+ * publicacoesIncertas).
+ */
+export function registrarEnvio(estado, enviados, agoraMs, { incerto = false } = {}) {
   const novo = structuredClone(estado);
   const agora = new Date(agoraMs).toISOString();
   novo.envios = [...(novo.envios ?? []), agora];
   novo.suprimidosPorLimite = 0;
   for (const inc of enviados) {
     if (inc.tipo === "publicacao_esgotada") {
-      for (const p of inc.publicacoes) novo.publicacoesNotificadas[p.publicacaoId] = agora;
+      novo.publicacoesIncertas ??= {};
+      for (const p of inc.publicacoes) {
+        novo.publicacoesNotificadas[p.publicacaoId] = agora;
+        if (incerto) novo.publicacoesIncertas[p.publicacaoId] = agora;
+        else delete novo.publicacoesIncertas[p.publicacaoId];
+      }
     } else if (novo.incidentes[inc.chave]) {
       novo.incidentes[inc.chave].ultimoEnvioEm = agora;
     }
@@ -239,7 +269,9 @@ export function montarEmail(enviar, resumo, { para = DESTINATARIO_PADRAO, logs, 
   const blocos = enviar.map((inc) => {
     const t = TIPOS[inc.tipo];
     const repeticao = inc.lembrete
-      ? `\nContinua ocorrendo (${inc.ocorrencias} execuções desde o primeiro aviso).`
+      ? inc.ocorrencias
+        ? `\nContinua ocorrendo (${inc.ocorrencias} execuções desde o primeiro aviso).`
+        : "\nContinua pendente (o aviso anterior não teve o envio confirmado)."
       : "";
     return [
       `■ ${t.titulo[0].toUpperCase()}${t.titulo.slice(1)}`,

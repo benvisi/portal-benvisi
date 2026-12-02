@@ -13,9 +13,11 @@
 // A request that may have been processed (timeout, connection lost after the
 // request was sent, 5xx other than 503) is NEVER retried: the error carries
 // resultadoIncerto = true so the caller records the e-mail as sent instead of
-// risking a duplicate. Only outcomes that guarantee nothing was sent are
-// retried, within a bounded deadline: 429/503 (honouring Retry-After), one
-// token refresh after a 401, and connection failures before any byte was sent.
+// risking a duplicate. Retried, within a bounded deadline: 429 (throttled
+// before processing), one token refresh after a 401, and connection failures
+// before any byte was sent. 503 is also retried, but sendMail has no
+// idempotency key, so a duplicate after a 503 is unlikely yet NOT ruled out;
+// for an exception-only notice a rare duplicate is cheaper than a lost one.
 
 import { ConfidentialClientApplication } from "@azure/msal-node";
 

@@ -118,7 +118,7 @@ export async function notificarResumo(resumo, opts = {}) {
       if (e?.resultadoIncerto) {
         // The request may have been processed: recorded as sent so the next run
         // does not duplicate it (the 24 h reminder covers a genuinely lost one).
-        gravarEstado(file, registrarEnvio(plano.estado, plano.enviar, agora));
+        gravarEstado(file, registrarEnvio(plano.estado, plano.enviar, agora, { incerto: true }));
         log(`notificação com resultado incerto (${transporte.tipo}): ${erro}`);
         return { estado: "incerta", erro, assunto: email.assunto };
       }
