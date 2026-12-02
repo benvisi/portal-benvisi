@@ -24,6 +24,16 @@ export const semMetaComandos = (sql) =>
 export const lerSql = (...parts) =>
   semMetaComandos(fs.readFileSync(path.join(REPO, ...parts), "utf8"));
 
+/**
+ * A migration as executed by the harness. The Observador migration keeps its PINs
+ * out of source control as placeholders and refuses to run with them; here they are
+ * replaced with throwaway synthetic PINs (never real ones) so it can run.
+ */
+export const lerMigracao = (f) =>
+  lerSql("supabase", "migrations", f)
+    .replaceAll("__OBSERVADOR_PIN_BENJAMIN__", "0001")
+    .replaceAll("__OBSERVADOR_PIN_DANIEL__", "0002");
+
 export function migracoes({ exceto = [] } = {}) {
   return fs
     .readdirSync(path.join(REPO, "supabase", "migrations"))
@@ -51,9 +61,7 @@ export async function criarBanco({ exceto = [], substituir = {}, log = () => {} 
   }
   for (const f of migracoes({ exceto })) {
     log(`migration ${f}`);
-    await db.exec(
-      f in substituir ? semMetaComandos(substituir[f]) : lerSql("supabase", "migrations", f),
-    );
+    await db.exec(f in substituir ? semMetaComandos(substituir[f]) : lerMigracao(f));
   }
   // pg_dump output clears search_path for its session; a fresh psql session would not.
   await db.exec(`set search_path = "$user", public`);

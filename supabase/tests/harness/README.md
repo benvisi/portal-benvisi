@@ -12,6 +12,7 @@ npm install          # once; keep it inside this folder (not --prefix)
 npm test             # every SQL test file, each on a fresh database
 node run.mjs ../produto_imagem_aprovacao_automatica.sql
 npm run mutantes     # each weakened safeguard must make the behaviour test fail
+npm run rollback      # validates the 20261201_001..004 deployment package (supabase/deploy)
 ```
 
 The dependency is local to this folder on purpose: it is not part of the app
