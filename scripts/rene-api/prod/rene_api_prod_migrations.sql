@@ -27,7 +27,7 @@ begin
   select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C"))
     into v_n, v_max, v_dig
   from supabase_migrations.schema_migrations;
-  if v_n is distinct from 97 or v_max is distinct from '20261203000004' or v_dig is distinct from 'f960f175dcf777cd18638409a2d67abe' then
+  if v_n is distinct from 98 or v_max is distinct from '20261203000005' or v_dig is distinct from '72f3d9b322a6ac2ad072e4e11625fcaf' then
     raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
   if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
@@ -3536,4 +3536,4 @@ select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespa
        (select count(*) from public.api_credenciais) as credenciais_esperado_0,
        position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok,
        (select count(*) from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_9,
-       (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado_106;
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado_107;

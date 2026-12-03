@@ -4,9 +4,9 @@
   "baseline": {
     "read_on": "2026-12-03",
     "read_from": "Production, read-only (execute_sql on supabase_migrations.schema_migrations)",
-    "rows": 97,
-    "max_version": "20261203000004",
-    "digest_md5": "f960f175dcf777cd18638409a2d67abe",
+    "rows": 98,
+    "max_version": "20261203000005",
+    "digest_md5": "72f3d9b322a6ac2ad072e4e11625fcaf",
     "digest_definition": "md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate \"C\"))"
   },
   "migrations": [

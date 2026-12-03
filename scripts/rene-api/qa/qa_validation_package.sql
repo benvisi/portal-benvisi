@@ -4246,7 +4246,7 @@ create function pg_temp.gb(p_g text) returns text language plpgsql as $f$
 declare v_n bigint; v_max text; v_dig text;
 begin
   select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_n, v_max, v_dig from supabase_migrations.schema_migrations;
-  return replace(replace(replace(p_g, 'distinct from 97 or', 'distinct from ' || v_n || ' or'), '''20261203000004''', quote_literal(v_max)), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_dig));
+  return replace(replace(replace(p_g, 'distinct from 98 or', 'distinct from ' || v_n || ' or'), '''20261203000005''', quote_literal(v_max)), '''72f3d9b322a6ac2ad072e4e11625fcaf''', quote_literal(v_dig));
 end $f$;
 create temp table t_c as select replace($s$do $$
 declare
@@ -4263,7 +4263,7 @@ begin
   select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C"))
     into v_n, v_max, v_dig
   from supabase_migrations.schema_migrations;
-  if v_n is distinct from 97 or v_max is distinct from '20261203000004' or v_dig is distinct from 'f960f175dcf777cd18638409a2d67abe' then
+  if v_n is distinct from 98 or v_max is distinct from '20261203000005' or v_dig is distinct from '72f3d9b322a6ac2ad072e4e11625fcaf' then
     raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
   if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
@@ -4290,9 +4290,9 @@ declare
   v_e text; v_n bigint; v_dig text; v_seed_dig text;
 begin
   assert (select count(*) from supabase_migrations.schema_migrations) = 12, 'C0 seed';
-  assert position('distinct from 97 or' in v_g) > 0 and position('''20261203000004''' in v_g) > 0 and position('''f960f175dcf777cd18638409a2d67abe''' in v_g) > 0, 'C0 pinned baseline literals not found in the runner guard';
+  assert position('distinct from 98 or' in v_g) > 0 and position('''20261203000005''' in v_g) > 0 and position('''72f3d9b322a6ac2ad072e4e11625fcaf''' in v_g) > 0, 'C0 pinned baseline literals not found in the runner guard';
   select md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_seed_dig from supabase_migrations.schema_migrations;
-  assert v_seed_dig <> 'f960f175dcf777cd18638409a2d67abe', 'C0 the representative ledger must differ from the pinned Production baseline';
+  assert v_seed_dig <> '72f3d9b322a6ac2ad072e4e11625fcaf', 'C0 the representative ledger must differ from the pinned Production baseline';
 
   -- C1: the guard's first check: an installed database is refused.
   assert pg_temp.erro(v_g) like 'ABORTADO: the René API is already installed%', 'C1 installed database not refused: ' || pg_temp.erro(v_g);
@@ -4307,18 +4307,18 @@ begin
 
   -- C4: another release registered after the baseline was read: refused, nothing is renumbered.
   insert into supabase_migrations.schema_migrations (version, name) values ('20261205000001', 'another_release_after_the_baseline');
-  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 98 or', 'distinct from ' || 12 || ' or'), '''20261203000005''', '''20261203000004'''), '''72f3d9b322a6ac2ad072e4e11625fcaf''', quote_literal(v_seed_dig)));
   assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C4 a newer release was not detected: ' || v_e;
 
   -- C5: history rewritten (a name changed) with the same row count and latest version: the digest catches it.
   perform pg_temp.novo_ledger();
   update supabase_migrations.schema_migrations set name = 'edited_by_hand' where version = '20261201000002';
-  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 98 or', 'distinct from ' || 12 || ' or'), '''20261203000005''', '''20261203000004'''), '''72f3d9b322a6ac2ad072e4e11625fcaf''', quote_literal(v_seed_dig)));
   assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C5 an edited name was not detected: ' || v_e;
 
   -- C6: a row missing.
   perform pg_temp.novo_ledger('20261201000001');
-  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 98 or', 'distinct from ' || 12 || ' or'), '''20261203000005''', '''20261203000004'''), '''72f3d9b322a6ac2ad072e4e11625fcaf''', quote_literal(v_seed_dig)));
   assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C6 a missing row was not detected: ' || v_e;
 
   -- C7/C8: a René version or name already present, with the baseline re-pinned to include it: refused.

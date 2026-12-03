@@ -34,7 +34,7 @@ select * from (
   union all
   select 11, 'migration ledger exists and is EXACTLY the pinned baseline (rows, latest version, digest of every version|name)',
          case when to_regclass('supabase_migrations.schema_migrations') is not null
-                   and (select count(*) = 97 and max(version collate "C") = '20261203000004' and md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) = 'f960f175dcf777cd18638409a2d67abe' from supabase_migrations.schema_migrations) then 'PASS' else 'FAIL' end,
+                   and (select count(*) = 98 and max(version collate "C") = '20261203000005' and md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) = '72f3d9b322a6ac2ad072e4e11625fcaf' from supabase_migrations.schema_migrations) then 'PASS' else 'FAIL' end,
          'if FAIL another release was registered (or history changed) since ' || '2026-12-03' || ': do not run the runner; review the new rows, re-baseline ledger_versions.json, rebuild (runbook: If the baseline changed)'
   union all
   select 12, 'none of the nine René versions or names is registered in the ledger (any name, any version)',
