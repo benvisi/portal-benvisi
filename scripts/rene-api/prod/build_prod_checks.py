@@ -26,7 +26,7 @@ ALVOS = ["prod_01_preflight", "prod_04_postcheck"]
 def preencher(texto: str) -> str:
     valores = {
         "__DIGEST__": lv.digest_sql(),
-        "__ROWS9__": str(lv.BASELINE["rows"] + 9),
+        "__ROWS9__": str(lv.BASELINE["rows"] + len(lv.ARQUIVOS)),
         "__ROWS__": str(lv.BASELINE["rows"]),
         "__MAX__": lv.BASELINE["max_version"],
         "__DIG__": lv.BASELINE["digest_md5"],

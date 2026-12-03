@@ -36,11 +36,11 @@ select * from (
                    and (select count(*) = __ROWS__ and max(version collate "C") = '__MAX__' and __DIGEST__ = '__DIG__' from supabase_migrations.schema_migrations) then 'PASS' else 'FAIL' end,
          'if FAIL another release was registered (or history changed) since ' || '__READ_ON__' || ': do not run the runner; review the new rows, re-baseline ledger_versions.json, rebuild (runbook: If the baseline changed)'
   union all
-  select 12, 'none of the nine René versions or names is registered in the ledger (any name, any version)',
+  select 12, 'none of the ten René versions or names is registered in the ledger (any name, any version)',
          case when to_regclass('supabase_migrations.schema_migrations') is not null
                    and not exists (select 1 from supabase_migrations.schema_migrations l join (values __PARES__) m(v, n) on l.version = m.v or l.name = m.n) then 'PASS' else 'FAIL' end, ''
   union all
-  select 14, 'the nine fixed ledger versions sort after the latest Production version (nothing is reassigned at run time)',
+  select 14, 'the ten fixed ledger versions sort after the latest Production version (nothing is reassigned at run time)',
          case when to_regclass('supabase_migrations.schema_migrations') is not null
                    and not exists (select 1 from (values __VERSOES_VALUES__) m(v) where m.v collate "C" <= (select max(version collate "C") from supabase_migrations.schema_migrations)) then 'PASS' else 'FAIL' end, ''
   union all

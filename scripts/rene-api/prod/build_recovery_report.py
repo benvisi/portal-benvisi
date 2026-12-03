@@ -1,6 +1,6 @@
 """Build prod_05_recovery_report.sql: a read-only report of the René migration state.
 
-For each of the nine migrations it compares (a) the ledger (supabase_migrations.schema_migrations)
+For each of the ten migrations it compares (a) the ledger (supabase_migrations.schema_migrations)
 with (b) the database's actual effects (tables, columns, functions, scopes, endpoints and two
 text markers), and ends with a VERDICT row. The expected effects are EXTRACTED from the reviewed
 migration files, so the report cannot drift from them (`--check` verifies it).
@@ -34,6 +34,7 @@ EXTRAS = {
                      ("trigger", "trg_assistente_sem_permissoes")],
     "20261130_201": [("def_escala_assistente", "the schedule functions exclude Assistente (weak: superseded by 20261201_201)")],
     "20261202_101": [("def_provisionar_prod", "api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL")],
+    "20261203_101": [("def_marcador_cobertura", "the marker comment 20261203_101 on api_bloquear_identidade_maquina (the coverage itself is already complete in Production before it runs)")],
 }
 FRACOS = {"def_escala_assistente"}  # kept for documentation: see the header limit note
 ESPERADO_ESCOPOS, ESPERADO_ENDPOINTS = 11, 19
@@ -133,6 +134,7 @@ sonda as (
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
+           when 'def_marcador_cobertura' then coalesce(obj_description(to_regprocedure('public.api_bloquear_identidade_maquina()'), 'pg_proc'), '') like '%20261203_101%'
            when 'def_provisionar_prod' then exists (select 1 from pg_proc p
                                                     where p.pronamespace = 'public'::regnamespace and p.proname = 'api_provisionar_credencial'
                                                       and position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(p.oid)) > 0)
@@ -173,7 +175,7 @@ veredito as (
   select case
            when not (select presente from led) then 'ABORT: the migration ledger (supabase_migrations.schema_migrations) does not exist'
            when (select lista from mau) is not null then 'ABORT: unexpected state (' || (select lista from mau) || '). Stop; do not run migrations or edit the ledger'
-           when (select count(*) from est where status = 'OK') = 9 then 'ALL_APPLIED'
+           when (select count(*) from est where status = 'OK') = {len(VERSOES)} then 'ALL_APPLIED'
            when exists (select 1 from est where status = 'REGISTER_ONLY')
              then 'REGISTER_ONLY ' || (select string_agg(version, ', ' order by ord) from est where status = 'REGISTER_ONLY')
                   || ': register these by hand, then re-run this report'
@@ -186,7 +188,7 @@ select ord, version as item, case when n_ledger > 0 then 'registered ' || lver e
 from est
 union all
 select 99, 'VERDICT', (select case when presente then 'ledger present' else 'ledger MISSING' end from led),
-       (select count(*) from est where status = 'OK') || '/9 OK', (select texto from veredito), ''
+       (select count(*) from est where status = 'OK') || '/{len(VERSOES)} OK', (select texto from veredito), ''
 order by 1;
 """
 

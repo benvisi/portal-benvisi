@@ -10,8 +10,8 @@ select * from (
           and (select count(*) from public.api_escopos) = 11 then 'PASS' else 'FAIL' end, ''
   union all select 21, 'INFO: endpoints deliberately disabled (phased rollout)', 'INFO',
     coalesce((select string_agg(codigo, ', ' order by codigo) from public.api_endpoints where not ativo), 'none')
-  union all select 22, 'migration ledger holds all nine René registrations (fixed version AND name) and exactly 9 more rows than the baseline',
-    case when (select count(*) from supabase_migrations.schema_migrations l join (values __PARES__) m(v, n) on l.version = m.v and l.name = m.n) = 9
+  union all select 22, 'migration ledger holds all ten René registrations (fixed version AND name) and exactly 10 more rows than the baseline',
+    case when (select count(*) from supabase_migrations.schema_migrations l join (values __PARES__) m(v, n) on l.version = m.v and l.name = m.n) = 10
           and (select count(*) from supabase_migrations.schema_migrations) = __ROWS9__ then 'PASS' else 'FAIL' end,
     (select count(*)::text from supabase_migrations.schema_migrations) || ' rows'
   union all select 23, 'Assistente permission guard installed and no Assistente holds a pode_* flag',

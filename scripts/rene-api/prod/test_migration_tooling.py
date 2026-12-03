@@ -44,12 +44,12 @@ def cortes(texto: str) -> dict[str, str]:
 
 
 class Mapeamento(unittest.TestCase):
-    """ledger_versions.json: the single source of truth for how the nine migrations are registered."""
+    """ledger_versions.json: the single source of truth for how the ten migrations are registered."""
 
-    def test_nine_fixed_14_digit_versions_after_the_baseline(self):
+    def test_ten_fixed_14_digit_versions_after_the_baseline(self):
         versoes = [lv.LEDGER[f] for f in lv.ARQUIVOS]
-        self.assertEqual(len(versoes), 9)
-        self.assertEqual(len(set(versoes)), 9)
+        self.assertEqual(len(versoes), 10)
+        self.assertEqual(len(set(versoes)), 10)
         for v in versoes:
             self.assertRegex(v, r"^[0-9]{14}$")
         self.assertEqual(versoes, sorted(versoes), "versions must follow application order")
@@ -148,8 +148,8 @@ class Runner(unittest.TestCase):
             fonte = sorted((RAIZ / "supabase/migrations").glob(f"{f}_*.sql"))[0].read_bytes().decode("utf-8").replace("\r\n", "\n")
             self.assertIn(f"{f}  ledger {lv.LEDGER[f]}  sha256 {hashlib.sha256(fonte.encode()).hexdigest()[:16]}", self.texto)
 
-    def test_exactly_nine_ledger_inserts(self):
-        self.assertEqual(self.texto.count("insert into supabase_migrations.schema_migrations"), 9)
+    def test_exactly_ten_ledger_inserts(self):
+        self.assertEqual(self.texto.count("insert into supabase_migrations.schema_migrations"), 10)
 
     def test_guard_pins_the_baseline_and_checks_collisions_before_anything_runs(self):
         guarda = self.texto[:self.texto.index("-- ===== BEGIN")]
@@ -192,7 +192,7 @@ class Relatorio(unittest.TestCase):
     def test_expected_counts(self):
         self.assertEqual(len(re.findall(r"'scope', '", self.sql)), 11)
         self.assertEqual(len(re.findall(r"'endpoint', '", self.sql)), 19)
-        self.assertEqual(len(set(re.findall(r"\(\d, '(\d{8}_\d{3})', '\d{14}', '", self.sql))), 9)
+        self.assertEqual(len(set(re.findall(r"\(\d+, '(\d{8}_\d{3})', '\d{14}', '", self.sql))), 10)
 
     def test_ledger_versions_and_names_come_from_the_mapping(self):
         for f in lv.ARQUIVOS:
@@ -223,12 +223,12 @@ class PreflightEPostcheck(unittest.TestCase):
         self.assertIn(f"count(*) = {lv.BASELINE['rows']}", sql)
         self.assertIn(lv.BASELINE["digest_md5"], sql)
         self.assertIn(lv.BASELINE["max_version"], sql)
-        self.assertIn("none of the nine René versions or names is registered", sql)
+        self.assertIn("none of the ten René versions or names is registered", sql)
         self.assertNotIn("YYYYMMDD_NNN", sql)
 
-    def test_postcheck_expects_baseline_plus_nine_rows(self):
+    def test_postcheck_expects_baseline_plus_ten_rows(self):
         sql = ler("scripts/rene-api/prod/prod_04_postcheck.sql")
-        self.assertIn(f"= {lv.BASELINE['rows'] + 9}", sql)
+        self.assertIn(f"= {lv.BASELINE['rows'] + len(lv.ARQUIVOS)}", sql)
         self.assertIn("trg_assistente_sem_permissoes", sql)
 
     def test_templates_have_no_leftover_placeholders(self):

@@ -1,6 +1,6 @@
 """Build the consolidated René API Production migration runner (one paste).
 
-Concatenates the nine René migrations, in dependency order, byte-for-byte, into
+Concatenates the ten René migrations, in dependency order, byte-for-byte, into
 scripts/rene-api/prod/rene_api_prod_migrations.sql. Each migration keeps its
 OWN begin/commit transaction, so a failure stops the run at that migration and
 earlier ones stay applied (the post-install query shows what is installed).
@@ -8,7 +8,7 @@ earlier ones stay applied (the post-install query shows what is installed).
 The runner starts with a guard that aborts unless this is a fresh install (no
 api_config table) and Production's migration ledger (supabase_migrations.schema_migrations)
 is EXACTLY the pinned baseline (row count, latest version and a digest of every
-version|name pair, all recorded in ledger_versions.json) with none of the nine versions or
+version|name pair, all recorded in ledger_versions.json) with none of the ten versions or
 names present. If another Portal release was registered since the baseline was read, the guard
 aborts: versions are never reassigned at execution time. Each migration is recorded under its
 fixed 14-digit ledger version (ledger_versions.json, the single source of truth) INSIDE ITS OWN
@@ -77,7 +77,7 @@ select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespa
        (select ambiente from public.api_config) as ambiente_esperado_nao_configurado,
        (select count(*) from public.api_credenciais) as credenciais_esperado_0,
        position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok,
-       (select count(*) from supabase_migrations.schema_migrations l join (values __PARES__) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_9,
+       (select count(*) from supabase_migrations.schema_migrations l join (values __PARES__) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_10,
        (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado___ROWS9__;
 """
 
@@ -142,7 +142,7 @@ def construir() -> str:
               .replace("__MAX__", lv.BASELINE["max_version"]).replace("__DIG__", lv.BASELINE["digest_md5"])
               .replace("__PARES__", lv.pares_sql()))
     verificacao = (VERIFICACAO.replace("__PARES__", lv.pares_sql())
-                   .replace("__ROWS9__", str(lv.BASELINE["rows"] + 9)))
+                   .replace("__ROWS9__", str(lv.BASELINE["rows"] + len(lv.ARQUIVOS))))
     return cab + guarda + NL + NL.join(partes) + NL + verificacao
 
 

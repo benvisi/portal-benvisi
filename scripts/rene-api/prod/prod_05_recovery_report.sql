@@ -97,7 +97,8 @@ exp(ord, version, lver, nome, tipo, item) as (values
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
-    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
+    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL'),
+    (10, '20261203_101', '20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage', 'def_marcador_cobertura', 'the marker comment 20261203_101 on api_bloquear_identidade_maquina (the coverage itself is already complete in Production before it runs)')
 ),
 led as (
   select to_regclass('supabase_migrations.schema_migrations') is not null as presente,
@@ -132,6 +133,7 @@ sonda as (
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
+           when 'def_marcador_cobertura' then coalesce(obj_description(to_regprocedure('public.api_bloquear_identidade_maquina()'), 'pg_proc'), '') like '%20261203_101%'
            when 'def_provisionar_prod' then exists (select 1 from pg_proc p
                                                     where p.pronamespace = 'public'::regnamespace and p.proname = 'api_provisionar_credencial'
                                                       and position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(p.oid)) > 0)
@@ -172,7 +174,7 @@ veredito as (
   select case
            when not (select presente from led) then 'ABORT: the migration ledger (supabase_migrations.schema_migrations) does not exist'
            when (select lista from mau) is not null then 'ABORT: unexpected state (' || (select lista from mau) || '). Stop; do not run migrations or edit the ledger'
-           when (select count(*) from est where status = 'OK') = 9 then 'ALL_APPLIED'
+           when (select count(*) from est where status = 'OK') = 10 then 'ALL_APPLIED'
            when exists (select 1 from est where status = 'REGISTER_ONLY')
              then 'REGISTER_ONLY ' || (select string_agg(version, ', ' order by ord) from est where status = 'REGISTER_ONLY')
                   || ': register these by hand, then re-run this report'
@@ -185,5 +187,5 @@ select ord, version as item, case when n_ledger > 0 then 'registered ' || lver e
 from est
 union all
 select 99, 'VERDICT', (select case when presente then 'ledger present' else 'ledger MISSING' end from led),
-       (select count(*) from est where status = 'OK') || '/9 OK', (select texto from veredito), ''
+       (select count(*) from est where status = 'OK') || '/10 OK', (select texto from veredito), ''
 order by 1;

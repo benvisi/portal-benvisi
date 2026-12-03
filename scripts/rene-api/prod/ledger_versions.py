@@ -1,7 +1,7 @@
-"""Single source of truth for the Production ledger registration of the nine René migrations.
+"""Single source of truth for the Production ledger registration of the ten René migrations.
 
 Reads ledger_versions.json, validates it, and exposes it to every builder and test:
-  ARQUIVOS   the nine migration file prefixes, in application (dependency) order
+  ARQUIVOS   the ten migration file prefixes, in application (dependency) order
   LEDGER     file prefix -> 14-digit ledger version
   NOME       file prefix -> ledger name (the migration file name without .sql)
   BASELINE   the pinned state of Production's ledger the mapping was made against
@@ -26,8 +26,8 @@ def _carregar():
     dados = json.loads((AQUI / "ledger_versions.json").read_text(encoding="utf-8"))
     base = dados["baseline"]
     mig = dados["migrations"]
-    if len(mig) != 9:
-        raise ErroLedger("ledger_versions.json must map exactly nine migrations")
+    if len(mig) != 10:
+        raise ErroLedger("ledger_versions.json must map exactly ten migrations")
     for chave in ("rows", "max_version", "digest_md5"):
         if chave not in base:
             raise ErroLedger(f"baseline.{chave} missing")
@@ -48,7 +48,7 @@ def _carregar():
         ledger[f] = v
         nome[f] = achados[0].stem
         anterior = v
-    if len(set(arquivos)) != 9:
+    if len(set(arquivos)) != 10:
         raise ErroLedger("duplicate migration in ledger_versions.json")
     return arquivos, ledger, nome, base
 

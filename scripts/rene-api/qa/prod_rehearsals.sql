@@ -396,7 +396,7 @@ begin
   if v_n is distinct from 98 or v_max is distinct from '20261203000005' or v_dig is distinct from '72f3d9b322a6ac2ad072e4e11625fcaf' then
     raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
-  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
+  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning'), ('20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage')) m(v, n) on l.version = m.v or l.name = m.n) then
     raise exception 'ABORTADO: a René migration version or name is already in the ledger';
   end if;
   if not exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then
@@ -889,7 +889,8 @@ exp(ord, version, lver, nome, tipo, item) as (values
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
     (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
-    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
+    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL'),
+    (10, '20261203_101', '20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage', 'def_marcador_cobertura', 'the marker comment 20261203_101 on api_bloquear_identidade_maquina (the coverage itself is already complete in Production before it runs)')
 ),
 led as (
   select to_regclass('supabase_migrations.schema_migrations') is not null as presente,
@@ -924,6 +925,7 @@ sonda as (
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
+           when 'def_marcador_cobertura' then coalesce(obj_description(to_regprocedure('public.api_bloquear_identidade_maquina()'), 'pg_proc'), '') like '%20261203_101%'
            when 'def_provisionar_prod' then exists (select 1 from pg_proc p
                                                     where p.pronamespace = 'public'::regnamespace and p.proname = 'api_provisionar_credencial'
                                                       and position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(p.oid)) > 0)
@@ -964,7 +966,7 @@ veredito as (
   select case
            when not (select presente from led) then 'ABORT: the migration ledger (supabase_migrations.schema_migrations) does not exist'
            when (select lista from mau) is not null then 'ABORT: unexpected state (' || (select lista from mau) || '). Stop; do not run migrations or edit the ledger'
-           when (select count(*) from est where status = 'OK') = 9 then 'ALL_APPLIED'
+           when (select count(*) from est where status = 'OK') = 10 then 'ALL_APPLIED'
            when exists (select 1 from est where status = 'REGISTER_ONLY')
              then 'REGISTER_ONLY ' || (select string_agg(version, ', ' order by ord) from est where status = 'REGISTER_ONLY')
                   || ': register these by hand, then re-run this report'
@@ -977,7 +979,7 @@ select ord, version as item, case when n_ledger > 0 then 'registered ' || lver e
 from est
 union all
 select 99, 'VERDICT', (select case when presente then 'ledger present' else 'ledger MISSING' end from led),
-       (select count(*) from est where status = 'OK') || '/9 OK', (select texto from veredito), ''
+       (select count(*) from est where status = 'OK') || '/10 OK', (select texto from veredito), ''
 order by 1;
 $s$, chr(13), '')::text as rep, replace($s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
 -- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
@@ -1045,7 +1047,7 @@ notify pgrst, 'reload schema';
 
 $s$, chr(13), '')::text as rb;
 create temp table t_nomes (arquivo text, lver text, nome text);
-insert into t_nomes values ('20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261130_201', '20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261130_301', '20261204000003', '20261130_301_add_rene_catalogo'), ('20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca'), ('20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261201_101', '20261204000006', '20261201_101_add_rene_checklist'), ('20261201_201', '20261204000007', '20261201_201_add_rene_operacoes'), ('20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning');
+insert into t_nomes values ('20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261130_201', '20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261130_301', '20261204000003', '20261130_301_add_rene_catalogo'), ('20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca'), ('20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261201_101', '20261204000006', '20261201_101_add_rene_checklist'), ('20261201_201', '20261204000007', '20261201_201_add_rene_operacoes'), ('20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning'), ('20261203_101', '20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage');
 create function pg_temp.rp() returns table (ord int, item text, ledger text, efeitos text, status text, detalhe text) language plpgsql as $f$
 begin return query execute (select rep from t_f); end $f$;
 create function pg_temp.st(p_v text) returns text language sql as $f$ select status from pg_temp.rp() where item = p_v $f$;
@@ -1099,11 +1101,15 @@ revoke all on function public.api_assistente_sem_permissoes() from public, anon,
 create or replace trigger trg_assistente_sem_permissoes
   before insert or update on public.funcionarios
   for each row execute function public.api_assistente_sem_permissoes();
+comment on function public.api_bloquear_identidade_maquina()
+  is 'Machine-identity guard. funcionarios foreign-key coverage reconciled by 20261203_101.';
 
 do $t$
 declare
-  c_todas constant text[] := array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'];
+  c_todas constant text[] := array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101', '20261203_101'];
   v_1_8 text[] := c_todas[1:8];
+  v_1_9 text[] := c_todas[1:9];
+  v_marca text := 'comment on function public.api_bloquear_identidade_maquina() is ' || quote_literal(obj_description('public.api_bloquear_identidade_maquina()'::regprocedure, 'pg_proc'));
   v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
 begin
   assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
@@ -1113,26 +1119,26 @@ begin
   -- F1: ledger absent: fails closed, effects all present.
   execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
   assert pg_temp.ver() like 'ABORT: the migration ledger%', 'F1 ledger absent not aborted: ' || pg_temp.ver();
-  assert (select count(*) from pg_temp.rp() where efeitos like '%/%' and split_part(split_part(efeitos, ' ', 1), '/', 1) = split_part(split_part(efeitos, ' ', 1), '/', 2) and ord < 99) = 9, 'F1 effects not all present on a fully deployed QA';
+  assert (select count(*) from pg_temp.rp() where efeitos like '%/%' and split_part(split_part(efeitos, ' ', 1), '/', 1) = split_part(split_part(efeitos, ' ', 1), '/', 2) and ord < 99) = 10, 'F1 effects not all present on a fully deployed QA';
 
-  -- F2: ledger present (representative, none of the nine), all effects present: only registration is missing.
+  -- F2: ledger present (representative, none of the ten), all effects present: only registration is missing.
   perform pg_temp.ledger(array[]::text[]);
-  assert pg_temp.ver() like 'REGISTER_ONLY 20261127_101, 20261130_201, 20261130_301, 20261130_401, 20261130_501, 20261201_101, 20261201_201, 20261201_301, 20261202_101:%', 'F2 ' || pg_temp.ver();
+  assert pg_temp.ver() like 'REGISTER_ONLY 20261127_101, 20261130_201, 20261130_301, 20261130_401, 20261130_501, 20261201_101, 20261201_201, 20261201_301, 20261202_101, 20261203_101:%', 'F2 ' || pg_temp.ver();
   assert (select ledger from pg_temp.rp() where item = '20261127_101') = 'not registered (20261204000001)', 'F2 ledger column: ' || (select ledger from pg_temp.rp() where item = '20261127_101');
 
   -- F3: fully deployed and registered under the fixed 14-digit versions.
   perform pg_temp.ledger(c_todas);
   assert pg_temp.ver() = 'ALL_APPLIED', 'F3 ' || pg_temp.ver();
-  assert (select count(*) from pg_temp.rp() where status = 'OK') = 9, 'F3 statuses';
+  assert (select count(*) from pg_temp.rp() where status = 'OK') = 10, 'F3 statuses';
   assert (select ledger from pg_temp.rp() where item = '20261127_101') = 'registered 20261204000001', 'F3 ledger column';
 
   -- F3b: another Portal release registered later does not disturb the report.
   insert into supabase_migrations.schema_migrations (version, name) values ('20261205000001', 'another_release');
   assert pg_temp.ver() = 'ALL_APPLIED', 'F3b unrelated later row changed the verdict: ' || pg_temp.ver();
 
-  -- F4: effects complete for 20261202_101, but its ledger row is missing (committed, registration lost).
-  perform pg_temp.ledger(v_1_8);
-  assert pg_temp.st('20261202_101') = 'REGISTER_ONLY' and pg_temp.ver() like 'REGISTER_ONLY 20261202_101:%', 'F4 ' || pg_temp.ver();
+  -- F4: effects complete for the last migration (20261203_101), but its ledger row is missing (committed, registration lost).
+  perform pg_temp.ledger(v_1_9);
+  assert pg_temp.st('20261203_101') = 'REGISTER_ONLY' and pg_temp.ver() like 'REGISTER_ONLY 20261203_101:%', 'F4 ' || pg_temp.ver();
 
   -- F5: a row missing in the middle only (20261130_401 effects present): still a register-only case.
   perform pg_temp.ledger(array(select v from unnest(c_todas) v where v <> '20261130_401'));
@@ -1146,14 +1152,25 @@ begin
   update supabase_migrations.schema_migrations set version = '20261204555555' where version = (select lver from t_nomes where arquivo = '20261130_301');
   assert pg_temp.st('20261130_301') = 'VERSION_MISMATCH' and pg_temp.ver() like 'ABORT: unexpected state (20261130_301=VERSION_MISMATCH)%', 'F6b ' || pg_temp.ver();
 
-  -- F7: 20261202_101 not applied (the rollback restores the old function), ledger 1 to 8: resume point.
+  -- F7: 20261202_101 and 20261203_101 not applied (their rollbacks run), ledger 1 to 8: resume point.
   execute (select rb from t_f);
+  -- Rollback for 20261203_101_reconcile_machine_identity_guard_coverage.sql.
+-- Removes the marker comment (the only thing the migration leaves that can be undone exactly). The
+-- trg_bloquear_identidade_maquina triggers are deliberately kept: they only add or widen a safety
+-- property, in Production the migration changes none of them (every covered table already existed
+-- when 20261127_101 ran), and it does not record which triggers it created. Removing guards would
+-- weaken the machine-identity protection; the full René rollback (20261127_101_api_maquina_ROLLBACK.sql,
+-- run last) drops every one of them together with the guard function.
+-- Production ledger: delete the row named 20261203_101_reconcile_machine_identity_guard_coverage
+-- (see docs/api/rene-producao-runbook.md, rollback) when rolling the release back.
+comment on function public.api_bloquear_identidade_maquina() is null;
+
   perform pg_temp.ledger(v_1_8);
   assert pg_temp.st('20261202_101') = 'MISSING' and pg_temp.ver() = 'RESUME_FROM 20261202_101', 'F7 ' || pg_temp.ver();
 
-  -- F8: ledger claims 20261202_101 but the effect is absent.
+  -- F8: ledger claims 20261202_101 (and 20261203_101) but the effects are absent.
   perform pg_temp.ledger(c_todas);
-  assert pg_temp.st('20261202_101') = 'REGISTERED_NO_EFFECT' and pg_temp.ver() like 'ABORT: unexpected state (20261202_101=REGISTERED_NO_EFFECT)%', 'F8 ' || pg_temp.ver();
+  assert pg_temp.st('20261202_101') = 'REGISTERED_NO_EFFECT' and pg_temp.st('20261203_101') = 'REGISTERED_NO_EFFECT' and pg_temp.ver() like 'ABORT: unexpected state (%20261202_101=REGISTERED_NO_EFFECT%', 'F8 ' || pg_temp.ver();
 
   -- F9: 20261201_301 (two functions, two scopes, two endpoints) also absent: resume from the earlier one.
   alter table public.api_escopos rename to api_escopos_hold;
@@ -1169,8 +1186,9 @@ begin
 
   -- F10: non-contiguous. 20261201_301 absent but 20261202_101 applied and registered: must abort, not resume.
   execute v_def;  -- re-apply the deployed (Production-enabled) definition captured at the start
+  execute v_marca;  -- and the 20261203_101 marker
   perform pg_temp.ledger(array(select v from unnest(c_todas) v where v <> '20261201_301'));
-  assert pg_temp.st('20261201_301') = 'MISSING' and pg_temp.st('20261202_101') = 'OK' and pg_temp.ver() like 'ABORT: unexpected state (20261202_101=OK)%', 'F10 ' || pg_temp.ver();
+  assert pg_temp.st('20261201_301') = 'MISSING' and pg_temp.st('20261202_101') = 'OK' and pg_temp.ver() like 'ABORT: unexpected state (%20261202_101=OK%', 'F10 ' || pg_temp.ver();
 
   -- F11: 20261201_301 partially present (one function back): migrations are transactional, so abort.
   perform pg_temp.ren('rene_embalagens_hold', 'rene_embalagens');

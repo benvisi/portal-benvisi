@@ -11,6 +11,7 @@
 --   20261201_201  ledger 20261204000007  sha256 8eb5f479420242d8  20261201_201_add_rene_operacoes.sql
 --   20261201_301  ledger 20261204000008  sha256 fcdfbebee5ebfc4d  20261201_301_add_rene_embalagens_treinamentos.sql
 --   20261202_101  ledger 20261204000009  sha256 fb21a745dcb1cd59  20261202_101_enable_rene_prod_provisioning.sql
+--   20261203_101  ledger 20261204000010  sha256 33c0c94a27d295ba  20261203_101_reconcile_machine_identity_guard_coverage.sql
 
 do $$
 declare
@@ -30,7 +31,7 @@ begin
   if v_n is distinct from 98 or v_max is distinct from '20261203000005' or v_dig is distinct from '72f3d9b322a6ac2ad072e4e11625fcaf' then
     raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
-  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
+  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning'), ('20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage')) m(v, n) on l.version = m.v or l.name = m.n) then
     raise exception 'ABORTADO: a René migration version or name is already in the ledger';
   end if;
   if not exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then
@@ -3528,6 +3529,122 @@ values ('20261204000009', '20261202_101_enable_rene_prod_provisioning');
 commit;
 -- ===== END 20261202_101_enable_rene_prod_provisioning.sql =====
 
+-- ===== BEGIN 20261203_101_reconcile_machine_identity_guard_coverage.sql =====
+-- =============================================================================
+-- René API: reconcile machine-identity guard coverage (20261203_101)
+-- Requires 20261127_101 (the guard function api_bloquear_identidade_maquina and
+-- the trg_bloquear_identidade_maquina triggers). Idempotent; changes no data.
+--
+-- Why. 20261127_101 installs trg_bloquear_identidade_maquina on every table that
+-- has a foreign key to funcionarios, discovered from the catalog AT INSTALL TIME.
+-- A table created later (for example produto_imagem_eventos_admin from
+-- 20261201_002, when the migrations are built in filename order) is therefore not
+-- covered, and the foundation test (B4) reports it. In Production the table
+-- already exists when 20261127_101 runs, so it is covered there and this migration
+-- changes nothing; it exists so that every installation order ends in the same,
+-- fully covered state, and so that a later release can be reconciled by re-running it.
+--
+-- What it does. For every funcionarios foreign-key column (same selection as the
+-- foundation and as supabase/tests/api_maquina_foundation.sql B4: the reserved
+-- estoque_termos_busca.sugerido_por and the credential owner api_credenciais are
+-- excluded) it makes sure the table's guard trigger names that column. A table
+-- without the trigger gets it; a trigger that misses a column is replaced by one
+-- that names the union of its columns and the foreign-key columns (never narrower);
+-- a table that is already fully covered is left untouched. It ends by failing the
+-- migration if any column is still uncovered.
+--
+-- Rollback: supabase/rollback/20261203_101_reconcile_machine_identity_guard_coverage_ROLLBACK.sql
+-- (removes the marker comment only; the guards themselves are a safety property and
+-- 20261127_101's rollback removes every one of them).
+-- =============================================================================
+
+begin;
+
+do $$
+declare
+  r record;
+  v_existentes text[];
+  v_colunas text[];
+  v_restantes int;
+begin
+  if to_regprocedure('public.api_bloquear_identidade_maquina()') is null then
+    raise exception 'ABORTADO: 20261127_101 (api_bloquear_identidade_maquina) is not installed';
+  end if;
+
+  for r in
+    select c.conrelid as oid_tabela,
+           c.conrelid::regclass::text as tabela,
+           array_agg(distinct a.attname::text) as colunas
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+    where c.contype = 'f'
+      and c.confrelid = 'public.funcionarios'::regclass
+      and c.conrelid <> 'public.funcionarios'::regclass
+      and c.conrelid is distinct from to_regclass('public.api_credenciais')::oid
+      and not (c.conrelid is not distinct from to_regclass('public.estoque_termos_busca')::oid and a.attname = 'sugerido_por')
+    group by c.conrelid
+  loop
+    select string_to_array(rtrim(encode(t.tgargs, 'escape'), '\000'), '\000')
+      into v_existentes
+    from pg_trigger t
+    where t.tgrelid = r.oid_tabela and t.tgname = 'trg_bloquear_identidade_maquina' and not t.tgisinternal;
+
+    if v_existentes is not null and r.colunas <@ v_existentes then
+      continue;  -- already fully covered
+    end if;
+
+    select array_agg(distinct x order by x) into v_colunas
+    from unnest(r.colunas || coalesce(v_existentes, '{}'::text[])) x;
+
+    if v_existentes is not null then
+      execute format('drop trigger trg_bloquear_identidade_maquina on %s', r.tabela);
+    end if;
+    execute format(
+      'create trigger trg_bloquear_identidade_maquina before insert or update of %s on %s '
+      'for each row execute function public.api_bloquear_identidade_maquina(%s)',
+      (select string_agg(quote_ident(x), ', ' order by x) from unnest(v_colunas) x),
+      r.tabela,
+      (select string_agg(quote_literal(x), ', ' order by x) from unnest(v_colunas) x)
+    );
+  end loop;
+
+  select count(*) into v_restantes
+  from pg_constraint c
+  join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+  where c.contype = 'f'
+    and c.confrelid = 'public.funcionarios'::regclass
+    and c.conrelid <> 'public.funcionarios'::regclass
+    and c.conrelid is distinct from to_regclass('public.api_credenciais')::oid
+    and not (c.conrelid is not distinct from to_regclass('public.estoque_termos_busca')::oid and a.attname = 'sugerido_por')
+    and not exists (
+      select 1 from pg_trigger t
+      where t.tgrelid = c.conrelid and t.tgname = 'trg_bloquear_identidade_maquina'
+        and a.attname::text = any(string_to_array(rtrim(encode(t.tgargs, 'escape'), '\000'), '\000'))
+    );
+  if v_restantes > 0 then
+    raise exception 'ABORTADO: % funcionarios foreign-key column(s) remain uncovered by the machine-identity guard', v_restantes;
+  end if;
+end;
+$$;
+
+-- Marker for the recovery report: the only effect that proves this migration ran (the coverage
+-- itself is already complete in Production before it runs, so it cannot be probed).
+comment on function public.api_bloquear_identidade_maquina()
+  is 'Machine-identity guard. funcionarios foreign-key coverage reconciled by 20261203_101.';
+
+-- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000010' or name = '20261203_101_reconcile_machine_identity_guard_coverage') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000010 or name 20261203_101_reconcile_machine_identity_guard_coverage; this migration is rolled back';
+  end if;
+end
+$registro$;
+insert into supabase_migrations.schema_migrations (version, name)
+values ('20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage');
+commit;
+-- ===== END 20261203_101_reconcile_machine_identity_guard_coverage.sql =====
+
 -- Read-only verification of the install (nothing here activates anything).
 select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace) as rene_endpoints_esperado_19,
        (select count(*) from public.api_endpoints where ativo) as endpoints_ativos_esperado_19,
@@ -3535,5 +3652,5 @@ select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespa
        (select ambiente from public.api_config) as ambiente_esperado_nao_configurado,
        (select count(*) from public.api_credenciais) as credenciais_esperado_0,
        position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok,
-       (select count(*) from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_9,
-       (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado_107;
+       (select count(*) from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning'), ('20261204000010', '20261203_101_reconcile_machine_identity_guard_coverage')) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_10,
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado_108;
