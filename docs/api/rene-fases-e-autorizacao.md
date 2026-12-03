@@ -1,5 +1,7 @@
 # René API: phased rollout and recipient authorization (architecture review, no implementation)
 
+> **Update 2026-12-03:** the owner decided on a **full-scope Production release (all 11 scopes, all 19 endpoints) without a phased functional release**. The phases in §3 are retained as analysis and as an emergency fallback (the endpoint switch still works), not as the plan. §4 is unchanged and now matters more: technical recipient enforcement does not exist, no additional infrastructure is authorised, and the owner's explicit risk acceptance is pending. René's standing operating rules (portal data only in the owner's authorised private WhatsApp conversations and direct authenticated Grok Bot conversations; supplier, quote and authorised team-group messaging unaffected) are behavioural, not enforcement.
+
 Prepared 2026-12-03. Review only: nothing here was implemented, and nothing was run against Production. It answers two questions: can the current architecture support a phased Production rollout that withholds identifiable employee data, and what could genuinely enforce who may receive employee-level answers.
 
 ## 1. What the API authenticates today

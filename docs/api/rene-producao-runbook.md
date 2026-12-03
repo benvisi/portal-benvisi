@@ -1,10 +1,11 @@
 # René API: Production rollout runbook (draft, not executed)
 
-Status: updated 2026-12-03 after the validation tasks (enablement rehearsals, migration-ledger registration, René's Production guide, acceptance matrix, phased-rollout review). **Nothing in this file has been run against Production.** Every Production step needs your explicit authorization at the time. Related: `rene-privacidade-checklist.md`, `rene-fases-e-autorizacao.md`, `rene-producao-aceitacao.md`, `rene-setup-producao-ptbr.md`.
+Status: updated 2026-12-03 after the QA technical milestone closed (consolidated package passed) and the owner chose a **full-scope release without phasing**. Privacy/LGPD approval and recipient-control risk acceptance are still pending. **Nothing in this file has been run against Production.** Every Production step needs your explicit authorization at the time. Related: `rene-privacidade-checklist.md`, `rene-fases-e-autorizacao.md`, `rene-producao-aceitacao.md`, `rene-setup-producao-ptbr.md`.
 
 ## 1. Mandatory release gates (all must be true before step P1)
 
-1. **Privacy and data-handling approval** recorded by you (checklist plus `rene-api.md` §6 items 1–4 and 6), **for the phase you intend to start with**. Phases 0 to 1b expose no employee-level data and do not need a recipient control; **phase 2 (employee-level) needs the approval and an enforceable recipient control** (`rene-fases-e-autorizacao.md` §4). Provider retention and data-processing terms are still unresolved as of 2026-12-03. `prod_03_ativar.sql` also refuses to run until you type the privacy confirmation into it.
+1. **Privacy and LGPD approval** recorded by you (checklist plus `rene-api.md` §6 items 1–4 and 6). **Pending as of 2026-12-03.** The intended release is **full scope (all 11 scopes, all 19 endpoints), with no phased functional release** (decision 2026-12-03), so employee-level data is in scope from the first full-scope credential. Provider retention and data-processing terms are still unresolved. `prod_03_ativar.sql` also refuses to run until you type the privacy confirmation into it.
+1b. **Explicit risk acceptance for recipient control.** Technical recipient enforcement does not exist and no additional infrastructure is authorised. René's standing operating rules (recorded) say portal data is disclosed only in your authorised private WhatsApp conversations and direct authenticated Grok Bot conversations, while supplier communications, quote requests and authorised outbound team-group messages continue unaffected. These rules are behavioural, not enforced by the API or the platform (`rene-fases-e-autorizacao.md` §4: prompt instructions are not enforcement). **Pending your explicit acceptance of that residual risk.** Future enhancement, not authorised: options A to E in §4 of that file.
 2. **Production enablement reviewed and merged by you** through the normal flow (section 5).
 3. **A Production restore point exists today.** The nightly off-platform backup (`scripts/backup-prod/`) counts if the latest dump is under 24 hours old and valid; otherwise take one manually.
 4. Prerequisites in `rene-api.md` §6 hold: Card #48 in Production (checked by effect in P1), logging re-verified for the custom header (P7), a named credential custodian.
@@ -81,26 +82,42 @@ Status: updated 2026-12-03 after the validation tasks (enablement rehearsals, mi
 | P5 | `gerar_credencial.py --ambiente prod --confirmo-producao --saida <file outside Git>`, paste the printed `select` into Production | You | One credential, `status` only, 3 days | Any error |
 | P6 | Enter the key into René's masked input; René runs `smoke_rene.py --ambiente prod --etapa a` | You, René | 7/7 PASS | Any FAIL |
 | P7 | `prod_04_postcheck.sql` (`status` ok, `catalogo_buscar` `escopo_negado`) and re-verify that Production logs do not contain the `X-Rene-Api-Key` value | Me (read-only) | Matches QA Stage A; header absent | Unexpected endpoint, header in logs |
-| P8 | **One paste:** for phase 1b only, `update public.api_endpoints set ativo = false where codigo in ('vendas_periodo','lista_vez','limpeza','organizacao');` followed by the provisioning line for the new credential (`--ampliada`, the phase's scopes). Enter it, run `smoke_rene.py --ambiente prod --etapa aprovada --escopos <list>`, then revoke the status-only key | You, René | Scopes as approved | Any FAIL |
-| P9 | Acceptance run from `rene-producao-aceitacao.md`, only the rows of the active phase | René, then me | As that file says | Any employee-level leak: kill switch |
+| P8 | **Full-scope rotation (all 11 scopes; no endpoint is disabled).** `gerar_credencial.py --ambiente prod --confirmo-producao --ampliada`, paste the printed `select`, enter the key into René's masked input, run `smoke_rene.py --ambiente prod --etapa aprovada --escopos <all 11>`. The provisioning guard only allows this after `status` has authenticated (P6/P7). The status-only credential is kept through P5 to P7 and is revoked or left to expire after the full-scope key passes: **confirm which you want (open question)** | You, René | 11 scopes, 19 endpoints reachable | Any FAIL |
+| P9 | Acceptance run from `rene-producao-aceitacao.md` (full-scope rows) | René, then me | As that file says | Any disclosure outside your authorised conversations: kill switch |
 | P10 | Day-1 and day-7 review with `prod_04_postcheck.sql` | Me (read-only) | No anomalies | — |
 
-## 7. Shortest safe sequence for the first Production phase (phase 1: catalogue and search terms)
+## 7. Shortest safe sequence for the full-scope release (decision 2026-12-03)
 
-1. You: record the privacy approval for phase 1, confirm the restore point, review and merge the enablement.
+1. You: record the privacy and LGPD approval and the recipient-control risk acceptance (gates 1 and 1b), confirm the restore point, review and merge the enablement. **Do not start before both approvals.**
 2. Me: P1. You: P2, P3, P4 (three pastes). Me: confirm.
-3. You: P5, P6. Me: P7.
-4. You: P8 (rotate to `status`, `catalogo`, `termos_busca`; no endpoint switch needed). Me: P9 with rows S1 to T1 and N1/P1.
+3. You: P5, P6 (status-only, technical activation). Me: P7.
+4. You: P8 (rotate to all 11 scopes). Me: P9 with the full-scope matrix.
 5. Me: day-1 and day-7 reviews.
-Employee-level phases are separate, later decisions.
+Phasing is no longer part of the plan. The endpoint switch (`api_endpoints.ativo`) remains available as an emergency control (§3).
 
-**Estimated hands-on time for you, excluding the privacy decisions and the code review: about 1.25 hours for phase 1 (range 1 to 1.75), in two sessions** (P0 to P7 about 45 minutes, P8 and P9 about 30 minutes). Phase 1b adds about 5 minutes (one extra statement in P8). P10 needs no effort from you.
+**Estimated hands-on time for you, excluding the approvals and the code review: about 1.25 hours, in two sessions** (P0 to P7 about 45 minutes, P8 and P9 about 30 minutes). P10 needs no effort from you.
 
 ## 8. Limitations and open items
 
 - The migration runner has not run anywhere (nine migrations already exist on QA, so it cannot be rehearsed there). Its guard, registration statements and generated structure were rehearsed or checked by hash, but the first full run is Production's P2, with the abort-on-anything-unexpected design as the safety net. `build_prod_migrations.py --check` ties it to the reviewed files.
 - The successful path of `prod_03_ativar.sql` is now rehearsed on a fresh-install look-alike, but not on a genuinely empty database.
-- The full 16-step QA runner was **not executed by me** (it is a 261 KB paste; it is bundled in `qa_validation_package.sql` for you to run in one paste). Only the changed pieces and the new rehearsals were run.
+- The consolidated QA package (16-step runner, rehearsals, post-check; commit `eabe395`) **passed in your QA run on 2026-12-03** (no errors, 27 PASS, 0 FAIL, 1 INFO). I did not execute the full package myself.
 - Production logging of the custom header is verified at P7, after the first call.
 - The Production publishable key must be substituted into `rene-setup-producao-ptbr.md` by you before sending (not fetched).
-- Recipient control for employee-level data is unresolved (`rene-fases-e-autorizacao.md` §4).
+- Recipient control for employee-level data is a known, unenforced limitation, accepted only if you say so explicitly (gate 1b). With a full-scope release, a failure of René's behavioural rules (for example a portal answer posted to a team group) has no technical backstop except the kill switches in §3.
+
+## 9. Migration runner: partial-failure recovery (review; no change implemented)
+
+**How the runner behaves today** (`build_prod_migrations.py`). Nine migrations, each in its own `begin; … commit;`, each followed by a separate ledger `insert … where not exists`. A guard at the top aborts if `api_config` already exists or any of the nine versions is already in the ledger.
+
+| Failure | State left | Detection | Today's recovery |
+|---|---|---|---|
+| Migration *k* fails (error inside its transaction) | Migrations 1..k-1 committed and registered; *k* rolled back; later ones not run | Error message; post-install query; post-check row 22 shows < 9 | Fix cause; **re-pasting the whole runner is blocked by the guard** (`api_config` exists), so the remaining migrations must be run by hand |
+| Migration *k* commits, its ledger insert fails or the session dies between the two statements | Objects present, version missing from ledger | Preflight row 12 / post-check row 22; effects present but version absent | Register that one version by hand (documented). The run stops there, so later migrations are not applied either |
+| Session or editor drops mid-run | A prefix of migrations committed; the migration in flight is atomic (all or nothing), its ledger entry may be missing | Same as above | Verify by effects, then resume manually |
+
+**Why a blind re-run is unsafe.** Migration 20261127_101 creates tables; 20261130_401 and 20261130_501 add columns; several migrations insert endpoint and scope rows without `on conflict`. Re-applying a committed migration fails or duplicates rows. Only 20261202_101 (function replace) is naturally idempotent.
+
+**Verify the real state before resuming (read-only, run through the Production RO connector).** For each version: ledger presence, plus an effect probe: `api_config` and its columns (`limite_sugestoes_dia`, `codigo_filial`), `api_escopos` and `api_endpoints` row counts (scopes 1, 2, 3 … up to 11; endpoints up to 19), the `rene_*` function count, and the `PRODUCAO_ESTAGIO_INICIAL` text in `api_provisionar_credencial`. Because each migration is a single transaction, the applied set is always a prefix of the nine; the first missing effect marks the resume point. Resume only from the first version that is **absent in both the ledger and the effects**; if effects exist but the ledger entry is missing, register the entry only.
+
+Recommendation (feasibility and options) is reported separately and **not implemented** pending your approval.

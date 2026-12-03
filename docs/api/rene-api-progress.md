@@ -149,9 +149,23 @@ Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed). René's
 
 QA acceptance is complete. `final_post_check.sql` was re-baselined and passes 27/27 on QA.
 
+### Technical QA milestone: CLOSED 2026-12-03
+
+The owner ran the consolidated package `scripts/rene-api/qa/qa_validation_package.sql` (source commit `eabe395`) in the QA SQL Editor (project `fupdeihsucacsprunljk`): **no SQL errors; the 16-step runner and the Production-path rehearsals completed; final grid 27 PASS, 0 FAIL, 1 INFO.** Reported by the owner; I did not execute the full package myself.
+- Two earlier runs failed on test defects, not on the API: `3d4627a` (F2/F3 audit predicates scoped to the test's own credential and endpoint) and `eabe395` (rehearsal B5 made independent of paste line endings; the equivalence assertion itself is unchanged).
+- Final state confirmed: 314 schema objects, fingerprint `f46aec81574ad47f15a2751606070cf4`; 19 endpoints active, 11 scopes; environment `qa`; 3 credentials, all revoked; 98 audit rows; 6 failure-counter rows; 9 rate-limit windows; 7 funcionarios; zero residual test fixtures; 38 employee sessions (INFO only).
+- Housekeeping: all 34 saved QA response files deleted and verified absent; René confirmed the privacy assessment page is private.
+
+### Production release decisions recorded 2026-12-03 (owner)
+
+- **Scope: all 11 scopes and all 19 endpoints, no phased functional release.** The staged *technical* activation stays: the temporary status-only credential is retained for the initial activation and proof (the provisioning function enforces it in Production), and the full-scope credential follows by rotation (runbook P5 to P8).
+- **René's operating rules (recorded by René, not technically enforced):** supplier communications, quote requests and authorised outbound team WhatsApp group messages continue, and portal-specific restrictions must not interfere with them. Portal data retrieval and disclosure are restricted to the owner's authorised private WhatsApp conversations and direct authenticated Grok Bot conversations.
+- **Technical recipient enforcement remains a known limitation.** No additional infrastructure is authorised. It is a potential future enhancement (`rene-fases-e-autorizacao.md` §4, options A to E), **pending the owner's explicit risk acceptance**.
+- **Privacy and LGPD approval: still PENDING.** It remains a mandatory release gate.
+
 **Mandatory Production release gates:**
-1. Privacy and data-handling approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. Open items need your decisions and provider answers.
-2. Production enablement: **implemented (commit `6df4199`) and validated on QA 2026-12-03; awaiting your review and merge.** Validation: simulated-Production suite, `prod_rehearsals.sql` (activation on a fresh-install look-alike, byte-identical provisioning rollback, migration-ledger guard and registration, endpoint-level disabling; all rolled back, QA never committed as `prod`), 12 offline script tests. The Production migration runner now registers each version in `supabase_migrations.schema_migrations` only after that migration commits, and refuses an unrecognised ledger. The full 16-step QA runner was not run by me: `qa_validation_package.sql` bundles it with the rehearsals and the post-check for one paste by you.
+1. Privacy and data-handling (LGPD) approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. **Pending.** Because the release is full-scope, employee-level data is included from day one, so this approval and the explicit acceptance of the recipient-control limitation (see above) are both required before activation. Provider retention and data-processing terms are still unresolved.
+2. Production enablement: **implemented (commit `6df4199`), validated on QA (milestone above); awaiting your review and merge.** Validation: simulated-Production suite, `prod_rehearsals.sql` (activation on a fresh-install look-alike, byte-identical provisioning rollback, migration-ledger guard and registration, endpoint-level disabling; all rolled back, QA never committed as `prod`), 12 offline script tests, and the owner's full-package run. The Production migration runner registers each version in `supabase_migrations.schema_migrations` after that migration commits, and refuses an unrecognised ledger. Runner partial-failure recovery is under review (`rene-producao-runbook.md` §9); no change implemented.
 3. Your review and merge of the code through the normal flow, and a Production backup or restore point.
 4. `rene-api.md` §6 prerequisites still hold: Card #48 in Production, logging re-verified for the custom header, a named credential custodian. `api_config.ambiente = 'prod'` is set last, and the first credential is status-only and short-lived.
 
@@ -175,4 +189,4 @@ Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
 
 ## Next action
 
-QA is closed. Nothing further without instruction. The Production rollout starts only after the release gates above, with explicit authorization at each step.
+QA technical milestone is closed. Pending: the owner's decision on the migration-runner recovery recommendation (`rene-producao-runbook.md` §9), the privacy and LGPD approval, the explicit risk acceptance for recipient control, and review and merge. Nothing further without instruction. The Production rollout starts only after the release gates above, with explicit authorization at each step.
