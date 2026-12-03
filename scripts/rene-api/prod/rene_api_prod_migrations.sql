@@ -2,17 +2,21 @@
 -- Paste into the PRODUCTION SQL editor only after prod_01_preflight.sql is all PASS.
 -- Nothing is activated: api_config.ambiente stays 'nao_configurado'.
 -- Manifest (sources are checked by build_prod_migrations.py --check):
---   20261127_101  sha256 f1b854f1485dbfe7  20261127_101_add_api_maquina_foundation.sql
---   20261130_201  sha256 162f0ec6ba58cf58  20261130_201_exclude_assistente_from_escala_periodo.sql
---   20261130_301  sha256 4dd702e72cd966a4  20261130_301_add_rene_catalogo.sql
---   20261130_401  sha256 a9362a2a1fa633ec  20261130_401_add_rene_termos_busca.sql
---   20261130_501  sha256 3d0ece22fce3a051  20261130_501_add_rene_vendas_desempenho.sql
---   20261201_101  sha256 acd6d8eb9ab62e99  20261201_101_add_rene_checklist.sql
---   20261201_201  sha256 8eb5f479420242d8  20261201_201_add_rene_operacoes.sql
---   20261201_301  sha256 fcdfbebee5ebfc4d  20261201_301_add_rene_embalagens_treinamentos.sql
---   20261202_101  sha256 fb21a745dcb1cd59  20261202_101_enable_rene_prod_provisioning.sql
+--   20261127_101  ledger 20261204000001  sha256 2205c19fcaa822fd  20261127_101_add_api_maquina_foundation.sql
+--   20261130_201  ledger 20261204000002  sha256 162f0ec6ba58cf58  20261130_201_exclude_assistente_from_escala_periodo.sql
+--   20261130_301  ledger 20261204000003  sha256 4dd702e72cd966a4  20261130_301_add_rene_catalogo.sql
+--   20261130_401  ledger 20261204000004  sha256 a9362a2a1fa633ec  20261130_401_add_rene_termos_busca.sql
+--   20261130_501  ledger 20261204000005  sha256 3d0ece22fce3a051  20261130_501_add_rene_vendas_desempenho.sql
+--   20261201_101  ledger 20261204000006  sha256 acd6d8eb9ab62e99  20261201_101_add_rene_checklist.sql
+--   20261201_201  ledger 20261204000007  sha256 8eb5f479420242d8  20261201_201_add_rene_operacoes.sql
+--   20261201_301  ledger 20261204000008  sha256 fcdfbebee5ebfc4d  20261201_301_add_rene_embalagens_treinamentos.sql
+--   20261202_101  ledger 20261204000009  sha256 fb21a745dcb1cd59  20261202_101_enable_rene_prod_provisioning.sql
 
 do $$
+declare
+  v_n bigint;
+  v_max text;
+  v_dig text;
 begin
   if to_regclass('public.api_config') is not null then
     raise exception 'ABORTADO: the René API is already installed (api_config exists). Do not re-run the migrations; use prod_04_postcheck.sql to inspect.';
@@ -20,11 +24,14 @@ begin
   if to_regclass('supabase_migrations.schema_migrations') is null then
     raise exception 'ABORTADO: migration ledger not found (supabase_migrations.schema_migrations)';
   end if;
-  if not exists (select 1 from supabase_migrations.schema_migrations where version ~ '^[0-9]{8}_[0-9]{3}$') then
-    raise exception 'ABORTADO: the ledger has no YYYYMMDD_NNN versions; its convention differs from the manual one, decide before registering';
+  select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C"))
+    into v_n, v_max, v_dig
+  from supabase_migrations.schema_migrations;
+  if v_n is distinct from 97 or v_max is distinct from '20261203000004' or v_dig is distinct from 'f960f175dcf777cd18638409a2d67abe' then
+    raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
-  if exists (select 1 from supabase_migrations.schema_migrations where version = any(array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'])) then
-    raise exception 'ABORTADO: one of these migration versions is already in the ledger';
+  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
+    raise exception 'ABORTADO: a René migration version or name is already in the ledger';
   end if;
   if not exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then
     raise exception 'ABORTADO: Card #48 (20261127_001) is not applied';
@@ -128,6 +135,40 @@ revoke all on function public.api_cargo_assistente_imutavel() from public, anon,
 create trigger trg_cargo_assistente_imutavel
   before update of cargo on public.funcionarios
   for each row execute function public.api_cargo_assistente_imutavel();
+
+-- A machine identity can never hold a permission flag, now or later. The check
+-- constraint above names today's columns; this trigger inspects the row itself and
+-- refuses ANY boolean-like column named pode_* that is not false. So a permission
+-- column added by another migration, before or after this one is installed (e.g.
+-- pode_corrigir_imagens_produto from 20261201_002), is covered without editing this
+-- migration, and it works whether or not that column exists when this runs.
+create or replace function public.api_assistente_sem_permissoes()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_flag text;
+begin
+  if new.cargo = 'Assistente' then
+    select e.key into v_flag
+    from jsonb_each(to_jsonb(new)) e
+    where e.key like 'pode\_%' and e.value <> 'false'::jsonb
+    order by e.key
+    limit 1;
+    if v_flag is not null then
+      raise exception using errcode = '23514', message = format('ASSISTENTE_SEM_PERMISSAO: %s', v_flag);
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.api_assistente_sem_permissoes() from public, anon, authenticated, service_role;
+
+create trigger trg_assistente_sem_permissoes
+  before insert or update on public.funcionarios
+  for each row execute function public.api_assistente_sem_permissoes();
 
 -- -----------------------------------------------------------------------------
 -- 2. Operational exclusion.
@@ -826,9 +867,15 @@ revoke all on function public.api_definir_limites(text, int, int) from public, a
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000001' or name = '20261127_101_add_api_maquina_foundation') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000001 or name 20261127_101_add_api_maquina_foundation; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261127_101', 'add_api_maquina_foundation'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261127_101');
+values ('20261204000001', '20261127_101_add_api_maquina_foundation');
 commit;
 -- ===== END 20261127_101_add_api_maquina_foundation.sql =====
 
@@ -929,9 +976,15 @@ revoke all on function public.get_escala_periodo(text, date, date) from public;
 grant execute on function public.get_escala_periodo(text, date, date) to anon;
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000002' or name = '20261130_201_exclude_assistente_from_escala_periodo') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000002 or name 20261130_201_exclude_assistente_from_escala_periodo; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261130_201', 'exclude_assistente_from_escala_periodo'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_201');
+values ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo');
 commit;
 -- ===== END 20261130_201_exclude_assistente_from_escala_periodo.sql =====
 
@@ -1680,9 +1733,15 @@ grant execute on function public.rene_catalogo_codigo_barra(text) to anon;
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000003' or name = '20261130_301_add_rene_catalogo') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000003 or name 20261130_301_add_rene_catalogo; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261130_301', 'add_rene_catalogo'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_301');
+values ('20261204000003', '20261130_301_add_rene_catalogo');
 commit;
 -- ===== END 20261130_301_add_rene_catalogo.sql =====
 
@@ -1937,9 +1996,15 @@ grant execute on function public.rene_termos_busca_minhas_sugestoes(date, intege
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000004' or name = '20261130_401_add_rene_termos_busca') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000004 or name 20261130_401_add_rene_termos_busca; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261130_401', 'add_rene_termos_busca'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_401');
+values ('20261204000004', '20261130_401_add_rene_termos_busca');
 commit;
 -- ===== END 20261130_401_add_rene_termos_busca.sql =====
 
@@ -2369,9 +2434,15 @@ grant execute on function public.rene_desempenho_individual(date, date) to anon;
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000005' or name = '20261130_501_add_rene_vendas_desempenho') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000005 or name 20261130_501_add_rene_vendas_desempenho; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261130_501', 'add_rene_vendas_desempenho'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_501');
+values ('20261204000005', '20261130_501_add_rene_vendas_desempenho');
 commit;
 -- ===== END 20261130_501_add_rene_vendas_desempenho.sql =====
 
@@ -2573,9 +2644,15 @@ grant execute on function public.rene_checklist_conformidade(date, date) to anon
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000006' or name = '20261201_101_add_rene_checklist') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000006 or name 20261201_101_add_rene_checklist; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261201_101', 'add_rene_checklist'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_101');
+values ('20261204000006', '20261201_101_add_rene_checklist');
 commit;
 -- ===== END 20261201_101_add_rene_checklist.sql =====
 
@@ -3121,9 +3198,15 @@ grant execute on function public.rene_operacoes_controles() to anon;
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000007' or name = '20261201_201_add_rene_operacoes') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000007 or name 20261201_201_add_rene_operacoes; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261201_201', 'add_rene_operacoes'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_201');
+values ('20261204000007', '20261201_201_add_rene_operacoes');
 commit;
 -- ===== END 20261201_201_add_rene_operacoes.sql =====
 
@@ -3310,9 +3393,15 @@ grant execute on function public.rene_treinamentos() to anon;
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000008' or name = '20261201_301_add_rene_embalagens_treinamentos') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000008 or name 20261201_301_add_rene_embalagens_treinamentos; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261201_301', 'add_rene_embalagens_treinamentos'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_301');
+values ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos');
 commit;
 -- ===== END 20261201_301_add_rene_embalagens_treinamentos.sql =====
 
@@ -3427,9 +3516,15 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000009' or name = '20261202_101_enable_rene_prod_provisioning') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000009 or name 20261202_101_enable_rene_prod_provisioning; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261202_101', 'enable_rene_prod_provisioning'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101');
+values ('20261204000009', '20261202_101_enable_rene_prod_provisioning');
 commit;
 -- ===== END 20261202_101_enable_rene_prod_provisioning.sql =====
 
@@ -3440,4 +3535,5 @@ select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespa
        (select ambiente from public.api_config) as ambiente_esperado_nao_configurado,
        (select count(*) from public.api_credenciais) as credenciais_esperado_0,
        position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok,
-       (select count(*) from supabase_migrations.schema_migrations where version = any(array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'])) as ledger_esperado_9;
+       (select count(*) from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v and l.name = m.n) as ledger_esperado_9,
+       (select count(*) from supabase_migrations.schema_migrations) as ledger_linhas_esperado_106;

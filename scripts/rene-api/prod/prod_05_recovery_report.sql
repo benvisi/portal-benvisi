@@ -5,7 +5,10 @@
 --   MISSING            not registered and no effect present (not applied)
 --   REGISTER_ONLY      all effects present but not registered (register by hand, see the runbook)
 --   PARTIAL            some but not all effects present (migrations are transactional: unexpected)
---   REGISTERED_NO_EFFECT / NAME_MISMATCH   ledger disagrees with the database (unexpected)
+--   REGISTERED_NO_EFFECT / NAME_MISMATCH / VERSION_MISMATCH   ledger disagrees with the database (unexpected;
+--                      VERSION_MISMATCH = the migration's name is registered under another version)
+-- The item column is the migration file prefix; the ledger column shows the fixed 14-digit ledger version it must have
+-- (ledger_versions.json, the single source of truth).
 -- VERDICT: ALL_APPLIED | REGISTER_ONLY <versions> | RESUME_FROM <version> | ABORT <reason>.
 -- It does not assume the applied migrations are contiguous and does not assume how the SQL Editor
 -- behaved after an error. Anything outside the three safe patterns is ABORT: stop and investigate.
@@ -13,86 +16,88 @@
 -- Assistente), which 20261201_201 also satisfies, so the report cannot tell 'applied' from 'superseded' for that one version.
 
 with
-exp(ord, version, nome, tipo, item) as (values
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_auditoria'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_config'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credenciais'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credencial_escopos'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_endpoints'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_escopos'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_falhas_autenticacao'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_uso_janelas'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_autorizar'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_bloquear_identidade_maquina'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_cargo_assistente_imutavel'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_definir_limites'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_limpeza_oportunista'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_provisionar_credencial'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_registrar_auditoria'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_resposta_erro'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_revogar_credencial'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_token_da_requisicao'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'rene_status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'scope', 'status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'endpoint', 'status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'constraint', 'funcionarios_assistente_sem_atributos_humanos'),
-    (2, '20261130_201', 'exclude_assistente_from_escala_periodo', 'def_escala_assistente', 'the schedule functions exclude Assistente (weak: superseded by 20261201_201)'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_meta_catalogo'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_url_imagem_publicada'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_buscar'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_codigo_barra'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_produto'),
-    (3, '20261130_301', 'add_rene_catalogo', 'scope', 'catalogo'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_buscar'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_produto'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_codigo_barra'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'column', 'api_config.limite_sugestoes_dia'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_minhas_sugestoes'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_sugerir'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'scope', 'termos_busca'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_sugerir'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_minhas'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'column', 'api_config.codigo_filial'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_atendimento_conversao'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_percentual'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_resolver_intervalo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_atendimentos_resumo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_desempenho_individual'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_comparativo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_periodo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'vendas'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'atendimentos'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'desempenho'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_periodo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_comparativo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'atendimentos_resumo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'desempenho_individual'),
-    (6, '20261201_101', 'add_rene_checklist', 'function', 'api_checklist_classificacao'),
-    (6, '20261201_101', 'add_rene_checklist', 'function', 'rene_checklist_conformidade'),
-    (6, '20261201_101', 'add_rene_checklist', 'scope', 'checklist'),
-    (6, '20261201_101', 'add_rene_checklist', 'endpoint', 'checklist_conformidade'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'api_janela_valida'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_limpeza'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_lista_vez'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_operacoes_controles'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_organizacao'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_presenca'),
-    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'operacoes'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'presenca'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'lista_vez'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'limpeza'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'organizacao'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'operacoes_controles'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_treinamentos'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
-    (9, '20261202_101', 'enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
+exp(ord, version, lver, nome, tipo, item) as (values
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_auditoria'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_config'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_credenciais'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_credencial_escopos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_endpoints'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_escopos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_falhas_autenticacao'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_uso_janelas'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_assistente_sem_permissoes'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_autorizar'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_bloquear_identidade_maquina'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_cargo_assistente_imutavel'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_definir_limites'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_limpeza_oportunista'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_provisionar_credencial'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_registrar_auditoria'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_resposta_erro'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_revogar_credencial'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_token_da_requisicao'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'rene_status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'scope', 'status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'endpoint', 'status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'constraint', 'funcionarios_assistente_sem_atributos_humanos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'trigger', 'trg_assistente_sem_permissoes'),
+    (2, '20261130_201', '20261204000002', '20261130_201_exclude_assistente_from_escala_periodo', 'def_escala_assistente', 'the schedule functions exclude Assistente (weak: superseded by 20261201_201)'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'api_meta_catalogo'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'api_url_imagem_publicada'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_buscar'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_codigo_barra'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_produto'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'scope', 'catalogo'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_buscar'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_produto'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_codigo_barra'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'column', 'api_config.limite_sugestoes_dia'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'function', 'rene_termos_busca_minhas_sugestoes'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'function', 'rene_termos_busca_sugerir'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'scope', 'termos_busca'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'endpoint', 'termos_busca_sugerir'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'endpoint', 'termos_busca_minhas'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'column', 'api_config.codigo_filial'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_atendimento_conversao'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_percentual'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_resolver_intervalo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_atendimentos_resumo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_desempenho_individual'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_vendas_comparativo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_vendas_periodo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'vendas'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'atendimentos'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'desempenho'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'vendas_periodo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'vendas_comparativo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'atendimentos_resumo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'desempenho_individual'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'function', 'api_checklist_classificacao'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'function', 'rene_checklist_conformidade'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'scope', 'checklist'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'endpoint', 'checklist_conformidade'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'api_janela_valida'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_limpeza'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_lista_vez'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_operacoes_controles'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_organizacao'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_presenca'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'scope', 'escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'scope', 'operacoes'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'presenca'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'lista_vez'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'limpeza'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'organizacao'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'operacoes_controles'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'function', 'rene_embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'function', 'rene_treinamentos'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
+    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
 ),
 led as (
   select to_regclass('supabase_migrations.schema_migrations') is not null as presente,
@@ -113,7 +118,7 @@ epo as (
                 'select codigo from public.api_endpoints', false, false, ''))) x), '{}'::text[]) end as v
 ),
 sonda as (
-  select e.ord, e.version, e.nome, e.tipo, e.item,
+  select e.ord, e.version, e.lver, e.nome, e.tipo, e.item,
          case e.tipo
            when 'table' then to_regclass('public.' || e.item) is not null
            when 'column' then exists (select 1 from pg_attribute a
@@ -123,6 +128,7 @@ sonda as (
            when 'scope' then exists (select 1 from esc, unnest(esc.v) u where u = e.item)
            when 'endpoint' then exists (select 1 from epo, unnest(epo.v) u where u = e.item)
            when 'constraint' then exists (select 1 from pg_constraint c where c.conname = e.item)
+           when 'trigger' then exists (select 1 from pg_trigger g where g.tgname = e.item and not g.tgisinternal)
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
@@ -133,17 +139,19 @@ sonda as (
   from exp e
 ),
 ver as (
-  select s.ord, s.version, s.nome,
+  select s.ord, s.version, s.lver, s.nome,
          count(*) as total, count(*) filter (where s.ok) as presentes,
          string_agg(s.tipo || ':' || s.item, ', ' order by s.tipo, s.item) filter (where not s.ok) as ausentes,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version) as n_ledger,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version and split_part(v, '|', 2) = s.nome) as n_nome
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver) as n_ledger,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver and split_part(v, '|', 2) = s.nome) as n_nome,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 2) = s.nome and split_part(v, '|', 1) <> s.lver) as n_nome_outra_versao
   from sonda s
-  group by s.ord, s.version, s.nome
+  group by s.ord, s.version, s.lver, s.nome
 ),
 est as (
   select v.*,
          case
+           when v.n_nome_outra_versao > 0 then 'VERSION_MISMATCH'
            when v.n_ledger > 0 and v.n_nome = 0 then 'NAME_MISMATCH'
            when v.n_ledger > 0 and v.presentes = v.total then 'OK'
            when v.n_ledger > 0 then 'REGISTERED_NO_EFFECT'
@@ -157,7 +165,7 @@ primeiro as (select min(ord) as ord from est where status = 'MISSING'),
 mau as (
   select string_agg(version || '=' || status, ', ' order by ord) as lista
   from est
-  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH')
+  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH', 'VERSION_MISMATCH')
      or (status <> 'MISSING' and ord > (select ord from primeiro))
 ),
 veredito as (
@@ -171,7 +179,7 @@ veredito as (
            else 'RESUME_FROM ' || (select version from est where ord = (select ord from primeiro))
          end as texto
 )
-select ord, version as item, case when n_ledger > 0 then 'registered' else 'not registered' end as ledger,
+select ord, version as item, case when n_ledger > 0 then 'registered ' || lver else 'not registered (' || lver || ')' end as ledger,
        presentes || '/' || total || ' effects' as efeitos, status,
        coalesce('absent: ' || ausentes, '') as detalhe
 from est

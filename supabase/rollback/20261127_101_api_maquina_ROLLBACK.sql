@@ -57,6 +57,9 @@ end;
 $$;
 drop function if exists public.api_bloquear_identidade_maquina();
 
+drop trigger if exists trg_assistente_sem_permissoes on public.funcionarios;
+drop function if exists public.api_assistente_sem_permissoes();
+
 drop trigger if exists trg_cargo_assistente_imutavel on public.funcionarios;
 drop function if exists public.api_cargo_assistente_imutavel();
 

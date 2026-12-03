@@ -94,6 +94,40 @@ create trigger trg_cargo_assistente_imutavel
   before update of cargo on public.funcionarios
   for each row execute function public.api_cargo_assistente_imutavel();
 
+-- A machine identity can never hold a permission flag, now or later. The check
+-- constraint above names today's columns; this trigger inspects the row itself and
+-- refuses ANY boolean-like column named pode_* that is not false. So a permission
+-- column added by another migration, before or after this one is installed (e.g.
+-- pode_corrigir_imagens_produto from 20261201_002), is covered without editing this
+-- migration, and it works whether or not that column exists when this runs.
+create or replace function public.api_assistente_sem_permissoes()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_flag text;
+begin
+  if new.cargo = 'Assistente' then
+    select e.key into v_flag
+    from jsonb_each(to_jsonb(new)) e
+    where e.key like 'pode\_%' and e.value <> 'false'::jsonb
+    order by e.key
+    limit 1;
+    if v_flag is not null then
+      raise exception using errcode = '23514', message = format('ASSISTENTE_SEM_PERMISSAO: %s', v_flag);
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.api_assistente_sem_permissoes() from public, anon, authenticated, service_role;
+
+create trigger trg_assistente_sem_permissoes
+  before insert or update on public.funcionarios
+  for each row execute function public.api_assistente_sem_permissoes();
+
 -- -----------------------------------------------------------------------------
 -- 2. Operational exclusion.
 --

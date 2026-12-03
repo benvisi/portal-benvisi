@@ -10,7 +10,7 @@
 -- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.
 --
 -- Steps:
---   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 4a46e9a30eb0c935, 105 asserts)
+--   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 37df913364696519, 112 asserts)
 --   S02  Slice 1 suite                              supabase/tests/api_catalogo.sql  (sha256 7a8e3c32ffe7a129, 92 asserts)
 --   S03  Slice 2 suite                              supabase/tests/api_termos_busca.sql  (sha256 a8bfccf25e2843e5, 60 asserts)
 --   S04  Slice 3 suite                              supabase/tests/api_vendas_desempenho.sql  (sha256 74d50d86d8c9c69d, 52 asserts)
@@ -24,12 +24,12 @@
 --   S12  Slice 3 rollback rehearsal                 scripts/rene-api/qa/slice3_rollback_rehearsal.sql  (sha256 b40ee9cd27cfb6ba, 6 asserts)
 --   S13  Slice 2 rollback rehearsal                 scripts/rene-api/qa/slice2_rollback_rehearsal.sql  (sha256 b8d5d985610ec3ac, 6 asserts)
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
---   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 e61612357ea883c5, 8 asserts)
+--   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 823645ff9acce2ab, 8 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
 
 -- =============================================================================
 -- S01 — Slice 0 suite
--- Source: supabase/tests/api_maquina_foundation.sql (sha256 4a46e9a30eb0c935)
+-- Source: supabase/tests/api_maquina_foundation.sql (sha256 37df913364696519)
 -- =============================================================================
 -- Post-apply verification for 20261127_101_add_api_maquina_foundation.sql
 -- and 20261130_201_exclude_assistente_from_escala_periodo.sql
@@ -198,6 +198,33 @@ begin
   assert exists (select 1 from public.list_active_employees() where funcionario_id = v_vend), '[QA-S01 api_maquina_foundation] B6 Vendedor missing from login selector';
   assert not exists (select 1 from public.list_active_employees() where funcionario_id = v_obs), '[QA-S01 api_maquina_foundation] B6 Observador in login selector';
   assert (select count(*) from public.list_observadores()) = v_obs_antes + 1, '[QA-S01 api_maquina_foundation] B6 Observador selector changed';
+
+  -- B6b. Permission flags. René can hold none of them: not the columns that exist today, not a
+  -- column added by a later migration (pode_corrigir_imagens_produto arrives with 20261201_002,
+  -- which is absent in QA and present in Production), not on insert. Human employees are unaffected.
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_termos_busca = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_termos_busca', '[QA-S01 api_maquina_foundation] B6b René got termos permission';
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_imagens_produto', '[QA-S01 api_maquina_foundation] B6b René got imagens permission';
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'funcionarios' and column_name = 'pode_corrigir_imagens_produto') then
+    alter table public.funcionarios add column pode_corrigir_imagens_produto boolean not null default false;
+  end if;
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_corrigir_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', '[QA-S01 api_maquina_foundation] B6b René got the correction permission';
+  assert pg_temp.erro_de('insert into public.funcionarios (nome, apelido, token_pin, cargo, pode_corrigir_imagens_produto) values (''QA Ficticio Assistente 2'', ''QA Ficticio Assistente 2'', ''NAOPIN'', ''Assistente'', true)')
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', '[QA-S01 api_maquina_foundation] B6b a new Assistente was created with a permission';
+  assert (select not pode_gerenciar_termos_busca and not pode_gerenciar_imagens_produto and not pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_rene), '[QA-S01 api_maquina_foundation] B6b René flags changed';
+  update public.funcionarios
+     set pode_gerenciar_termos_busca = true, pode_gerenciar_imagens_produto = true, pode_corrigir_imagens_produto = true
+   where id = v_vend;
+  assert (select pode_gerenciar_termos_busca and pode_gerenciar_imagens_produto and pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_vend), '[QA-S01 api_maquina_foundation] B6b a human employee cannot hold permissions';
+  update public.funcionarios set pode_corrigir_imagens_produto = false where id = v_vend;
+  assert (select count(*) from public.funcionarios where cargo = 'Assistente'
+            and (pode_gerenciar_termos_busca or pode_gerenciar_imagens_produto or pode_corrigir_imagens_produto)) = 0,
+         '[QA-S01 api_maquina_foundation] B6b an Assistente holds a permission';
 
   select session_token into v_sess from public.verify_pin(v_vend, '1234') where success;
   assert v_sess is not null, '[QA-S01 api_maquina_foundation] B6 Vendedor login failed';
@@ -2887,7 +2914,7 @@ rollback;
 
 -- =============================================================================
 -- S15 — Full-chain rollback rehearsal (6 -> 0)
--- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 e61612357ea883c5)
+-- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 823645ff9acce2ab)
 -- =============================================================================
 -- FULL-CHAIN ROLLBACK REHEARSAL (QA ONLY) — every René rollback in reverse
 -- order (Slice 6 -> 0) inside ONE transaction, then assertions that the
@@ -3559,6 +3586,9 @@ end;
 $$;
 drop function if exists public.api_bloquear_identidade_maquina();
 
+drop trigger if exists trg_assistente_sem_permissoes on public.funcionarios;
+drop function if exists public.api_assistente_sem_permissoes();
+
 drop trigger if exists trg_cargo_assistente_imutavel on public.funcionarios;
 drop function if exists public.api_cargo_assistente_imutavel();
 
@@ -3665,7 +3695,7 @@ begin
   assert not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
                      and (p.proname like 'api\_%' or p.proname like 'rene\_%' or p.proname like '%\_dados')), '[QA-S15 full_chain_rollback_rehearsal] C1 René functions left';
   assert not exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname like 'api\_%'), '[QA-S15 full_chain_rollback_rehearsal] C2 api tables left';
-  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel')), '[QA-S15 full_chain_rollback_rehearsal] C3 triggers left';
+  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel', 'trg_assistente_sem_permissoes')), '[QA-S15 full_chain_rollback_rehearsal] C3 triggers left';
   assert not exists (select 1 from public.funcionarios where cargo = 'Assistente'), '[QA-S15 full_chain_rollback_rehearsal] C4 Assistente left';
   assert (select pg_get_constraintdef(oid) from pg_constraint where conname = 'funcionarios_cargo_check') not like '%Assistente%', '[QA-S15 full_chain_rollback_rehearsal] C5 cargo check';
   -- Employee RPC bodies equal the Production snapshots (comment/whitespace-normalised md5).

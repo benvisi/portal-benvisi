@@ -1,3 +1,4 @@
+-- GENERATED from prod_01_preflight.tpl and ledger_versions.json by build_prod_checks.py. Do not edit by hand.
 -- René API, Production rollout step P1: read-only PRE-FLIGHT (before any migration).
 -- Writes nothing. Paste into the PRODUCTION SQL editor. Every row must say PASS
 -- (rows marked INFO are for you to read). Stop on any FAIL.
@@ -31,17 +32,24 @@ select * from (
   select 9, 'no inventory sync running',
          case when to_regclass('public.estoque_sync_execucoes') is null or not exists (select 1 from public.estoque_sync_execucoes where status = 'executando') then 'PASS' else 'FAIL' end, ''
   union all
-  select 11, 'migration ledger exists and uses the manual YYYYMMDD_NNN convention',
+  select 11, 'migration ledger exists and is EXACTLY the pinned baseline (rows, latest version, digest of every version|name)',
          case when to_regclass('supabase_migrations.schema_migrations') is not null
-                   and exists (select 1 from supabase_migrations.schema_migrations where version ~ '^[0-9]{8}_[0-9]{3}$') then 'PASS' else 'FAIL' end,
-         'if FAIL the runner refuses to start: decide the registration format first'
+                   and (select count(*) = 97 and max(version collate "C") = '20261203000004' and md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) = 'f960f175dcf777cd18638409a2d67abe' from supabase_migrations.schema_migrations) then 'PASS' else 'FAIL' end,
+         'if FAIL another release was registered (or history changed) since ' || '2026-12-03' || ': do not run the runner; review the new rows, re-baseline ledger_versions.json, rebuild (runbook: If the baseline changed)'
   union all
-  select 12, 'none of the nine René migrations registered in the ledger',
+  select 12, 'none of the nine René versions or names is registered in the ledger (any name, any version)',
          case when to_regclass('supabase_migrations.schema_migrations') is not null
-                   and not exists (select 1 from supabase_migrations.schema_migrations where version = any(array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'])) then 'PASS' else 'FAIL' end, ''
+                   and not exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then 'PASS' else 'FAIL' end, ''
+  union all
+  select 14, 'the nine fixed ledger versions sort after the latest Production version (nothing is reassigned at run time)',
+         case when to_regclass('supabase_migrations.schema_migrations') is not null
+                   and not exists (select 1 from (values ('20261204000001'), ('20261204000002'), ('20261204000003'), ('20261204000004'), ('20261204000005'), ('20261204000006'), ('20261204000007'), ('20261204000008'), ('20261204000009')) m(v) where m.v collate "C" <= (select max(version collate "C") from supabase_migrations.schema_migrations)) then 'PASS' else 'FAIL' end, ''
+  union all
+  select 15, 'funcionarios permission flags (pode_*) known to the Assistente guard: INFO columns present', 'INFO',
+         coalesce((select string_agg(column_name, ', ' order by column_name) from information_schema.columns where table_schema = 'public' and table_name = 'funcionarios' and column_name like 'pode\_%'), 'none')
   union all
   select 13, 'INFO: ledger rows / latest versions', 'INFO',
-         (select count(*)::text || ' rows; latest: ' || coalesce(string_agg(version, ', ' order by version desc) filter (where rn <= 3), '') from (select version, row_number() over (order by version desc) rn from supabase_migrations.schema_migrations) l)
+         (select count(*)::text || ' rows; latest: ' || coalesce(string_agg(version, ', ' order by version desc) filter (where rn <= 3), '') from (select version, row_number() over (order by version collate "C" desc) rn from supabase_migrations.schema_migrations) l)
   union all
   select 10, 'INFO: store sales data present for branch 060420 (last 30 days, rows)', 'INFO',
          (select count(*)::text from public.vendas_diarias_loja where codigo_filial = '060420' and data_venda >= current_date - 30)

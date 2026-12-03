@@ -69,6 +69,9 @@ end;
 $$;
 drop function if exists public.api_bloquear_identidade_maquina();
 
+drop trigger if exists trg_assistente_sem_permissoes on public.funcionarios;
+drop function if exists public.api_assistente_sem_permissoes();
+
 drop trigger if exists trg_cargo_assistente_imutavel on public.funcionarios;
 drop function if exists public.api_cargo_assistente_imutavel();
 
@@ -174,7 +177,7 @@ begin
                      where n.nspname = 'public' and (p.proname like 'api\_%' or p.proname like 'rene\_%')), 'R1 api_/rene_ functions left';
   assert not exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
                      where n.nspname = 'public' and c.relkind = 'r' and c.relname like 'api\_%'), 'R2 api_ tables left';
-  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel')), 'R3 triggers left';
+  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel', 'trg_assistente_sem_permissoes')), 'R3 triggers left';
   assert not exists (select 1 from public.funcionarios where cargo = 'Assistente'), 'R4 Assistente row left';
   assert not exists (select 1 from pg_constraint where conname = 'funcionarios_assistente_sem_atributos_humanos'), 'R5 shape constraint left';
   assert (select pg_get_constraintdef(oid) from pg_constraint where conname = 'funcionarios_cargo_check') not like '%Assistente%'

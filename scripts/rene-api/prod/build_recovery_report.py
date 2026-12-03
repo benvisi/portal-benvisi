@@ -20,15 +20,18 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ledger_versions as lv  # noqa: E402  (single source of truth for ledger versions and names)
+
 RAIZ = Path(__file__).resolve().parents[3]
 SAIDA = RAIZ / "scripts/rene-api/prod/prod_05_recovery_report.sql"
-VERSOES = ["20261127_101", "20261130_201", "20261130_301", "20261130_401", "20261130_501",
-           "20261201_101", "20261201_201", "20261201_301", "20261202_101"]
+VERSOES = lv.ARQUIVOS  # migration file prefixes, in application order
 
 # Effects that the text of a migration alone cannot express, or that a later migration supersedes.
 # kind 'def_*' are text markers inside a stored function definition (see the SQL below).
 EXTRAS = {
-    "20261127_101": [("constraint", "funcionarios_assistente_sem_atributos_humanos")],
+    "20261127_101": [("constraint", "funcionarios_assistente_sem_atributos_humanos"),
+                     ("trigger", "trg_assistente_sem_permissoes")],
     "20261130_201": [("def_escala_assistente", "the schedule functions exclude Assistente (weak: superseded by 20261201_201)")],
     "20261202_101": [("def_provisionar_prod", "api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL")],
 }
@@ -56,7 +59,7 @@ def itens(versao: str):
                 if m:
                     out.append((tipo, m.group(1)))
     out += EXTRAS.get(versao, [])
-    return arq[0].stem[len(versao) + 1:], out
+    return lv.NOME[versao], out
 
 
 def construir() -> str:
@@ -72,7 +75,7 @@ def construir() -> str:
         for tipo, it in its:
             if tipo in contagem:
                 contagem[tipo] += 1
-            linhas.append(f"    ({ordem}, '{v}', '{nome}', '{tipo}', '{it}')")
+            linhas.append(f"    ({ordem}, '{v}', '{lv.LEDGER[v]}', '{nome}', '{tipo}', '{it}')")
     if contagem != {"scope": ESPERADO_ESCOPOS, "endpoint": ESPERADO_ENDPOINTS}:
         raise SystemExit(f"extraction found {contagem}, expected {ESPERADO_ESCOPOS} scopes and {ESPERADO_ENDPOINTS} endpoints")
     esperado = ",\n".join(linhas)
@@ -83,7 +86,10 @@ def construir() -> str:
 --   MISSING            not registered and no effect present (not applied)
 --   REGISTER_ONLY      all effects present but not registered (register by hand, see the runbook)
 --   PARTIAL            some but not all effects present (migrations are transactional: unexpected)
---   REGISTERED_NO_EFFECT / NAME_MISMATCH   ledger disagrees with the database (unexpected)
+--   REGISTERED_NO_EFFECT / NAME_MISMATCH / VERSION_MISMATCH   ledger disagrees with the database (unexpected;
+--                      VERSION_MISMATCH = the migration's name is registered under another version)
+-- The item column is the migration file prefix; the ledger column shows the fixed 14-digit ledger version it must have
+-- (ledger_versions.json, the single source of truth).
 -- VERDICT: ALL_APPLIED | REGISTER_ONLY <versions> | RESUME_FROM <version> | ABORT <reason>.
 -- It does not assume the applied migrations are contiguous and does not assume how the SQL Editor
 -- behaved after an error. Anything outside the three safe patterns is ABORT: stop and investigate.
@@ -91,7 +97,7 @@ def construir() -> str:
 -- Assistente), which 20261201_201 also satisfies, so the report cannot tell 'applied' from 'superseded' for that one version.
 
 with
-exp(ord, version, nome, tipo, item) as (values
+exp(ord, version, lver, nome, tipo, item) as (values
 {esperado}
 ),
 led as (
@@ -113,7 +119,7 @@ epo as (
                 'select codigo from public.api_endpoints', false, false, ''))) x), '{{}}'::text[]) end as v
 ),
 sonda as (
-  select e.ord, e.version, e.nome, e.tipo, e.item,
+  select e.ord, e.version, e.lver, e.nome, e.tipo, e.item,
          case e.tipo
            when 'table' then to_regclass('public.' || e.item) is not null
            when 'column' then exists (select 1 from pg_attribute a
@@ -123,6 +129,7 @@ sonda as (
            when 'scope' then exists (select 1 from esc, unnest(esc.v) u where u = e.item)
            when 'endpoint' then exists (select 1 from epo, unnest(epo.v) u where u = e.item)
            when 'constraint' then exists (select 1 from pg_constraint c where c.conname = e.item)
+           when 'trigger' then exists (select 1 from pg_trigger g where g.tgname = e.item and not g.tgisinternal)
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
@@ -133,17 +140,19 @@ sonda as (
   from exp e
 ),
 ver as (
-  select s.ord, s.version, s.nome,
+  select s.ord, s.version, s.lver, s.nome,
          count(*) as total, count(*) filter (where s.ok) as presentes,
          string_agg(s.tipo || ':' || s.item, ', ' order by s.tipo, s.item) filter (where not s.ok) as ausentes,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version) as n_ledger,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version and split_part(v, '|', 2) = s.nome) as n_nome
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver) as n_ledger,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver and split_part(v, '|', 2) = s.nome) as n_nome,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 2) = s.nome and split_part(v, '|', 1) <> s.lver) as n_nome_outra_versao
   from sonda s
-  group by s.ord, s.version, s.nome
+  group by s.ord, s.version, s.lver, s.nome
 ),
 est as (
   select v.*,
          case
+           when v.n_nome_outra_versao > 0 then 'VERSION_MISMATCH'
            when v.n_ledger > 0 and v.n_nome = 0 then 'NAME_MISMATCH'
            when v.n_ledger > 0 and v.presentes = v.total then 'OK'
            when v.n_ledger > 0 then 'REGISTERED_NO_EFFECT'
@@ -157,7 +166,7 @@ primeiro as (select min(ord) as ord from est where status = 'MISSING'),
 mau as (
   select string_agg(version || '=' || status, ', ' order by ord) as lista
   from est
-  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH')
+  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH', 'VERSION_MISMATCH')
      or (status <> 'MISSING' and ord > (select ord from primeiro))
 ),
 veredito as (
@@ -171,7 +180,7 @@ veredito as (
            else 'RESUME_FROM ' || (select version from est where ord = (select ord from primeiro))
          end as texto
 )
-select ord, version as item, case when n_ledger > 0 then 'registered' else 'not registered' end as ledger,
+select ord, version as item, case when n_ledger > 0 then 'registered ' || lver else 'not registered (' || lver || ')' end as ledger,
        presentes || '/' || total || ' effects' as efeitos, status,
        coalesce('absent: ' || ausentes, '') as detalhe
 from est

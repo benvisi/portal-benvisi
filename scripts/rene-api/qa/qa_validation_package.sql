@@ -5,6 +5,16 @@
 -- Intermediate grids (runner PASS row, PROD_REHEARSALS row) may not be shown by the editor; do not rely on them.
 -- Paste the file as-is. Carriage returns from a CRLF clipboard are neutralised; an edited file is not supported.
 
+-- ##### PRECONDITION #####
+-- The amended 20261127_101 added the Assistente permission guard. A QA database installed before the amendment needs
+-- qa_reconcile_20261127_101.sql applied once (a persistent QA change, approved separately). Read-only check:
+do $$
+begin
+  assert to_regprocedure('public.api_assistente_sem_permissoes()') is not null
+     and exists (select 1 from pg_trigger where tgname = 'trg_assistente_sem_permissoes' and not tgisinternal),
+     'PRECONDITION FAILED: apply scripts/rene-api/qa/qa_reconcile_20261127_101.sql to QA first';
+end $$;
+
 -- ##### PART: rene_api_qa_runner.sql #####
 -- GENERATED FILE — do not edit. Rebuild: python -I scripts/rene-api/qa/build_qa_runner.py
 -- René API consolidated QA runner: 16 steps, ONE SQL Editor execution, QA project only.
@@ -18,7 +28,7 @@
 -- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.
 --
 -- Steps:
---   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 4a46e9a30eb0c935, 105 asserts)
+--   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 37df913364696519, 112 asserts)
 --   S02  Slice 1 suite                              supabase/tests/api_catalogo.sql  (sha256 7a8e3c32ffe7a129, 92 asserts)
 --   S03  Slice 2 suite                              supabase/tests/api_termos_busca.sql  (sha256 a8bfccf25e2843e5, 60 asserts)
 --   S04  Slice 3 suite                              supabase/tests/api_vendas_desempenho.sql  (sha256 74d50d86d8c9c69d, 52 asserts)
@@ -32,12 +42,12 @@
 --   S12  Slice 3 rollback rehearsal                 scripts/rene-api/qa/slice3_rollback_rehearsal.sql  (sha256 b40ee9cd27cfb6ba, 6 asserts)
 --   S13  Slice 2 rollback rehearsal                 scripts/rene-api/qa/slice2_rollback_rehearsal.sql  (sha256 b8d5d985610ec3ac, 6 asserts)
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
---   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 e61612357ea883c5, 8 asserts)
+--   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 823645ff9acce2ab, 8 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
 
 -- =============================================================================
 -- S01 — Slice 0 suite
--- Source: supabase/tests/api_maquina_foundation.sql (sha256 4a46e9a30eb0c935)
+-- Source: supabase/tests/api_maquina_foundation.sql (sha256 37df913364696519)
 -- =============================================================================
 -- Post-apply verification for 20261127_101_add_api_maquina_foundation.sql
 -- and 20261130_201_exclude_assistente_from_escala_periodo.sql
@@ -206,6 +216,33 @@ begin
   assert exists (select 1 from public.list_active_employees() where funcionario_id = v_vend), '[QA-S01 api_maquina_foundation] B6 Vendedor missing from login selector';
   assert not exists (select 1 from public.list_active_employees() where funcionario_id = v_obs), '[QA-S01 api_maquina_foundation] B6 Observador in login selector';
   assert (select count(*) from public.list_observadores()) = v_obs_antes + 1, '[QA-S01 api_maquina_foundation] B6 Observador selector changed';
+
+  -- B6b. Permission flags. René can hold none of them: not the columns that exist today, not a
+  -- column added by a later migration (pode_corrigir_imagens_produto arrives with 20261201_002,
+  -- which is absent in QA and present in Production), not on insert. Human employees are unaffected.
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_termos_busca = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_termos_busca', '[QA-S01 api_maquina_foundation] B6b René got termos permission';
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_imagens_produto', '[QA-S01 api_maquina_foundation] B6b René got imagens permission';
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'funcionarios' and column_name = 'pode_corrigir_imagens_produto') then
+    alter table public.funcionarios add column pode_corrigir_imagens_produto boolean not null default false;
+  end if;
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_corrigir_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', '[QA-S01 api_maquina_foundation] B6b René got the correction permission';
+  assert pg_temp.erro_de('insert into public.funcionarios (nome, apelido, token_pin, cargo, pode_corrigir_imagens_produto) values (''QA Ficticio Assistente 2'', ''QA Ficticio Assistente 2'', ''NAOPIN'', ''Assistente'', true)')
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', '[QA-S01 api_maquina_foundation] B6b a new Assistente was created with a permission';
+  assert (select not pode_gerenciar_termos_busca and not pode_gerenciar_imagens_produto and not pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_rene), '[QA-S01 api_maquina_foundation] B6b René flags changed';
+  update public.funcionarios
+     set pode_gerenciar_termos_busca = true, pode_gerenciar_imagens_produto = true, pode_corrigir_imagens_produto = true
+   where id = v_vend;
+  assert (select pode_gerenciar_termos_busca and pode_gerenciar_imagens_produto and pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_vend), '[QA-S01 api_maquina_foundation] B6b a human employee cannot hold permissions';
+  update public.funcionarios set pode_corrigir_imagens_produto = false where id = v_vend;
+  assert (select count(*) from public.funcionarios where cargo = 'Assistente'
+            and (pode_gerenciar_termos_busca or pode_gerenciar_imagens_produto or pode_corrigir_imagens_produto)) = 0,
+         '[QA-S01 api_maquina_foundation] B6b an Assistente holds a permission';
 
   select session_token into v_sess from public.verify_pin(v_vend, '1234') where success;
   assert v_sess is not null, '[QA-S01 api_maquina_foundation] B6 Vendedor login failed';
@@ -2895,7 +2932,7 @@ rollback;
 
 -- =============================================================================
 -- S15 — Full-chain rollback rehearsal (6 -> 0)
--- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 e61612357ea883c5)
+-- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 823645ff9acce2ab)
 -- =============================================================================
 -- FULL-CHAIN ROLLBACK REHEARSAL (QA ONLY) — every René rollback in reverse
 -- order (Slice 6 -> 0) inside ONE transaction, then assertions that the
@@ -3567,6 +3604,9 @@ end;
 $$;
 drop function if exists public.api_bloquear_identidade_maquina();
 
+drop trigger if exists trg_assistente_sem_permissoes on public.funcionarios;
+drop function if exists public.api_assistente_sem_permissoes();
+
 drop trigger if exists trg_cargo_assistente_imutavel on public.funcionarios;
 drop function if exists public.api_cargo_assistente_imutavel();
 
@@ -3673,7 +3713,7 @@ begin
   assert not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
                      and (p.proname like 'api\_%' or p.proname like 'rene\_%' or p.proname like '%\_dados')), '[QA-S15 full_chain_rollback_rehearsal] C1 René functions left';
   assert not exists (select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname like 'api\_%'), '[QA-S15 full_chain_rollback_rehearsal] C2 api tables left';
-  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel')), '[QA-S15 full_chain_rollback_rehearsal] C3 triggers left';
+  assert not exists (select 1 from pg_trigger where tgname in ('trg_bloquear_identidade_maquina', 'trg_cargo_assistente_imutavel', 'trg_assistente_sem_permissoes')), '[QA-S15 full_chain_rollback_rehearsal] C3 triggers left';
   assert not exists (select 1 from public.funcionarios where cargo = 'Assistente'), '[QA-S15 full_chain_rollback_rehearsal] C4 Assistente left';
   assert (select pg_get_constraintdef(oid) from pg_constraint where conname = 'funcionarios_cargo_check') not like '%Assistente%', '[QA-S15 full_chain_rollback_rehearsal] C5 cargo check';
   -- Employee RPC bodies equal the Production snapshots (comment/whitespace-normalised md5).
@@ -4175,12 +4215,36 @@ begin
 end $t$;
 rollback;
 
--- ===== C. Migration-ledger guard and registration (runner statements, verbatim) =====
+
+-- ===== C. Ledger guard (pinned baseline, collisions) and registration (runner text, verbatim) =====
+-- The ledger is a representative slice of Production's real one: manual-convention row, legacy names, 14-digit
+-- versions, Card #48 and Card #10 rows, and Production's extra column and unique constraint.
 begin;
--- QA has no migration ledger. Create one with the standard Supabase shape; it exists only inside this transaction.
 create schema if not exists supabase_migrations;
-create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
+create function pg_temp.novo_ledger(p_sem text default null) returns void language plpgsql as $f$
+begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  end if;
+  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text unique, rollback text[]);
+  insert into supabase_migrations.schema_migrations (version, name)
+  select s.version, s.name from (values ('20260720_001', 'harden_employee_login'), ('20261102021925', '20261002_101_add_funcionario_codigo_vendedor_linx'), ('20261105032347', 'add_produto_imagem_publicacao_retry_limits'), ('20261106184158', 'add_listar_cores_estoque_sem_imagem'), ('20261130153039', 'escala_feriado_fechado_e_configuracao_dezembro_2026'), ('20261130221109', '20261125_001_add_estoque_barcodes'), ('20261201000001', '20261127_001_add_observador_role'), ('20261201000002', '20261130_101_exclude_observador_from_escala_periodo'), ('20261203000001', '20261201_001_add_produto_imagem_aprovacao_automatica'), ('20261203000002', '20261201_002_add_produto_imagem_correcao_admin'), ('20261203000003', '20261201_003_add_listar_publicacoes_imagem_esgotadas'), ('20261203000004', '20261201_004_add_cancelamento_reaquisicao_imagem')) s(version, name) where s.version is distinct from p_sem;
+end $f$;
+create function pg_temp.erro(p_sql text) returns text language plpgsql as $f$
+begin execute p_sql; return 'NO ERROR'; exception when others then return sqlerrm; end $f$;
+
+select pg_temp.novo_ledger();
+create function pg_temp.gb(p_g text) returns text language plpgsql as $f$
+declare v_n bigint; v_max text; v_dig text;
+begin
+  select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_n, v_max, v_dig from supabase_migrations.schema_migrations;
+  return replace(replace(replace(p_g, 'distinct from 97 or', 'distinct from ' || v_n || ' or'), '''20261203000004''', quote_literal(v_max)), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_dig));
+end $f$;
 create temp table t_c as select replace($s$do $$
+declare
+  v_n bigint;
+  v_max text;
+  v_dig text;
 begin
   if to_regclass('public.api_config') is not null then
     raise exception 'ABORTADO: the René API is already installed (api_config exists). Do not re-run the migrations; use prod_04_postcheck.sql to inspect.';
@@ -4188,51 +4252,97 @@ begin
   if to_regclass('supabase_migrations.schema_migrations') is null then
     raise exception 'ABORTADO: migration ledger not found (supabase_migrations.schema_migrations)';
   end if;
-  if not exists (select 1 from supabase_migrations.schema_migrations where version ~ '^[0-9]{8}_[0-9]{3}$') then
-    raise exception 'ABORTADO: the ledger has no YYYYMMDD_NNN versions; its convention differs from the manual one, decide before registering';
+  select count(*), max(version collate "C"), md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C"))
+    into v_n, v_max, v_dig
+  from supabase_migrations.schema_migrations;
+  if v_n is distinct from 97 or v_max is distinct from '20261203000004' or v_dig is distinct from 'f960f175dcf777cd18638409a2d67abe' then
+    raise exception 'ABORTADO: the migration ledger is not the pinned baseline (rows %, latest %, digest %). Another release may have been registered. Do not paste this runner: review the new rows, then re-baseline ledger_versions.json and rebuild (runbook, "If the baseline changed").', v_n, v_max, v_dig;
   end if;
-  if exists (select 1 from supabase_migrations.schema_migrations where version = any(array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'])) then
-    raise exception 'ABORTADO: one of these migration versions is already in the ledger';
+  if exists (select 1 from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v or l.name = m.n) then
+    raise exception 'ABORTADO: a René migration version or name is already in the ledger';
   end if;
   if not exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then
     raise exception 'ABORTADO: Card #48 (20261127_001) is not applied';
   end if;
 end;
-$$;$s$, chr(13), '')::text as guarda_txt, replace($s$insert into supabase_migrations.schema_migrations (version, name)
-select '20261127_101', 'add_api_maquina_foundation'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261127_101');
+$$;$s$, chr(13), '')::text as guarda_txt, replace($s$do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000001' or name = '20261127_101_add_api_maquina_foundation') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000001 or name 20261127_101_add_api_maquina_foundation; this migration is rolled back';
+  end if;
+end
+$registro$;
+insert into supabase_migrations.schema_migrations (version, name)
+values ('20261204000001', '20261127_101_add_api_maquina_foundation');
 $s$, chr(13), '')::text as insert_txt;
 do $t$
 declare
   v_g text := (select guarda_txt from t_c);
   v_i text := (select insert_txt from t_c);
-  v_e text;
+  v_e text; v_n bigint; v_dig text; v_seed_dig text;
 begin
-  assert (select count(*) from supabase_migrations.schema_migrations) = 0, 'C0 rehearsal ledger not empty';
-  -- The guard's first check is "already installed"; QA is installed, so look like a fresh install first.
-  begin execute v_g; v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
-  assert v_e like 'ABORTADO: the René API is already installed%', 'C1 installed database not refused: ' || v_e;
+  assert (select count(*) from supabase_migrations.schema_migrations) = 12, 'C0 seed';
+  assert position('distinct from 97 or' in v_g) > 0 and position('''20261203000004''' in v_g) > 0 and position('''f960f175dcf777cd18638409a2d67abe''' in v_g) > 0, 'C0 pinned baseline literals not found in the runner guard';
+  select md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_seed_dig from supabase_migrations.schema_migrations;
+  assert v_seed_dig <> 'f960f175dcf777cd18638409a2d67abe', 'C0 the representative ledger must differ from the pinned Production baseline';
+
+  -- C1: the guard's first check: an installed database is refused.
+  assert pg_temp.erro(v_g) like 'ABORTADO: the René API is already installed%', 'C1 installed database not refused: ' || pg_temp.erro(v_g);
   alter table public.api_config rename to api_config_hold;
 
-  begin execute v_g; v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
-  assert v_e like 'ABORTADO: the ledger has no YYYYMMDD_NNN%', 'C2 empty ledger accepted: ' || v_e;
-  insert into supabase_migrations.schema_migrations (version, name) values ('20260826120000', 'timestamp_convention_only');
-  begin execute v_g; v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
-  assert v_e like 'ABORTADO: the ledger has no YYYYMMDD_NNN%', 'C3 timestamp-only ledger accepted: ' || v_e;
+  -- C2: the unmodified guard (pinned to Production's baseline) refuses a ledger that is not that baseline.
+  v_e := pg_temp.erro(v_g);
+  assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C2 other ledger accepted: ' || v_e;
 
-  insert into supabase_migrations.schema_migrations (version, name) values ('20260720_001', 'harden_employee_login');
-  execute v_g;  -- passes: manual convention present, none of the nine registered, Card #48 present
+  -- C3: with the baseline pinned to this representative ledger (the three literals replaced), the guard passes.
+  assert pg_temp.erro(pg_temp.gb(v_g)) = 'NO ERROR', 'C3 guard refused a ledger equal to its baseline: ' || pg_temp.erro(pg_temp.gb(v_g));
 
-  execute v_i; execute v_i;  -- registering twice
-  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261127_101') = 1, 'C4 duplicate registration';
-  assert (select name from supabase_migrations.schema_migrations where version = '20261127_101') = 'add_api_maquina_foundation', 'C4 name';
-  assert (select statements is null from supabase_migrations.schema_migrations where version = '20261127_101'), 'C4 statements not empty (history rows carry version + name only)';
-  assert (select count(*) from supabase_migrations.schema_migrations) = 3, 'C4 existing history changed';
-  begin execute v_g; v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
-  assert v_e like 'ABORTADO: one of these migration versions is already in the ledger%', 'C5 re-run not refused: ' || v_e;
-  raise notice 'C ok: ledger guard fails closed, registration is exact and idempotent';
+  -- C4: another release registered after the baseline was read: refused, nothing is renumbered.
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261205000001', 'another_release_after_the_baseline');
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C4 a newer release was not detected: ' || v_e;
+
+  -- C5: history rewritten (a name changed) with the same row count and latest version: the digest catches it.
+  perform pg_temp.novo_ledger();
+  update supabase_migrations.schema_migrations set name = 'edited_by_hand' where version = '20261201000002';
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C5 an edited name was not detected: ' || v_e;
+
+  -- C6: a row missing.
+  perform pg_temp.novo_ledger('20261201000001');
+  v_e := pg_temp.erro(replace(replace(replace(v_g, 'distinct from 97 or', 'distinct from ' || 12 || ' or'), '''20261203000004''', '''20261203000004'''), '''f960f175dcf777cd18638409a2d67abe''', quote_literal(v_seed_dig)));
+  assert v_e like 'ABORTADO: the migration ledger is not the pinned baseline%', 'C6 a missing row was not detected: ' || v_e;
+
+  -- C7/C8: a René version or name already present, with the baseline re-pinned to include it: refused.
+  perform pg_temp.novo_ledger();
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261204000001', 'unrelated_name');
+  v_e := pg_temp.erro(pg_temp.gb(v_g));
+  assert v_e like 'ABORTADO: a René migration version or name is already in the ledger%', 'C7 version collision not refused: ' || v_e;
+  perform pg_temp.novo_ledger();
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261204999999', '20261127_101_add_api_maquina_foundation');
+  v_e := pg_temp.erro(pg_temp.gb(v_g));
+  assert v_e like 'ABORTADO: a René migration version or name is already in the ledger%', 'C8 name collision not refused: ' || v_e;
+
+  -- C9: no ledger at all.
+  perform pg_temp.novo_ledger();
+  execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  v_e := pg_temp.erro(v_g);
+  assert v_e like 'ABORTADO: migration ledger not found%', 'C9 absent ledger not refused: ' || v_e;
+
+  -- C10: the registration statements: exact row, existing history untouched, a second run refused.
+  perform pg_temp.novo_ledger();
+  execute v_i;
+  assert (select count(*) from supabase_migrations.schema_migrations) = 12 + 1, 'C10 row count';
+  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261204000001' and name = '20261127_101_add_api_maquina_foundation' and statements is null and created_by is null and idempotency_key is null) = 1, 'C10 registration missing or malformed (history rows carry version + name only)';
+  select md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_dig from supabase_migrations.schema_migrations where version <> '20261204000001';
+  assert v_dig = v_seed_dig, 'C10 existing history changed';
+  v_e := pg_temp.erro(v_i);
+  assert v_e like 'ABORTADO: ledger already holds version 20261204000001%', 'C10 second registration not refused: ' || v_e;
+  assert (select count(*) from supabase_migrations.schema_migrations) = 12 + 1, 'C10 row count after the refused second run';
+  raise notice 'C ok: guard pins the ledger baseline, refuses newer releases, edits, missing rows, collisions and an absent ledger; registration is exact and strict';
 end $t$;
 rollback;
+
 
 -- ===== D. Endpoint-level disabling for a phased rollout =====
 begin;
@@ -4266,12 +4376,19 @@ rollback;
 -- ===== E. Atomic ledger registration (runner chunk of 20261202_101, verbatim) =====
 begin;
 create schema if not exists supabase_migrations;
-create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
-create function pg_temp.novo_ledger() returns void language plpgsql as $f$
+create function pg_temp.novo_ledger(p_sem text default null) returns void language plpgsql as $f$
 begin
-  execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
-  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  end if;
+  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text unique, rollback text[]);
+  insert into supabase_migrations.schema_migrations (version, name)
+  select s.version, s.name from (values ('20260720_001', 'harden_employee_login'), ('20261102021925', '20261002_101_add_funcionario_codigo_vendedor_linx'), ('20261105032347', 'add_produto_imagem_publicacao_retry_limits'), ('20261106184158', 'add_listar_cores_estoque_sem_imagem'), ('20261130153039', 'escala_feriado_fechado_e_configuracao_dezembro_2026'), ('20261130221109', '20261125_001_add_estoque_barcodes'), ('20261201000001', '20261127_001_add_observador_role'), ('20261201000002', '20261130_101_exclude_observador_from_escala_periodo'), ('20261203000001', '20261201_001_add_produto_imagem_aprovacao_automatica'), ('20261203000002', '20261201_002_add_produto_imagem_correcao_admin'), ('20261203000003', '20261201_003_add_listar_publicacoes_imagem_esgotadas'), ('20261203000004', '20261201_004_add_cancelamento_reaquisicao_imagem')) s(version, name) where s.version is distinct from p_sem;
 end $f$;
+create function pg_temp.erro(p_sql text) returns text language plpgsql as $f$
+begin execute p_sql; return 'NO ERROR'; exception when others then return sqlerrm; end $f$;
+
+select pg_temp.novo_ledger();
 create temp table t_e as select replace($s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
 -- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
 -- scripts/rene-api/qa/prod_rehearsals.sql section B). Existing credentials
@@ -4336,8 +4453,7 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 
 notify pgrst, 'reload schema';
 
-$s$, chr(13), '')::text as rb, replace($s$-- ===== BEGIN 20261202_101_enable_rene_prod_provisioning.sql =====
--- =============================================================================
+$s$, chr(13), '')::text as rb, replace($s$-- =============================================================================
 -- Portal Benvisi API — Production enablement of credential provisioning (René).
 --
 -- Replaces api_provisionar_credencial (same signature) so that it can
@@ -4446,27 +4562,35 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 notify pgrst, 'reload schema';
 
 -- ledger entry: same transaction as the migration; commits with it or not at all
+do $registro$
+begin
+  if exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000009' or name = '20261202_101_enable_rene_prod_provisioning') then
+    raise exception 'ABORTADO: ledger already holds version 20261204000009 or name 20261202_101_enable_rene_prod_provisioning; this migration is rolled back';
+  end if;
+end
+$registro$;
 insert into supabase_migrations.schema_migrations (version, name)
-select '20261202_101', 'enable_rene_prod_provisioning'
-where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101');
+values ('20261204000009', '20261202_101_enable_rene_prod_provisioning');
 $s$, chr(13), '')::text as ch;
 do $t$
 declare
   c_fn constant regprocedure := 'public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure;
-  v_e text;
+  v_e text; v_dig text; v_seed_dig text;
 begin
   assert (select ambiente from public.api_config) = 'qa', 'E0 not QA';
   assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) > 0, 'E0 deployed function is not the Production-enabled one';
   assert (select length(ch) - length(replace(ch, 'insert into supabase_migrations.schema_migrations', '')) from t_e) = length('insert into supabase_migrations.schema_migrations'), 'E0 chunk does not hold exactly one registration';
   assert (select position('insert into supabase_migrations.schema_migrations' in ch) > position('create or replace function public.api_provisionar_credencial' in ch) from t_e), 'E0 registration is not after the migration body';
+  select md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_seed_dig from supabase_migrations.schema_migrations;
 
-  -- E1: success. Old function, empty ledger, then the chunk: both change together.
+  -- E1: success. Old function, seeded 14-digit ledger, then the chunk: both change together.
   execute (select rb from t_e);
   assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E1 setup: rollback did not restore the old function';
-  assert not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101'), 'E1 setup: row present';
   execute (select ch from t_e);
   assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) > 0, 'E1 migration not applied by the chunk';
-  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261202_101' and name = 'enable_rene_prod_provisioning' and statements is null) = 1, 'E1 registration missing or malformed';
+  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261204000009' and name = '20261202_101_enable_rene_prod_provisioning' and statements is null) = 1, 'E1 registration missing or malformed';
+  select md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate "C")) into v_dig from supabase_migrations.schema_migrations where version <> '20261204000009';
+  assert v_dig = v_seed_dig, 'E1 existing history changed';
 
   -- E2: an error after the registration statement (same unit of work): neither survives.
   perform pg_temp.novo_ledger();
@@ -4474,27 +4598,60 @@ begin
   begin execute (select ch from t_e) || E'\nselect 1/0;'; v_e := 'NO ERROR'; exception when division_by_zero then v_e := sqlerrm; end;
   assert v_e = 'division by zero', 'E2 error not raised: ' || v_e;
   assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E2 migration survived a failure after its registration';
-  assert not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101'), 'E2 registration survived a failure';
+  assert not exists (select 1 from supabase_migrations.schema_migrations where version = '20261204000009'), 'E2 registration survived a failure';
 
   -- E3: the registration itself fails (ledger without the name column): the migration must not survive.
   perform pg_temp.novo_ledger();
   alter table supabase_migrations.schema_migrations rename column name to nome_x;
   execute (select rb from t_e);
-  begin execute (select ch from t_e); v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
-  assert v_e like 'column "name" of relation "schema_migrations" does not exist%', 'E3 registration did not fail as set up: ' || v_e;
+  v_e := pg_temp.erro((select ch from t_e));
+  assert v_e like 'column "name"%does not exist%', 'E3 registration did not fail as set up: ' || v_e;
   assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E3 migration committed although its registration failed';
-  assert (select count(*) from supabase_migrations.schema_migrations) = 0, 'E3 ledger changed';
+  assert (select count(*) from supabase_migrations.schema_migrations) = 12, 'E3 ledger changed';
 
-  -- E4: the registration is idempotent inside the chunk (re-applying never duplicates the row).
+  -- E4: the version is already registered (under another name): the chunk raises and the migration rolls back.
   perform pg_temp.novo_ledger();
-  execute (select ch from t_e); execute (select ch from t_e);
-  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261202_101') = 1, 'E4 duplicate registration';
-  raise notice 'E ok: registration is atomic with its migration (success, later failure, registration failure)';
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261204000009', 'registered_by_someone_else');
+  execute (select rb from t_e);
+  v_e := pg_temp.erro((select ch from t_e));
+  assert v_e like 'ABORTADO: ledger already holds version 20261204000009%', 'E4 version collision not refused: ' || v_e;
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E4 migration survived a ledger collision';
+  assert (select count(*) from supabase_migrations.schema_migrations) = 12 + 1, 'E4 ledger changed';
+
+  -- E5: the name is already registered (under another version): same outcome.
+  perform pg_temp.novo_ledger();
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261204999999', '20261202_101_enable_rene_prod_provisioning');
+  execute (select rb from t_e);
+  v_e := pg_temp.erro((select ch from t_e));
+  assert v_e like 'ABORTADO: ledger already holds version 20261204000009 or name 20261202_101_enable_rene_prod_provisioning%', 'E5 name collision not refused: ' || v_e;
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E5 migration survived a ledger collision';
+
+  -- E6: running the chunk twice never duplicates the row: the second run is refused and changes nothing.
+  perform pg_temp.novo_ledger();
+  execute (select rb from t_e);
+  execute (select ch from t_e);
+  v_e := pg_temp.erro((select ch from t_e));
+  assert v_e like 'ABORTADO: ledger already holds version 20261204000009%', 'E6 second run not refused: ' || v_e;
+  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261204000009') = 1, 'E6 duplicate registration';
+  raise notice 'E ok: registration is atomic with its migration (success, later failure, registration failure) and refuses collisions';
 end $t$;
 rollback;
 
 -- ===== F. Recovery report under simulated partial-deployment states =====
 begin;
+create schema if not exists supabase_migrations;
+create function pg_temp.novo_ledger(p_sem text default null) returns void language plpgsql as $f$
+begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  end if;
+  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text unique, rollback text[]);
+  insert into supabase_migrations.schema_migrations (version, name)
+  select s.version, s.name from (values ('20260720_001', 'harden_employee_login'), ('20261102021925', '20261002_101_add_funcionario_codigo_vendedor_linx'), ('20261105032347', 'add_produto_imagem_publicacao_retry_limits'), ('20261106184158', 'add_listar_cores_estoque_sem_imagem'), ('20261130153039', 'escala_feriado_fechado_e_configuracao_dezembro_2026'), ('20261130221109', '20261125_001_add_estoque_barcodes'), ('20261201000001', '20261127_001_add_observador_role'), ('20261201000002', '20261130_101_exclude_observador_from_escala_periodo'), ('20261203000001', '20261201_001_add_produto_imagem_aprovacao_automatica'), ('20261203000002', '20261201_002_add_produto_imagem_correcao_admin'), ('20261203000003', '20261201_003_add_listar_publicacoes_imagem_esgotadas'), ('20261203000004', '20261201_004_add_cancelamento_reaquisicao_imagem')) s(version, name) where s.version is distinct from p_sem;
+end $f$;
+create function pg_temp.erro(p_sql text) returns text language plpgsql as $f$
+begin execute p_sql; return 'NO ERROR'; exception when others then return sqlerrm; end $f$;
+
 create temp table t_f as select replace($s$-- René API: migration recovery report (generated by build_recovery_report.py; do not edit by hand).
 -- READ-ONLY: one SELECT, no writes. Safe for the Production read-only connector.
 -- Result: one row per migration (ledger vs real effects) and a final VERDICT row.
@@ -4502,7 +4659,10 @@ create temp table t_f as select replace($s$-- René API: migration recovery repo
 --   MISSING            not registered and no effect present (not applied)
 --   REGISTER_ONLY      all effects present but not registered (register by hand, see the runbook)
 --   PARTIAL            some but not all effects present (migrations are transactional: unexpected)
---   REGISTERED_NO_EFFECT / NAME_MISMATCH   ledger disagrees with the database (unexpected)
+--   REGISTERED_NO_EFFECT / NAME_MISMATCH / VERSION_MISMATCH   ledger disagrees with the database (unexpected;
+--                      VERSION_MISMATCH = the migration's name is registered under another version)
+-- The item column is the migration file prefix; the ledger column shows the fixed 14-digit ledger version it must have
+-- (ledger_versions.json, the single source of truth).
 -- VERDICT: ALL_APPLIED | REGISTER_ONLY <versions> | RESUME_FROM <version> | ABORT <reason>.
 -- It does not assume the applied migrations are contiguous and does not assume how the SQL Editor
 -- behaved after an error. Anything outside the three safe patterns is ABORT: stop and investigate.
@@ -4510,86 +4670,88 @@ create temp table t_f as select replace($s$-- René API: migration recovery repo
 -- Assistente), which 20261201_201 also satisfies, so the report cannot tell 'applied' from 'superseded' for that one version.
 
 with
-exp(ord, version, nome, tipo, item) as (values
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_auditoria'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_config'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credenciais'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credencial_escopos'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_endpoints'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_escopos'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_falhas_autenticacao'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_uso_janelas'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_autorizar'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_bloquear_identidade_maquina'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_cargo_assistente_imutavel'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_definir_limites'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_limpeza_oportunista'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_provisionar_credencial'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_registrar_auditoria'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_resposta_erro'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_revogar_credencial'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_token_da_requisicao'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'rene_status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'scope', 'status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'endpoint', 'status'),
-    (1, '20261127_101', 'add_api_maquina_foundation', 'constraint', 'funcionarios_assistente_sem_atributos_humanos'),
-    (2, '20261130_201', 'exclude_assistente_from_escala_periodo', 'def_escala_assistente', 'the schedule functions exclude Assistente (weak: superseded by 20261201_201)'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_meta_catalogo'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_url_imagem_publicada'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_buscar'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_codigo_barra'),
-    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_produto'),
-    (3, '20261130_301', 'add_rene_catalogo', 'scope', 'catalogo'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_buscar'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_produto'),
-    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_codigo_barra'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'column', 'api_config.limite_sugestoes_dia'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_minhas_sugestoes'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_sugerir'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'scope', 'termos_busca'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_sugerir'),
-    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_minhas'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'column', 'api_config.codigo_filial'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_atendimento_conversao'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_percentual'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_resolver_intervalo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_atendimentos_resumo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_desempenho_individual'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_comparativo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_periodo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'vendas'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'atendimentos'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'desempenho'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_periodo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_comparativo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'atendimentos_resumo'),
-    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'desempenho_individual'),
-    (6, '20261201_101', 'add_rene_checklist', 'function', 'api_checklist_classificacao'),
-    (6, '20261201_101', 'add_rene_checklist', 'function', 'rene_checklist_conformidade'),
-    (6, '20261201_101', 'add_rene_checklist', 'scope', 'checklist'),
-    (6, '20261201_101', 'add_rene_checklist', 'endpoint', 'checklist_conformidade'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'api_janela_valida'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_limpeza'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_lista_vez'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_operacoes_controles'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_organizacao'),
-    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_presenca'),
-    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'operacoes'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'escala'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'presenca'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'lista_vez'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'limpeza'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'organizacao'),
-    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'operacoes_controles'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_treinamentos'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
-    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
-    (9, '20261202_101', 'enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
+exp(ord, version, lver, nome, tipo, item) as (values
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_auditoria'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_config'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_credenciais'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_credencial_escopos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_endpoints'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_escopos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_falhas_autenticacao'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'table', 'api_uso_janelas'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_assistente_sem_permissoes'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_autorizar'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_bloquear_identidade_maquina'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_cargo_assistente_imutavel'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_definir_limites'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_limpeza_oportunista'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_provisionar_credencial'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_registrar_auditoria'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_resposta_erro'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_revogar_credencial'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'api_token_da_requisicao'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'function', 'rene_status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'scope', 'status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'endpoint', 'status'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'constraint', 'funcionarios_assistente_sem_atributos_humanos'),
+    (1, '20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation', 'trigger', 'trg_assistente_sem_permissoes'),
+    (2, '20261130_201', '20261204000002', '20261130_201_exclude_assistente_from_escala_periodo', 'def_escala_assistente', 'the schedule functions exclude Assistente (weak: superseded by 20261201_201)'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'api_meta_catalogo'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'api_url_imagem_publicada'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_buscar'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_codigo_barra'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'function', 'rene_catalogo_produto'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'scope', 'catalogo'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_buscar'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_produto'),
+    (3, '20261130_301', '20261204000003', '20261130_301_add_rene_catalogo', 'endpoint', 'catalogo_codigo_barra'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'column', 'api_config.limite_sugestoes_dia'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'function', 'rene_termos_busca_minhas_sugestoes'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'function', 'rene_termos_busca_sugerir'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'scope', 'termos_busca'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'endpoint', 'termos_busca_sugerir'),
+    (4, '20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca', 'endpoint', 'termos_busca_minhas'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'column', 'api_config.codigo_filial'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_atendimento_conversao'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_percentual'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'api_resolver_intervalo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_atendimentos_resumo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_desempenho_individual'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_vendas_comparativo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'function', 'rene_vendas_periodo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'vendas'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'atendimentos'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'scope', 'desempenho'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'vendas_periodo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'vendas_comparativo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'atendimentos_resumo'),
+    (5, '20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho', 'endpoint', 'desempenho_individual'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'function', 'api_checklist_classificacao'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'function', 'rene_checklist_conformidade'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'scope', 'checklist'),
+    (6, '20261201_101', '20261204000006', '20261201_101_add_rene_checklist', 'endpoint', 'checklist_conformidade'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'api_janela_valida'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_limpeza'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_lista_vez'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_operacoes_controles'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_organizacao'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'function', 'rene_presenca'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'scope', 'escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'scope', 'operacoes'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'escala'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'presenca'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'lista_vez'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'limpeza'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'organizacao'),
+    (7, '20261201_201', '20261204000007', '20261201_201_add_rene_operacoes', 'endpoint', 'operacoes_controles'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'function', 'rene_embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'function', 'rene_treinamentos'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
+    (8, '20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
+    (9, '20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
 ),
 led as (
   select to_regclass('supabase_migrations.schema_migrations') is not null as presente,
@@ -4610,7 +4772,7 @@ epo as (
                 'select codigo from public.api_endpoints', false, false, ''))) x), '{}'::text[]) end as v
 ),
 sonda as (
-  select e.ord, e.version, e.nome, e.tipo, e.item,
+  select e.ord, e.version, e.lver, e.nome, e.tipo, e.item,
          case e.tipo
            when 'table' then to_regclass('public.' || e.item) is not null
            when 'column' then exists (select 1 from pg_attribute a
@@ -4620,6 +4782,7 @@ sonda as (
            when 'scope' then exists (select 1 from esc, unnest(esc.v) u where u = e.item)
            when 'endpoint' then exists (select 1 from epo, unnest(epo.v) u where u = e.item)
            when 'constraint' then exists (select 1 from pg_constraint c where c.conname = e.item)
+           when 'trigger' then exists (select 1 from pg_trigger g where g.tgname = e.item and not g.tgisinternal)
            when 'def_escala_assistente' then exists (select 1 from pg_proc p
                                                      where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
                                                        and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
@@ -4630,17 +4793,19 @@ sonda as (
   from exp e
 ),
 ver as (
-  select s.ord, s.version, s.nome,
+  select s.ord, s.version, s.lver, s.nome,
          count(*) as total, count(*) filter (where s.ok) as presentes,
          string_agg(s.tipo || ':' || s.item, ', ' order by s.tipo, s.item) filter (where not s.ok) as ausentes,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version) as n_ledger,
-         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version and split_part(v, '|', 2) = s.nome) as n_nome
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver) as n_ledger,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.lver and split_part(v, '|', 2) = s.nome) as n_nome,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 2) = s.nome and split_part(v, '|', 1) <> s.lver) as n_nome_outra_versao
   from sonda s
-  group by s.ord, s.version, s.nome
+  group by s.ord, s.version, s.lver, s.nome
 ),
 est as (
   select v.*,
          case
+           when v.n_nome_outra_versao > 0 then 'VERSION_MISMATCH'
            when v.n_ledger > 0 and v.n_nome = 0 then 'NAME_MISMATCH'
            when v.n_ledger > 0 and v.presentes = v.total then 'OK'
            when v.n_ledger > 0 then 'REGISTERED_NO_EFFECT'
@@ -4654,7 +4819,7 @@ primeiro as (select min(ord) as ord from est where status = 'MISSING'),
 mau as (
   select string_agg(version || '=' || status, ', ' order by ord) as lista
   from est
-  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH')
+  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH', 'VERSION_MISMATCH')
      or (status <> 'MISSING' and ord > (select ord from primeiro))
 ),
 veredito as (
@@ -4668,7 +4833,7 @@ veredito as (
            else 'RESUME_FROM ' || (select version from est where ord = (select ord from primeiro))
          end as texto
 )
-select ord, version as item, case when n_ledger > 0 then 'registered' else 'not registered' end as ledger,
+select ord, version as item, case when n_ledger > 0 then 'registered ' || lver else 'not registered (' || lver || ')' end as ledger,
        presentes || '/' || total || ' effects' as efeitos, status,
        coalesce('absent: ' || ausentes, '') as detalhe
 from est
@@ -4741,19 +4906,17 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 notify pgrst, 'reload schema';
 
 $s$, chr(13), '')::text as rb;
-create temp table t_nomes (version text, nome text);
-insert into t_nomes values ('20261127_101', 'add_api_maquina_foundation'), ('20261130_201', 'exclude_assistente_from_escala_periodo'), ('20261130_301', 'add_rene_catalogo'), ('20261130_401', 'add_rene_termos_busca'), ('20261130_501', 'add_rene_vendas_desempenho'), ('20261201_101', 'add_rene_checklist'), ('20261201_201', 'add_rene_operacoes'), ('20261201_301', 'add_rene_embalagens_treinamentos'), ('20261202_101', 'enable_rene_prod_provisioning');
+create temp table t_nomes (arquivo text, lver text, nome text);
+insert into t_nomes values ('20261127_101', '20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261130_201', '20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261130_301', '20261204000003', '20261130_301_add_rene_catalogo'), ('20261130_401', '20261204000004', '20261130_401_add_rene_termos_busca'), ('20261130_501', '20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261201_101', '20261204000006', '20261201_101_add_rene_checklist'), ('20261201_201', '20261204000007', '20261201_201_add_rene_operacoes'), ('20261201_301', '20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261202_101', '20261204000009', '20261202_101_enable_rene_prod_provisioning');
 create function pg_temp.rp() returns table (ord int, item text, ledger text, efeitos text, status text, detalhe text) language plpgsql as $f$
 begin return query execute (select rep from t_f); end $f$;
 create function pg_temp.st(p_v text) returns text language sql as $f$ select status from pg_temp.rp() where item = p_v $f$;
 create function pg_temp.ver() returns text language sql as $f$ select status from pg_temp.rp() where item = 'VERDICT' $f$;
-create function pg_temp.ledger(p_versoes text[]) returns void language plpgsql as $f$
+-- A representative ledger plus the registrations of the given migration files (by file prefix).
+create function pg_temp.ledger(p_arquivos text[]) returns void language plpgsql as $f$
 begin
-  if to_regclass('supabase_migrations.schema_migrations') is not null then
-    execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
-  end if;
-  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
-  insert into supabase_migrations.schema_migrations (version, name) select n.version, n.nome from t_nomes n where n.version = any (p_versoes);
+  perform pg_temp.novo_ledger();
+  insert into supabase_migrations.schema_migrations (version, name) select n.lver, n.nome from t_nomes n where n.arquivo = any (p_arquivos);
 end $f$;
 create function pg_temp.ren(p_de text, p_para text) returns void language plpgsql as $f$
 declare r record;
@@ -4762,29 +4925,72 @@ begin
     execute format('alter function %s rename to %I', r.sig, p_para);
   end loop;
 end $f$;
-create schema if not exists supabase_migrations;
+select pg_temp.novo_ledger();
+-- QA still has the pre-amendment foundation: apply the Assistente guard (copied from 20261127_101) inside this
+-- rolled-back transaction so the recovery report sees a fully deployed Production-like state.
+-- A machine identity can never hold a permission flag, now or later. The check
+-- constraint above names today's columns; this trigger inspects the row itself and
+-- refuses ANY boolean-like column named pode_* that is not false. So a permission
+-- column added by another migration, before or after this one is installed (e.g.
+-- pode_corrigir_imagens_produto from 20261201_002), is covered without editing this
+-- migration, and it works whether or not that column exists when this runs.
+create or replace function public.api_assistente_sem_permissoes()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_flag text;
+begin
+  if new.cargo = 'Assistente' then
+    select e.key into v_flag
+    from jsonb_each(to_jsonb(new)) e
+    where e.key like 'pode\_%' and e.value <> 'false'::jsonb
+    order by e.key
+    limit 1;
+    if v_flag is not null then
+      raise exception using errcode = '23514', message = format('ASSISTENTE_SEM_PERMISSAO: %s', v_flag);
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.api_assistente_sem_permissoes() from public, anon, authenticated, service_role;
+
+create or replace trigger trg_assistente_sem_permissoes
+  before insert or update on public.funcionarios
+  for each row execute function public.api_assistente_sem_permissoes();
+
 do $t$
 declare
-  c_todas constant text[] := array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'];
+  c_todas constant text[] := array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'];
   v_1_8 text[] := c_todas[1:8];
   v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
 begin
   assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
   assert position('PRODUCAO_ESTAGIO_INICIAL' in v_def) > 0, 'F0 deployed function is not the Production-enabled one';
-  assert to_regclass('supabase_migrations.schema_migrations') is null, 'F0 a ledger already exists on QA';
+  assert to_regclass('supabase_migrations.schema_migrations') is not null and (select count(*) from supabase_migrations.schema_migrations) = 12, 'F0 representative ledger';
 
-  -- F1: ledger absent (checked before any ledger is created): fails closed, effects all present.
+  -- F1: ledger absent: fails closed, effects all present.
+  execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
   assert pg_temp.ver() like 'ABORT: the migration ledger%', 'F1 ledger absent not aborted: ' || pg_temp.ver();
   assert (select count(*) from pg_temp.rp() where efeitos like '%/%' and split_part(split_part(efeitos, ' ', 1), '/', 1) = split_part(split_part(efeitos, ' ', 1), '/', 2) and ord < 99) = 9, 'F1 effects not all present on a fully deployed QA';
 
-  -- F2: ledger present but empty, all effects present: only registration is missing.
+  -- F2: ledger present (representative, none of the nine), all effects present: only registration is missing.
   perform pg_temp.ledger(array[]::text[]);
   assert pg_temp.ver() like 'REGISTER_ONLY 20261127_101, 20261130_201, 20261130_301, 20261130_401, 20261130_501, 20261201_101, 20261201_201, 20261201_301, 20261202_101:%', 'F2 ' || pg_temp.ver();
+  assert (select ledger from pg_temp.rp() where item = '20261127_101') = 'not registered (20261204000001)', 'F2 ledger column: ' || (select ledger from pg_temp.rp() where item = '20261127_101');
 
-  -- F3: fully deployed and registered.
+  -- F3: fully deployed and registered under the fixed 14-digit versions.
   perform pg_temp.ledger(c_todas);
   assert pg_temp.ver() = 'ALL_APPLIED', 'F3 ' || pg_temp.ver();
   assert (select count(*) from pg_temp.rp() where status = 'OK') = 9, 'F3 statuses';
+  assert (select ledger from pg_temp.rp() where item = '20261127_101') = 'registered 20261204000001', 'F3 ledger column';
+
+  -- F3b: another Portal release registered later does not disturb the report.
+  insert into supabase_migrations.schema_migrations (version, name) values ('20261205000001', 'another_release');
+  assert pg_temp.ver() = 'ALL_APPLIED', 'F3b unrelated later row changed the verdict: ' || pg_temp.ver();
 
   -- F4: effects complete for 20261202_101, but its ledger row is missing (committed, registration lost).
   perform pg_temp.ledger(v_1_8);
@@ -4794,10 +5000,13 @@ begin
   perform pg_temp.ledger(array(select v from unnest(c_todas) v where v <> '20261130_401'));
   assert pg_temp.ver() like 'REGISTER_ONLY 20261130_401:%', 'F5 ' || pg_temp.ver();
 
-  -- F6: registered under the wrong name.
+  -- F6: registered under the wrong name; F6b: the right name under another version.
   perform pg_temp.ledger(c_todas);
-  update supabase_migrations.schema_migrations set name = 'something_else' where version = '20261130_301';
+  update supabase_migrations.schema_migrations set name = 'something_else' where version = (select lver from t_nomes where arquivo = '20261130_301');
   assert pg_temp.st('20261130_301') = 'NAME_MISMATCH' and pg_temp.ver() like 'ABORT: unexpected state (20261130_301=NAME_MISMATCH)%', 'F6 ' || pg_temp.ver();
+  perform pg_temp.ledger(c_todas);
+  update supabase_migrations.schema_migrations set version = '20261204555555' where version = (select lver from t_nomes where arquivo = '20261130_301');
+  assert pg_temp.st('20261130_301') = 'VERSION_MISMATCH' and pg_temp.ver() like 'ABORT: unexpected state (20261130_301=VERSION_MISMATCH)%', 'F6b ' || pg_temp.ver();
 
   -- F7: 20261202_101 not applied (the rollback restores the old function), ledger 1 to 8: resume point.
   execute (select rb from t_f);
@@ -4829,9 +5038,19 @@ begin
   perform pg_temp.ren('rene_embalagens_hold', 'rene_embalagens');
   assert pg_temp.st('20261201_301') = 'PARTIAL' and pg_temp.ver() like 'ABORT: unexpected state (%20261201_301=PARTIAL%', 'F11 ' || pg_temp.ver();
 
-  -- F12: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
-  assert (select count(*) from public.api_credenciais) = 3, 'F12 credentials changed';
-  raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states';
+  -- F12: the foundation's Assistente permission guard is an effect of 20261127_101: hide it. Not registered: PARTIAL.
+  -- Registered: REGISTERED_NO_EFFECT. Both abort.
+  perform pg_temp.ren('rene_embalagens_hold', 'rene_embalagens');
+  alter function public.api_assistente_sem_permissoes() rename to api_assistente_sem_permissoes_hold;
+  perform pg_temp.ledger(array[]::text[]);
+  assert pg_temp.st('20261127_101') = 'PARTIAL' and pg_temp.ver() like 'ABORT: unexpected state (%20261127_101=PARTIAL%', 'F12 ' || pg_temp.ver();
+  perform pg_temp.ledger(c_todas);
+  assert pg_temp.st('20261127_101') = 'REGISTERED_NO_EFFECT' and pg_temp.ver() like 'ABORT: unexpected state (%20261127_101=REGISTERED_NO_EFFECT%', 'F12b ' || pg_temp.ver();
+  alter function public.api_assistente_sem_permissoes_hold() rename to api_assistente_sem_permissoes;
+
+  -- F13: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
+  assert (select count(*) from public.api_credenciais) = 3, 'F13 credentials changed';
+  raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states on a 14-digit ledger';
 end $t$;
 rollback;
 
@@ -4860,6 +5079,9 @@ select 'PROD_REHEARSALS' as suite,
 -- credentials, all revoked; audit 98, failure counters 6, rate-limit windows 9).
 -- Schema fingerprint rebaselined 2026-12-02 after 20261202_101 (Production provisioning;
 -- previous fingerprint 58ffbe27b320d4a702fb7181d1d6207d; same 314 objects).
+-- Rebaselined 2026-12-03 after the amended 20261127_101 (Assistente permission guard: +1 function, api_assistente_sem_permissoes,
+-- and its trigger on funcionarios): 315 objects, fingerprint 61d7a38d7c0650944fda0857c8143267. This is the state of QA AFTER
+-- qa_reconcile_20261127_101.sql has been applied; before that (314 objects, f46aec81574ad47f15a2751606070cf4) this check reports FAIL.
 -- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
@@ -4904,7 +5126,7 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '314'), ('schema fingerprint', 'f46aec81574ad47f15a2751606070cf4'),
+    ('schema objects', '315'), ('schema fingerprint', '61d7a38d7c0650944fda0857c8143267'),
     ('rene_* endpoints', '19'), ('active catalogued endpoints', '19'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),

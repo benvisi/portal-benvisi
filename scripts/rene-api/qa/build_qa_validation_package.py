@@ -1,6 +1,7 @@
 """Build the one-paste QA validation package.
 
 Concatenates, in this order, into scripts/rene-api/qa/qa_validation_package.sql:
+  0. a precondition: qa_reconcile_20261127_101.sql must already have been applied to QA (the amended foundation)
   1. rene_api_qa_runner.sql      the 16 transactional steps (9 suites + 7 rollback rehearsals)
   2. prod_rehearsals.sql         the Production-path rehearsal (activation, rollback, ledger, phasing)
   3. final_post_check.sql        the read-only post-check (its result grid is the LAST result)
@@ -23,6 +24,16 @@ RAIZ = Path(__file__).resolve().parents[3]
 QA = RAIZ / "scripts/rene-api/qa"
 SAIDA = QA / "qa_validation_package.sql"
 PARTES = ["rene_api_qa_runner.sql", "prod_rehearsals.sql", "final_post_check.sql"]
+PRECONDICAO = """-- ##### PRECONDITION #####
+-- The amended 20261127_101 added the Assistente permission guard. A QA database installed before the amendment needs
+-- qa_reconcile_20261127_101.sql applied once (a persistent QA change, approved separately). Read-only check:
+do $$
+begin
+  assert to_regprocedure('public.api_assistente_sem_permissoes()') is not null
+     and exists (select 1 from pg_trigger where tgname = 'trg_assistente_sem_permissoes' and not tgisinternal),
+     'PRECONDITION FAILED: apply scripts/rene-api/qa/qa_reconcile_20261127_101.sql to QA first';
+end $$;
+"""
 
 
 def construir() -> str:
@@ -36,7 +47,7 @@ def construir() -> str:
            "-- Success: no error (every part asserts loudly, so a silent run means PASS) and every row of the LAST grid is PASS.\n"
            "-- Intermediate grids (runner PASS row, PROD_REHEARSALS row) may not be shown by the editor; do not rely on them.\n"
            "-- Paste the file as-is. Carriage returns from a CRLF clipboard are neutralised; an edited file is not supported.\n\n")
-    corpo = []
+    corpo = [PRECONDICAO]
     for nome in PARTES:
         texto = (QA / nome).read_bytes().decode("utf-8").replace("\r\n", "\n").rstrip() + "\n"
         corpo.append(f"-- ##### PART: {nome} #####\n{texto}")

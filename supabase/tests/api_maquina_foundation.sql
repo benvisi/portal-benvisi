@@ -166,6 +166,33 @@ begin
   assert not exists (select 1 from public.list_active_employees() where funcionario_id = v_obs), 'B6 Observador in login selector';
   assert (select count(*) from public.list_observadores()) = v_obs_antes + 1, 'B6 Observador selector changed';
 
+  -- B6b. Permission flags. René can hold none of them: not the columns that exist today, not a
+  -- column added by a later migration (pode_corrigir_imagens_produto arrives with 20261201_002,
+  -- which is absent in QA and present in Production), not on insert. Human employees are unaffected.
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_termos_busca = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_termos_busca', 'B6b René got termos permission';
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_gerenciar_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_gerenciar_imagens_produto', 'B6b René got imagens permission';
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'funcionarios' and column_name = 'pode_corrigir_imagens_produto') then
+    alter table public.funcionarios add column pode_corrigir_imagens_produto boolean not null default false;
+  end if;
+  assert pg_temp.erro_de(format('update public.funcionarios set pode_corrigir_imagens_produto = true where id = %L', v_rene))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', 'B6b René got the correction permission';
+  assert pg_temp.erro_de('insert into public.funcionarios (nome, apelido, token_pin, cargo, pode_corrigir_imagens_produto) values (''QA Ficticio Assistente 2'', ''QA Ficticio Assistente 2'', ''NAOPIN'', ''Assistente'', true)')
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', 'B6b a new Assistente was created with a permission';
+  assert (select not pode_gerenciar_termos_busca and not pode_gerenciar_imagens_produto and not pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_rene), 'B6b René flags changed';
+  update public.funcionarios
+     set pode_gerenciar_termos_busca = true, pode_gerenciar_imagens_produto = true, pode_corrigir_imagens_produto = true
+   where id = v_vend;
+  assert (select pode_gerenciar_termos_busca and pode_gerenciar_imagens_produto and pode_corrigir_imagens_produto
+          from public.funcionarios where id = v_vend), 'B6b a human employee cannot hold permissions';
+  update public.funcionarios set pode_corrigir_imagens_produto = false where id = v_vend;
+  assert (select count(*) from public.funcionarios where cargo = 'Assistente'
+            and (pode_gerenciar_termos_busca or pode_gerenciar_imagens_produto or pode_corrigir_imagens_produto)) = 0,
+         'B6b an Assistente holds a permission';
+
   select session_token into v_sess from public.verify_pin(v_vend, '1234') where success;
   assert v_sess is not null, 'B6 Vendedor login failed';
   assert (select cargo from public.get_valid_employee_session_context(v_sess)) = 'Vendedor', 'B6 Vendedor session context';

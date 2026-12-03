@@ -1,3 +1,4 @@
+-- GENERATED from prod_04_postcheck.tpl and ledger_versions.json by build_prod_checks.py. Do not edit by hand.
 -- René API, Production: read-only POST-CHECK / audit review. Writes nothing.
 -- Paste into the PRODUCTION SQL editor after activation (P7), after rotation (P8),
 -- after the acceptance run (P9) and for the day-1 and day-7 reviews (P10).
@@ -10,8 +11,14 @@ select * from (
           and (select count(*) from public.api_escopos) = 11 then 'PASS' else 'FAIL' end, ''
   union all select 21, 'INFO: endpoints deliberately disabled (phased rollout)', 'INFO',
     coalesce((select string_agg(codigo, ', ' order by codigo) from public.api_endpoints where not ativo), 'none')
-  union all select 22, 'migration ledger has all nine René versions',
-    case when (select count(*) from supabase_migrations.schema_migrations where version = any(array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'])) = 9 then 'PASS' else 'FAIL' end, ''
+  union all select 22, 'migration ledger holds all nine René registrations (fixed version AND name) and exactly 9 more rows than the baseline',
+    case when (select count(*) from supabase_migrations.schema_migrations l join (values ('20261204000001', '20261127_101_add_api_maquina_foundation'), ('20261204000002', '20261130_201_exclude_assistente_from_escala_periodo'), ('20261204000003', '20261130_301_add_rene_catalogo'), ('20261204000004', '20261130_401_add_rene_termos_busca'), ('20261204000005', '20261130_501_add_rene_vendas_desempenho'), ('20261204000006', '20261201_101_add_rene_checklist'), ('20261204000007', '20261201_201_add_rene_operacoes'), ('20261204000008', '20261201_301_add_rene_embalagens_treinamentos'), ('20261204000009', '20261202_101_enable_rene_prod_provisioning')) m(v, n) on l.version = m.v and l.name = m.n) = 9
+          and (select count(*) from supabase_migrations.schema_migrations) = 106 then 'PASS' else 'FAIL' end,
+    (select count(*)::text from supabase_migrations.schema_migrations) || ' rows'
+  union all select 23, 'Assistente permission guard installed and no Assistente holds a pode_* flag',
+    case when exists (select 1 from pg_trigger where tgname = 'trg_assistente_sem_permissoes' and tgrelid = 'public.funcionarios'::regclass and not tgisinternal)
+          and not exists (select 1 from public.funcionarios f, jsonb_each(to_jsonb(f)) e
+                          where f.cargo = 'Assistente' and e.key like 'pode\_%' and e.value <> 'false'::jsonb) then 'PASS' else 'FAIL' end, ''
   union all select 3, 'René active, exactly one Assistente',
     case when (select count(*) from public.funcionarios where cargo = 'Assistente' and apelido = 'René' and is_active) = 1
           and (select count(*) from public.funcionarios where cargo = 'Assistente') = 1 then 'PASS' else 'FAIL' end, ''
