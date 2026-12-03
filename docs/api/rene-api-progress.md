@@ -143,31 +143,31 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 - **Changed after the dry run passed:** `dataset_cleanup.sql` now deletes René suggestions only from the session window (on or after the dataset apply time), and the dry run plants decoy rows (`dataset_dryrun_decoys.sql`). **The dry run must be re-run** (runbook B1).
 - QA facts on 2026-12-01: no QA inventory sync active or scheduled; the local sync `.env` targets Production; QA has **no search-term moderator** (runbook B4 grants one temporarily and B10 reverts it); Sunday store hours 14:00–21:00 (run Stage B Monday to Saturday).
 
-## Production readiness (2026-12-02, after the QA closeout)
+## Production readiness (updated 2026-12-02, after the QA closeout)
 
-QA acceptance is complete. `final_post_check.sql` was re-baselined to the post-E2E state and passes 27/27 on QA.
+QA acceptance is complete. `final_post_check.sql` was re-baselined and passes 27/27 on QA.
 
-**Mandatory Production release gates (all must be true):**
-1. Privacy and data-handling approval for sending Production data to René's external service.
-2. Secret persistence on René's host confirmed (the secure variable must survive refreshes and restarts, or a supported restore must exist). René fails closed while it is missing.
-3. Your own review and merge of the code through the normal flow, and a Production backup or restore point.
-4. `api_config.ambiente = 'prod'` set deliberately as the last step. First credential status-only and short-lived.
+**Mandatory Production release gates:**
+1. Privacy and data-handling approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. Open items need your decisions and provider answers.
+2. Production enablement implemented and reviewed. The QA tooling is QA-only by design: a migration allowing `ambiente = 'prod'` credentials (today `PROVISIONAMENTO_SOMENTE_QA`), `rene_prod_` support in `gerar_credencial.py` and `smoke_rene.py`, and a Production `api_config` setup script. Not started.
+3. Your review and merge of the code through the normal flow, and a Production backup or restore point.
+4. `rene-api.md` §6 prerequisites still hold: Card #48 in Production, logging re-verified for the custom header, a named credential custodian. `api_config.ambiente = 'prod'` is set last, and the first credential is status-only and short-lived.
 
-**Accepted risks (decided, not blockers):**
-- All of the owner's bots share one OS user on René's host, so file permissions give no inter-bot isolation (accepted 2026-12-01).
-- QA only: fictional interactive accounts use PIN `0000` (Blueprint §4.4), and QA Admin was reset to it. It must never be used in Production.
+**Accepted risks (decided; not blockers):**
+- All of the owner's bots share one OS user on René's host (accepted 2026-12-01).
+- René's secure credential may not persist across host refreshes (seen once). Accepted 2026-12-02: René fails closed with no retry loops, and the owner restores or rotates the credential through masked secret input (`docs/api/rene-producao-runbook.md` §3). Permanent fix awaits provider confirmation, and we do not wait for it.
+- QA only: fictional interactive accounts use PIN `0000` (Blueprint §4.4). Never in Production.
 
 **Housekeeping (no release impact):**
-- Delete `RENE_API_KEY` from René's app secret settings (René cannot delete it himself; the key is revoked).
-- Delete the local `qa-b.env` on the Portal operator's PC.
+- Done: both local QA credential files were deleted and verified absent.
+- Pending the provider: removal of the revoked QA key from René's secret store (René cannot locate the interface). Harmless, since the key is revoked.
 - `docs/api/rene-setup-qa-ptbr.md` holds the owner's own edit (the public QA publishable key) and is deliberately uncommitted.
 
 **Optional future refinements (not implemented, not required):**
 1. `catalogo_produto` returns the same sold-out signal as `catalogo_codigo_barra` (Q6).
 2. `vendas_comparativo` flags periods with no data (Q9).
 3. `checklist_conformidade` exposes an explicit open or unvalidated status (Q13).
-4. `catalogo_buscar` hints why an approved term returns nothing, for example a sold-out reference (Q34).
-5. Q28's wording is superseded by Q35.
+4. `catalogo_buscar` hints why an approved term returns nothing (Q34).
 
 Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
 
