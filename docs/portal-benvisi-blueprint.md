@@ -272,6 +272,14 @@ Portal Benvisi is **not yet** declared operational production. The current Supab
 - the current environment may continue to be used for product demos and controlled exploration after a merge;
 - transactional test/demo data will be cleaned in a deliberate pre-production cleanup pass before real operational launch — no cleanup tooling exists or is scoped yet, and none should be built speculatively ahead of that decision.
 
+### Standing QA convention: PIN `0000` (decided 2026-12-02)
+
+In the **QA Supabase project only** (`fupdeihsucacsprunljk`), fictional accounts meant for interactive login use PIN `0000`, unless a specific test requires otherwise.
+
+- It never applies to Production accounts, accounts deliberately blocked from logging in, machine identities (such as the René `Assistente` employee), or security-test credentials.
+- It is a QA-only convenience for fictional data. It must never be copied into Production, real-employee data, or any shared credential.
+- PINs are still never logged or documented per account, apart from this convention.
+
 ---
 
 # 5. Security and Trust Model
@@ -2722,7 +2730,7 @@ Validated: `npm run typecheck`, `npm run lint`, and `npm run build` all pass cle
 - a maintained `feriados` (holiday) dataset + Admin holiday-management UI;
 - PIN security / Minha Conta roadmap (see Future — Minha Conta / Alterar PIN);
 - real Admin account converted/renamed **in place** during rollout prep, not duplicated (see Future — Rollout Preparation & Access Architecture);
-- Observador / non-employee read-only access as a separate principal + capability model (same section);
+- ~~Observador / non-employee read-only access as a separate principal + capability model (same section)~~ — **DONE, Card #48** (released 2026-11-30; implemented as `funcionarios` rows with a non-operational cargo, not a separate principal — see Card #48 below and ADR-025);
 - rollout-time cleanup of real-employee pre-launch test history (same section);
 - optional future annual Terms reaffirmation on top of the existing version-driven model (same section);
 - "Celebrações de hoje" (birthdays / work anniversaries) — deferred, needs a new RPC (see 4C.2 Known Gaps);
@@ -3060,7 +3068,7 @@ Do not implement this without a dedicated milestone; do not modify `verify_pin` 
 
 - **Terms stay version-driven; optional annual reaffirmation later.** The current model (`termos_aceite` unique on `(id_funcionario, versao_termo)`; `check_termo_acceptance` is existence-by-version; bumping the `TERMS_VERSION` constant re-prompts everyone and keeps prior acceptances as history) is sufficient and is the accepted approach. A later refinement *may* add a server-side source of truth for the current version (e.g. a `termos_versoes` table with an effective date) and/or an age-based reaffirmation rule (re-prompt when the latest acceptance is older than ~12 months). Not needed for rollout.
 - **Real Admin account — convert in place, do not duplicate. — EXECUTED (2026-08-27).** The existing `Administrador` fixture row (UUID `9e317cb7-1c61-4a29-be95-db110219e49f`, referenced by preserved data — `escala_publicacoes.publicado_por` for the September publication, `checklist_config.atualizado_por`, and other non-cascading references) was updated in place via the Supabase MCP data-update workflow: `nome` `Admin Teste` → `Joshua Neman`, `apelido` `joshua` → `Josh`, `email` `joshua@benvisi.com.br` (incorrect / non-existent) → `josh@benvisi.com.br`. Unchanged: the UUID, `token_pin` (`1234` — still the provisional plaintext PIN; hashing/rotation remains the Minha Conta / Alterar PIN milestone), `cargo = 'Administrador'`, `is_active = true`, and all historical references/activity. No second Administrador row was created; no history was cleared. `list_active_employees` and `verify_pin` were verified to return the new identity. **A browser session that was already logged in keeps the old cached name until logout + login** (the client caches `nome`/`apelido` in `sessionStorage` at login; the session row itself stores no name, and RPC-sourced display names — Escala, Lista da Vez, Contagem cards — already read live and update immediately). A real strong PIN is still owed and belongs to that dedicated PIN milestone, not this data fix.
-- **Observador / non-employee access — separate principal, not `funcionarios`.** Read-only non-employee accounts must be modelled as their own principal + explicit read-only capability allow-list (a parallel session-context function), never as a `funcionarios` row and never via `cargo = 'Administrador'`. Because every employee-facing surface (login picker, Escala, Lista da Vez, Atendimento) filters on `funcionarios`, a non-`funcionarios` principal is excluded from all of them by construction, and admin RPCs fail closed for it. Do not widen the `funcionarios.cargo` CHECK to add an observer role.
+- **Observador / non-employee access — SUPERSEDED, delivered by Card #48 (2026-11-30).** The earlier rule here ("separate principal, never a `funcionarios` row, do not widen the `funcionarios.cargo` CHECK") was replaced before implementation by the approved design in ADR-025: Observador accounts are `funcionarios` rows with `cargo = 'Observador'`, reusing the existing PIN/session model, made non-operational by server-side guards and explicit exclusions. Reason: about 20 tables (notably `estoque_termos_busca.sugerido_por`) hold hard foreign keys to `funcionarios`, and the whole session/authorization model keys off that table, so a parallel principal would have required duplicating it. Still true from the old rule: never via `cargo = 'Administrador'`. See "Card #48 — Observador Read-Only Role" below.
 - **Login UX — picker + PIN stays primary.** Keep the employee picker + PIN as the main path. A type-to-filter/search affordance on the picker and a separate, unlisted access path for non-employee principals *may* be added later; email + PIN is only worth revisiting if real employee emails are collected and the roster outgrows a scannable list. Tie any change to the Minha Conta / Alterar PIN + PIN-hashing milestone above.
 - **Real-employee test-history cleanup happens at rollout preparation, not now.** Several real/named employees carry small amounts of pre-launch test activity (`termos_aceite`, `sessoes_funcionario`, `turno_presenca`, `lista_vez_fila`, one `atendimentos` row). A single ordered `DELETE` transaction restores a clean first-login experience while preserving all `funcionarios` rows and the provisional September Escala (`escala_publicacoes` / `escala_entradas`). This is deferred to the rollout window and must not be executed as part of Escala closeout.
 
@@ -3205,6 +3213,22 @@ A failed price read/validate aborts the whole run (`markErro`) before either del
 - Device validation: Production iPhone smoke test passed; staff confirmed successful scanning on Android. This closes the physical-device gap listed above.
 - 2026-12-02 health check: 24 successful recorded executions since installation; 3,661/3,661 positive-stock SKUs covered; zero missing prices; zero pending barcode retries; Windows Task Scheduler last result 0.
 - Open observation: one 11:55 audit record is absent; cause unconfirmed. Intermittent JWT failures are tracked separately in Trello #71.
+
+### Card #48 — Observador Read-Only Role
+
+**Status: COMPLETE — released to Production 2026-11-30.** PR #33 merged into `main` (merge commit `9ac89c5`); Vercel deployment READY; all seven production database verification checks and all five product-owner production smoke tests passed; Trello Card #48 Done. Architecture decision: ADR-025.
+
+**What it is.** Two non-employee, read-only Portal users — Benjamin and Daniel — with `cargo = 'Observador'`. They can read everything a normal session can read and have exactly one business write.
+
+- **Identity and login.** Real, active `funcionarios` rows (first name only as `nome`/`apelido`; no email, Escala sheet name, Linx seller code, Gestão membership or moderation permission). They log in on a separate `/observador` route through `list_observadores()`, reusing `verify_pin` / `issue_employee_session` / `get_valid_employee_session_context` unchanged. They are excluded from the employee picker (`list_active_employees`). Signing out returns to `/observador`. PINs were supplied at execution time and are never committed or documented; the migration aborts if a PIN placeholder was not replaced.
+- **Server-side restrictions.** A single helper, `assert_not_observador(cargo)` (internal, not granted), raises `OBSERVADOR_SOMENTE_LEITURA` and is called right after the session check in the 20 write RPCs that had no cargo check excluding Observador: `iniciar_atendimento`, `cancelar_atendimento_provisorio`, `iniciar_fechamento_atendimento`, `concluir_atendimento`, `concluir_atendimento_pendente`, `voltar_ao_atendimento`, `concluir_checklist_avulso`, `entrar_lista_da_vez`, `sair_lista_da_vez`, `registrar_turno_presenca`, `get_or_start_contagem_ativa`, `salvar_progresso_contagem`, `finalizar_contagem`, `cancelar_contagem_ativa`, `limpeza_concluir_atribuicao`, `estoque_organizacao_atualizar_progresso`, `abrir_treinamento`, `avancar_treinamento`, `responder_cenario_treinamento`, `concluir_treinamento`. RPCs already gated by an inclusion check (`cargo in ('Gerente','Administrador')`, `cargo = 'Administrador'`, the moderation/image capability flags) exclude Observador by construction and were left untouched — so Observador also cannot read the Gerente/Administrador-only reports (Relatório de vendas, Limpeza/Organização gerencial). The frontend hides write affordances, but authorization is server-side only.
+- **Permitted exceptions.** `sugerir_termo_busca` (search-term suggestions go to the existing pending moderation queue, attributed via `sugerido_por`); `accept_termo` (Terms acceptance, part of the normal login flow); and creating/revoking their own `sessoes_funcionario` rows (login/logout).
+- **Operational exclusions.** No `escala_nome_planilha`, so the Escala import can never match them and they never receive Escala entries, Limpeza assignments or Organização Semanal assignments (all derived from Escala); `limpeza_concluir_atribuicao` and `estoque_organizacao_atualizar_progresso` also carry the guard as a second layer. `get_escala_periodo` explicitly excludes `cargo = 'Observador'` (`20261130_101`) so they are not listed as "A confirmar" on the store-wide Escala; they can still consult it.
+- **Migrations.** `20261127_001_add_observador_role.sql` (cargo, guard, accounts, selectors, guarded RPCs) and `20261130_101_exclude_observador_from_escala_periodo.sql` (must sort after `20261130_001`, which also redefines `get_escala_periodo`). Do not rerun either on Production.
+- **Rollback and its limitations** (`supabase/rollback/20261127_001_observador_ROLLBACK_GUIDE.md`):
+  - *Scenario B — deactivation* (non-destructive: `is_active = false`, open sessions revoked immediately, history kept) is the expected path once either account has dependent records, and was rehearsed end to end in QA inside a rolled-back transaction.
+  - *Scenario A — full rollback* is only possible while neither account has `termos_aceite`, `estoque_termos_busca` or `turno_presenca` rows. Otherwise it fails safely on foreign keys with no partial changes. Its function-restoring sections have **not been executed** in any environment; they are verified by hash against the Production snapshot only, and must be regenerated first if any later migration changes one of the restored RPCs.
+  - QA is not a valid target for an exact Scenario A rehearsal, because it also carries the unreleased René API foundation (cargo `Assistente`).
 
 ## 16.3 Planned Operational Modules
 
@@ -3448,6 +3472,33 @@ Consulta de Estoque displays the Linx R3 full/list price (`PRODUTOS_PRECO_COR.PR
 R3 ("PRECO CHEIO OFICIAL R3") is the Benvisi store standard/list-price table, validated against `TABELAS_PRECO`/`TABELAS_PRECO_FILIAL` and historical `LOJA_VENDA` usage for the Manaus store. It is treated as an explicit business configuration constant in the sync, never a literal scattered through the codebase — a future move to a different table (R5/R6/R8) is a config change, not a rewrite.
 
 Price varies by colour, never by size: the canonical grain is `produto + cor_codigo`, stored in a separate current-state table (`estoque_precos_atual`) rather than denormalized onto every `estoque_atual` size row. A missing price is never invented — it renders as `—` and does not hide the underlying stock row.
+
+## ADR-025 — Non-Employee Read-Only Users Are Non-Operational `funcionarios` Rows
+
+**Status:** APPROVED — implemented and released in Card #48 (2026-11-30). Supersedes the "separate principal, not `funcionarios`" note under Future — Rollout Preparation & Access Architecture.
+
+Read-only non-employee users (Observador) are `funcionarios` rows with their own cargo, authenticated by the existing PIN/session model, rather than a parallel principal with its own session context. Attributable actions (search-term suggestions, Terms acceptance) need real `funcionarios` foreign keys, and duplicating the session/authorization model would have been riskier than constraining one more cargo.
+
+The cargo is made safe server-side, never by the UI:
+
+- writes are denied by one central guard called from every write RPC that is not already restricted by an inclusion cargo check; inclusion-gated RPCs exclude the cargo by construction;
+- permitted writes are an explicit, short list (search-term suggestions, Terms acceptance, own session);
+- the accounts are kept out of every operational surface by data shape (no Escala sheet name, so no Escala/Limpeza/Organização derivation) and by explicit predicates where a surface enumerates all active `funcionarios` (`list_active_employees`, `get_escala_periodo`);
+- access is never granted through `cargo = 'Administrador'`.
+
+Any new RPC that writes application state must call the guard (or use an inclusion cargo check), and any new query that enumerates active `funcionarios` for employee-facing lists must exclude non-operational cargos.
+
+## ADR-026 — René API Business Rules for the Machine Client
+
+**Status:** APPROVED 2026-12-01 — implemented on branch `feature/rene-api` and applied to QA only. **The database QA implementation phase closed on 2026-12-01:** the consolidated QA runner passed 15/15 steps, including per-slice and full-chain rollback to the exact pre-René Production state; the integrity post-check passed 27/27; and the end-to-end dataset dry run passed. Next: René's first end-to-end QA integration (`docs/api/rene-e2e-integracao.md`). Production release remains gated on privacy and data-handling approval. Full contract: `docs/api/rene-api.md`; machine-readable summary: `docs/api/rene-api-contract.json`.
+
+René, the external AI management assistant, reads Portal Benvisi through dedicated `rene_*` RPCs as a non-operational `funcionarios` row with cargo `Assistente` (ADR-025 pattern, credential-based instead of PIN-based). Its only business write is a moderated search-term suggestion. The product owner confirmed these business rules:
+
+- **D2.1, search-term suggestions: known catalog references only, stock not required.** René may suggest a term for any reference known to the catalog, even when it is out of stock: present in `estoque_atual` (in stock) **or** in `estoque_barcodes` (the Linx barcode catalog, which keeps sold-out references; `estoque_atual` drops a reference entirely when it sells out). Unknown references are rejected (`PRODUTO_NAO_ENCONTRADO`); search-term history alone does not make a reference known. The employee path (`sugerir_termo_busca`) keeps having no catalog check; the guard exists because a machine client can invent references.
+- **D3.1, conversion over a period:** the approved Card #36 "today" conversion definition, applied unchanged to any window, counting every employee with concluded atendimentos in it (not only today's active Vendedor roster).
+- **D5.1, Escala days off:** `ferias` and `folga` are exposed to René as scheduling categories. No reason for an absence is recorded today; if one ever is, it must stay excluded from the API.
+- **D5.2, "operational controls":** a cross-module health overview (`rene_operacoes_controles`), not a new control mechanism.
+- **D6.1, training on older module versions:** each employee's latest attempt per module, flagged `versao_atual = false` when it was taken on an older published version.
 
 ---
 

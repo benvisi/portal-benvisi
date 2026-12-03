@@ -1,0 +1,24 @@
+{
+  "_comment": "SINGLE SOURCE OF TRUTH for how the nine Rene migrations are registered in Production's supabase_migrations.schema_migrations. Read by the runner, preflight, postcheck and recovery report builders, the QA rehearsals and the offline tests; the runbook table is checked against it. Edit ONLY this file, then rebuild (see the runbook, section 'If the baseline changed').",
+  "convention": "version = 14-digit timestamp strictly greater than the latest Production version, in application order; name = migration file name without .sql (as 20261201_001..004 were registered on 2026-12-03). Versions are fixed here and are never reassigned at execution time.",
+  "baseline": {
+    "read_on": "2026-12-03",
+    "read_from": "Production, read-only (execute_sql on supabase_migrations.schema_migrations)",
+    "rows": 98,
+    "max_version": "20261203000005",
+    "digest_md5": "72f3d9b322a6ac2ad072e4e11625fcaf",
+    "digest_definition": "md5(string_agg(version || '|' || coalesce(name, ''), ';' order by version collate \"C\"))"
+  },
+  "migrations": [
+    {"file": "20261127_101", "ledger_version": "20261204000001"},
+    {"file": "20261130_201", "ledger_version": "20261204000002"},
+    {"file": "20261130_301", "ledger_version": "20261204000003"},
+    {"file": "20261130_401", "ledger_version": "20261204000004"},
+    {"file": "20261130_501", "ledger_version": "20261204000005"},
+    {"file": "20261201_101", "ledger_version": "20261204000006"},
+    {"file": "20261201_201", "ledger_version": "20261204000007"},
+    {"file": "20261201_301", "ledger_version": "20261204000008"},
+    {"file": "20261202_101", "ledger_version": "20261204000009"},
+    {"file": "20261203_101", "ledger_version": "20261204000010"}
+  ]
+}

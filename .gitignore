@@ -39,3 +39,6 @@ dist-ssr
 
 # Local scratch / provisional source material (e.g. Escala workbook)
 tmp/
+# Python bytecode
+__pycache__/
+*.py[cod]
