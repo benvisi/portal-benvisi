@@ -1,7 +1,13 @@
 # Production deployment package: product-image migrations 20261201_001..004
 
 Prepared 2026-12-02 for application on 2026-12-03 by an authorized operator.
-Nothing here has been applied to Production or QA. Everything in this folder was
+
+**Status: applied to Production on 2026-12-03.** Migration history versions
+`20261203000001`..`20261203000004` are registered; V0..V4 passed (independently verified
+after application); candidate/approval/publication counts and both fingerprints are
+unchanged; automatic approval is disabled with cap 0; no correction permission is granted;
+no locks remain. The rest of this document is kept as the runbook and rollback reference.
+Nothing was applied to QA. Everything in this folder was
 exercised on isolated in-memory PostgreSQL (`supabase/tests/harness`,
 `node validate-rollback.mjs`, 15 checks).
 
@@ -25,8 +31,11 @@ Each migration is a single transaction (`begin;` … `commit;`). Run each file
 committed: nothing from that file persists. In that case stop, do not register the
 migration, and report the exact error. The migrations only add objects and replace
 functions (`create or replace`, one `drop function` + recreate of
-`get_candidatos_imagem_pendentes`, one constraint replacement); they never touch rows,
-except the single `insert` of the disabled configuration row.
+`get_candidatos_imagem_pendentes`, one constraint replacement); they write only two things:
+the single `insert` of the disabled configuration row (001), and one backfill `update` in
+002 that sets `exige_aprovacao_humana = true` on pending candidates whose colour already had
+an earlier candidate (it matched 0 of the 4 pending candidates in Production when checked
+on 2026-12-03; V0/V4 fingerprints do not cover that column).
 
 ## Application order and history mapping
 
