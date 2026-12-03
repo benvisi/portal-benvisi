@@ -11,8 +11,11 @@ re-pasting it can never re-apply the migrations. It also refuses to start unless
 the ledger (supabase_migrations.schema_migrations) exists and already holds
 versions in the project's manual convention (YYYYMMDD_NNN, version + name only,
 as backfilled in 2026-08), so history is never written in a format that differs
-from the existing one. Each version is recorded right after ITS OWN migration
-commits (never before, never for a migration that failed, never twice). It ends
+from the existing one. Each version is recorded INSIDE ITS OWN migration's transaction, as the statement
+immediately before that migration's final `commit;`, so the schema change and its
+history row commit together or not at all (never a migration without its row, never a row
+for a migration that failed, never twice). The migration files themselves are unchanged and
+the manifest hashes are of the unmodified sources. It ends
 with a read-only verification. It sets NO environment: api_config.ambiente stays
 'nao_configurado' (activation is prod_03_ativar.sql, a separate step).
 
@@ -82,6 +85,19 @@ def registro(versao: str, nome: str) -> str:
             f"where not exists (select 1 from supabase_migrations.schema_migrations where version = '{versao}');\n")
 
 
+MARCA = "-- ledger entry: same transaction as the migration; commits with it or not at all\n"
+
+
+def com_registro(texto: str, versao: str, nome: str) -> str:
+    """Insert the ledger registration immediately before the migration's final top-level `commit;`."""
+    linhas = texto.rstrip().split("\n")
+    idx = [i for i, l in enumerate(linhas) if l.strip().lower() == "commit;"]
+    if not idx or any(l.strip() and not l.strip().startswith("--") for l in linhas[idx[-1] + 1:]):
+        raise ErroBuild(f"{versao}: the final commit; is not the last statement")
+    corpo = "\n".join(linhas[:idx[-1]])
+    return corpo + "\n" + MARCA + registro(versao, nome) + "\n".join(linhas[idx[-1]:])
+
+
 def construir() -> str:
     partes = []
     manifesto = []
@@ -97,8 +113,7 @@ def construir() -> str:
             raise ErroBuild(f"{achados[0].name} contains a top-level ROLLBACK")
         manifesto.append(f"--   {v}  sha256 {hashlib.sha256(texto.encode()).hexdigest()[:16]}  {achados[0].name}")
         nome = achados[0].stem[len(v) + 1:]
-        partes.append(f"-- ===== BEGIN {achados[0].name} =====\n{texto.rstrip()}\n-- ===== END {achados[0].name} =====\n"
-                      f"-- ledger entry, only reached if the migration above committed\n{registro(v, nome)}")
+        partes.append(f"-- ===== BEGIN {achados[0].name} =====\n{com_registro(texto, v, nome)}\n-- ===== END {achados[0].name} =====\n")
     cab = ("-- René API: Production migration runner (generated; do not edit by hand).\n"
            "-- Paste into the PRODUCTION SQL editor only after prod_01_preflight.sql is all PASS.\n"
            "-- Nothing is activated: api_config.ambiente stays 'nao_configurado'.\n"

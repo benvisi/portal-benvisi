@@ -441,6 +441,578 @@ begin
 end $t$;
 rollback;
 
+-- ===== E. Atomic ledger registration (runner chunk of 20261202_101, verbatim) =====
+begin;
+create schema if not exists supabase_migrations;
+create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
+create function pg_temp.novo_ledger() returns void language plpgsql as $f$
+begin
+  execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
+end $f$;
+create temp table t_e as select replace($s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
+-- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
+-- scripts/rene-api/qa/prod_rehearsals.sql section B). Existing credentials
+-- are untouched; a prod credential, if one exists, keeps working until revoked
+-- (revoke it first: select public.api_revogar_credencial('<id>', 'rollback');).
+
+create or replace function public.api_provisionar_credencial(
+  p_identificador text,
+  p_token_hash text,
+  p_escopos text[],
+  p_rotulo text,
+  p_validade_dias int default 30,
+  p_apelido_identidade text default 'René'
+)
+returns uuid
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_ambiente text;
+  v_id_funcionario uuid;
+  v_id uuid;
+begin
+  select ambiente into v_ambiente from public.api_config where id = 1;
+  if v_ambiente is distinct from 'qa' or p_identificador !~ '^rene_qa_[0-9a-f]{8}$' then
+    raise exception using errcode = 'P0001', message = 'PROVISIONAMENTO_SOMENTE_QA';
+  end if;
+  if p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode = 'P0001', message = 'HASH_INVALIDO';
+  end if;
+  if p_validade_dias is null or p_validade_dias not between 1 and 90 then
+    raise exception using errcode = 'P0001', message = 'VALIDADE_INVALIDA';
+  end if;
+  if coalesce(cardinality(p_escopos), 0) = 0 then
+    raise exception using errcode = 'P0001', message = 'ESCOPOS_OBRIGATORIOS';
+  end if;
+
+  select f.id into v_id_funcionario
+  from public.funcionarios f
+  where f.cargo = 'Assistente' and f.is_active = true and f.apelido = p_apelido_identidade;
+  if v_id_funcionario is null then
+    raise exception using errcode = 'P0001', message = 'IDENTIDADE_MAQUINA_NAO_ENCONTRADA';
+  end if;
+
+  insert into public.api_credenciais
+    (id_funcionario, identificador, ambiente, token_hash, rotulo, expira_em)
+  values
+    (v_id_funcionario, p_identificador, 'qa', p_token_hash, p_rotulo,
+     now() + make_interval(days => p_validade_dias))
+  returning id into v_id;
+
+  -- Unknown scopes fail on the foreign key.
+  insert into public.api_credencial_escopos (id_credencial, escopo)
+  select v_id, e from unnest(p_escopos) as e
+  on conflict do nothing;
+
+  return v_id;
+end;
+$$;
+
+revoke all on function public.api_provisionar_credencial(text, text, text[], text, int, text) from public, anon, authenticated, service_role;
+
+notify pgrst, 'reload schema';
+
+$s$, chr(13), '')::text as rb, replace($s$-- ===== BEGIN 20261202_101_enable_rene_prod_provisioning.sql =====
+-- =============================================================================
+-- Portal Benvisi API — Production enablement of credential provisioning (René).
+--
+-- Replaces api_provisionar_credencial (same signature) so that it can
+-- provision credentials for the environment currently set in api_config.
+-- This migration does NOT activate anything:
+--   * api_config.ambiente is not touched. It stays 'nao_configurado' in
+--     Production until scripts/rene-api/prod/prod_03_ativar.sql is run
+--     deliberately, so after this migration no credential can be provisioned
+--     and none can authenticate.
+--
+-- Guards (all fail closed, errcode P0001):
+--   AMBIENTE_NAO_CONFIGURADO               api_config.ambiente is not qa/prod.
+--   IDENTIFICADOR_AMBIENTE_INCOMPATIVEL    identifier is not rene_<env>_<8 hex>
+--                                          or <env> differs from api_config.ambiente
+--                                          (a rene_qa_ key never lands in prod and
+--                                          a rene_prod_ key never lands in QA).
+--   HASH_INVALIDO / VALIDADE_INVALIDA / ESCOPOS_OBRIGATORIOS   unchanged.
+--   IDENTIDADE_MAQUINA_NAO_ENCONTRADA      unchanged.
+--   PRODUCAO_ESTAGIO_INICIAL               prod only: until a prod credential has
+--                                          authenticated successfully on `status`,
+--                                          new prod credentials may carry only the
+--                                          'status' scope and at most 7 days of
+--                                          validity. Widening scopes therefore
+--                                          requires a proven status-only first step.
+-- QA behaviour is unchanged (any scope set, 1-90 days).
+-- Preserved: hash-only storage, scope table FKs, expiry, revocation, rate limits
+-- and audit (this function writes no audit rows and changes none of them).
+-- Depends on 20261127_101. Rollback: supabase/rollback/20261202_101_enable_rene_prod_provisioning_ROLLBACK.sql.
+-- =============================================================================
+
+create or replace function public.api_provisionar_credencial(
+  p_identificador text,
+  p_token_hash text,
+  p_escopos text[],
+  p_rotulo text,
+  p_validade_dias int default 30,
+  p_apelido_identidade text default 'René'
+)
+returns uuid
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_ambiente text;
+  v_id_funcionario uuid;
+  v_id uuid;
+  v_estagio_provado boolean;
+begin
+  select ambiente into v_ambiente from public.api_config where id = 1;
+  if v_ambiente is null or v_ambiente not in ('qa', 'prod') then
+    raise exception using errcode = 'P0001', message = 'AMBIENTE_NAO_CONFIGURADO';
+  end if;
+  if p_identificador is null
+     or p_identificador !~ ('^rene_' || v_ambiente || '_[0-9a-f]{8}$') then
+    raise exception using errcode = 'P0001', message = 'IDENTIFICADOR_AMBIENTE_INCOMPATIVEL';
+  end if;
+  if p_token_hash is null or p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode = 'P0001', message = 'HASH_INVALIDO';
+  end if;
+  if p_validade_dias is null or p_validade_dias not between 1 and 90 then
+    raise exception using errcode = 'P0001', message = 'VALIDADE_INVALIDA';
+  end if;
+  if coalesce(cardinality(p_escopos), 0) = 0 then
+    raise exception using errcode = 'P0001', message = 'ESCOPOS_OBRIGATORIOS';
+  end if;
+
+  if v_ambiente = 'prod' then
+    select exists (
+      select 1
+      from public.api_auditoria a
+      join public.api_credenciais c on c.id = a.id_credencial
+      where c.ambiente = 'prod' and a.endpoint = 'status' and a.resultado = 'ok'
+    ) into v_estagio_provado;
+    if not v_estagio_provado
+       and (p_validade_dias > 7
+            or exists (select 1 from unnest(p_escopos) e where e is distinct from 'status')) then
+      raise exception using errcode = 'P0001', message = 'PRODUCAO_ESTAGIO_INICIAL';
+    end if;
+  end if;
+
+  select f.id into v_id_funcionario
+  from public.funcionarios f
+  where f.cargo = 'Assistente' and f.is_active = true and f.apelido = p_apelido_identidade;
+  if v_id_funcionario is null then
+    raise exception using errcode = 'P0001', message = 'IDENTIDADE_MAQUINA_NAO_ENCONTRADA';
+  end if;
+
+  insert into public.api_credenciais
+    (id_funcionario, identificador, ambiente, token_hash, rotulo, expira_em)
+  values
+    (v_id_funcionario, p_identificador, v_ambiente, p_token_hash, p_rotulo,
+     now() + make_interval(days => p_validade_dias))
+  returning id into v_id;
+
+  -- Unknown scopes fail on the foreign key.
+  insert into public.api_credencial_escopos (id_credencial, escopo)
+  select v_id, e from unnest(p_escopos) as e
+  on conflict do nothing;
+
+  return v_id;
+end;
+$$;
+
+revoke all on function public.api_provisionar_credencial(text, text, text[], text, int, text) from public, anon, authenticated, service_role;
+
+notify pgrst, 'reload schema';
+
+-- ledger entry: same transaction as the migration; commits with it or not at all
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261202_101', 'enable_rene_prod_provisioning'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101');
+$s$, chr(13), '')::text as ch;
+do $t$
+declare
+  c_fn constant regprocedure := 'public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure;
+  v_e text;
+begin
+  assert (select ambiente from public.api_config) = 'qa', 'E0 not QA';
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) > 0, 'E0 deployed function is not the Production-enabled one';
+  assert (select length(ch) - length(replace(ch, 'insert into supabase_migrations.schema_migrations', '')) from t_e) = length('insert into supabase_migrations.schema_migrations'), 'E0 chunk does not hold exactly one registration';
+  assert (select position('insert into supabase_migrations.schema_migrations' in ch) > position('create or replace function public.api_provisionar_credencial' in ch) from t_e), 'E0 registration is not after the migration body';
+
+  -- E1: success. Old function, empty ledger, then the chunk: both change together.
+  execute (select rb from t_e);
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E1 setup: rollback did not restore the old function';
+  assert not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101'), 'E1 setup: row present';
+  execute (select ch from t_e);
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) > 0, 'E1 migration not applied by the chunk';
+  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261202_101' and name = 'enable_rene_prod_provisioning' and statements is null) = 1, 'E1 registration missing or malformed';
+
+  -- E2: an error after the registration statement (same unit of work): neither survives.
+  perform pg_temp.novo_ledger();
+  execute (select rb from t_e);
+  begin execute (select ch from t_e) || E'\nselect 1/0;'; v_e := 'NO ERROR'; exception when division_by_zero then v_e := sqlerrm; end;
+  assert v_e = 'division by zero', 'E2 error not raised: ' || v_e;
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E2 migration survived a failure after its registration';
+  assert not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101'), 'E2 registration survived a failure';
+
+  -- E3: the registration itself fails (ledger without the name column): the migration must not survive.
+  perform pg_temp.novo_ledger();
+  alter table supabase_migrations.schema_migrations rename column name to nome_x;
+  execute (select rb from t_e);
+  begin execute (select ch from t_e); v_e := 'NO ERROR'; exception when others then v_e := sqlerrm; end;
+  assert v_e like 'column "name" of relation "schema_migrations" does not exist%', 'E3 registration did not fail as set up: ' || v_e;
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(c_fn)) = 0, 'E3 migration committed although its registration failed';
+  assert (select count(*) from supabase_migrations.schema_migrations) = 0, 'E3 ledger changed';
+
+  -- E4: the registration is idempotent inside the chunk (re-applying never duplicates the row).
+  perform pg_temp.novo_ledger();
+  execute (select ch from t_e); execute (select ch from t_e);
+  assert (select count(*) from supabase_migrations.schema_migrations where version = '20261202_101') = 1, 'E4 duplicate registration';
+  raise notice 'E ok: registration is atomic with its migration (success, later failure, registration failure)';
+end $t$;
+rollback;
+
+-- ===== F. Recovery report under simulated partial-deployment states =====
+begin;
+create temp table t_f as select replace($s$-- René API: migration recovery report (generated by build_recovery_report.py; do not edit by hand).
+-- READ-ONLY: one SELECT, no writes. Safe for the Production read-only connector.
+-- Result: one row per migration (ledger vs real effects) and a final VERDICT row.
+--   OK                 registered in the ledger and all expected effects present
+--   MISSING            not registered and no effect present (not applied)
+--   REGISTER_ONLY      all effects present but not registered (register by hand, see the runbook)
+--   PARTIAL            some but not all effects present (migrations are transactional: unexpected)
+--   REGISTERED_NO_EFFECT / NAME_MISMATCH   ledger disagrees with the database (unexpected)
+-- VERDICT: ALL_APPLIED | REGISTER_ONLY <versions> | RESUME_FROM <version> | ABORT <reason>.
+-- It does not assume the applied migrations are contiguous and does not assume how the SQL Editor
+-- behaved after an error. Anything outside the three safe patterns is ABORT: stop and investigate.
+-- Limit: 20261130_201 is checked only by a weak probe (get_escala_periodo or escala_periodo_dados mention
+-- Assistente), which 20261201_201 also satisfies, so the report cannot tell 'applied' from 'superseded' for that one version.
+
+with
+exp(ord, version, nome, tipo, item) as (values
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_auditoria'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_config'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credenciais'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_credencial_escopos'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_endpoints'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_escopos'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_falhas_autenticacao'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'table', 'api_uso_janelas'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_autorizar'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_bloquear_identidade_maquina'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_cargo_assistente_imutavel'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_definir_limites'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_limpeza_oportunista'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_provisionar_credencial'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_registrar_auditoria'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_resposta_erro'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_revogar_credencial'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'api_token_da_requisicao'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'function', 'rene_status'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'scope', 'status'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'endpoint', 'status'),
+    (1, '20261127_101', 'add_api_maquina_foundation', 'constraint', 'funcionarios_assistente_sem_atributos_humanos'),
+    (2, '20261130_201', 'exclude_assistente_from_escala_periodo', 'def_escala_assistente', 'the schedule functions exclude Assistente (weak: superseded by 20261201_201)'),
+    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_meta_catalogo'),
+    (3, '20261130_301', 'add_rene_catalogo', 'function', 'api_url_imagem_publicada'),
+    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_buscar'),
+    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_codigo_barra'),
+    (3, '20261130_301', 'add_rene_catalogo', 'function', 'rene_catalogo_produto'),
+    (3, '20261130_301', 'add_rene_catalogo', 'scope', 'catalogo'),
+    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_buscar'),
+    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_produto'),
+    (3, '20261130_301', 'add_rene_catalogo', 'endpoint', 'catalogo_codigo_barra'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'column', 'api_config.limite_sugestoes_dia'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_minhas_sugestoes'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'function', 'rene_termos_busca_sugerir'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'scope', 'termos_busca'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_sugerir'),
+    (4, '20261130_401', 'add_rene_termos_busca', 'endpoint', 'termos_busca_minhas'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'column', 'api_config.codigo_filial'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_atendimento_conversao'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_percentual'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'api_resolver_intervalo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_atendimentos_resumo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_desempenho_individual'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_comparativo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'function', 'rene_vendas_periodo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'vendas'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'atendimentos'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'scope', 'desempenho'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_periodo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'vendas_comparativo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'atendimentos_resumo'),
+    (5, '20261130_501', 'add_rene_vendas_desempenho', 'endpoint', 'desempenho_individual'),
+    (6, '20261201_101', 'add_rene_checklist', 'function', 'api_checklist_classificacao'),
+    (6, '20261201_101', 'add_rene_checklist', 'function', 'rene_checklist_conformidade'),
+    (6, '20261201_101', 'add_rene_checklist', 'scope', 'checklist'),
+    (6, '20261201_101', 'add_rene_checklist', 'endpoint', 'checklist_conformidade'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'api_janela_valida'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_escala'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_limpeza'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_lista_vez'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_operacoes_controles'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_organizacao'),
+    (7, '20261201_201', 'add_rene_operacoes', 'function', 'rene_presenca'),
+    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'escala'),
+    (7, '20261201_201', 'add_rene_operacoes', 'scope', 'operacoes'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'escala'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'presenca'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'lista_vez'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'limpeza'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'organizacao'),
+    (7, '20261201_201', 'add_rene_operacoes', 'endpoint', 'operacoes_controles'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_embalagens'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'function', 'rene_treinamentos'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'embalagens'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'scope', 'treinamentos'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'embalagens'),
+    (8, '20261201_301', 'add_rene_embalagens_treinamentos', 'endpoint', 'treinamentos'),
+    (9, '20261202_101', 'enable_rene_prod_provisioning', 'def_provisionar_prod', 'api_provisionar_credencial contains PRODUCAO_ESTAGIO_INICIAL')
+),
+led as (
+  select to_regclass('supabase_migrations.schema_migrations') is not null as presente,
+         case when to_regclass('supabase_migrations.schema_migrations') is null then '{}'::text[]
+              else coalesce((select array_agg(x::text)
+                             from unnest(xpath('//vn/text()', query_to_xml(
+                               'select version || ''|'' || coalesce(name, '''') as vn from supabase_migrations.schema_migrations',
+                               false, false, ''))) x), '{}'::text[]) end as vn
+),
+esc as (
+  select case when to_regclass('public.api_escopos') is null then '{}'::text[]
+              else coalesce((select array_agg(x::text) from unnest(xpath('//codigo/text()', query_to_xml(
+                'select codigo from public.api_escopos', false, false, ''))) x), '{}'::text[]) end as v
+),
+epo as (
+  select case when to_regclass('public.api_endpoints') is null then '{}'::text[]
+              else coalesce((select array_agg(x::text) from unnest(xpath('//codigo/text()', query_to_xml(
+                'select codigo from public.api_endpoints', false, false, ''))) x), '{}'::text[]) end as v
+),
+sonda as (
+  select e.ord, e.version, e.nome, e.tipo, e.item,
+         case e.tipo
+           when 'table' then to_regclass('public.' || e.item) is not null
+           when 'column' then exists (select 1 from pg_attribute a
+                                      where a.attrelid = to_regclass('public.' || split_part(e.item, '.', 1))
+                                        and a.attname = split_part(e.item, '.', 2) and not a.attisdropped)
+           when 'function' then exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = e.item)
+           when 'scope' then exists (select 1 from esc, unnest(esc.v) u where u = e.item)
+           when 'endpoint' then exists (select 1 from epo, unnest(epo.v) u where u = e.item)
+           when 'constraint' then exists (select 1 from pg_constraint c where c.conname = e.item)
+           when 'def_escala_assistente' then exists (select 1 from pg_proc p
+                                                     where p.pronamespace = 'public'::regnamespace and p.proname in ('get_escala_periodo', 'escala_periodo_dados')
+                                                       and position('Assistente' in pg_get_functiondef(p.oid)) > 0)
+           when 'def_provisionar_prod' then exists (select 1 from pg_proc p
+                                                    where p.pronamespace = 'public'::regnamespace and p.proname = 'api_provisionar_credencial'
+                                                      and position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef(p.oid)) > 0)
+         end as ok
+  from exp e
+),
+ver as (
+  select s.ord, s.version, s.nome,
+         count(*) as total, count(*) filter (where s.ok) as presentes,
+         string_agg(s.tipo || ':' || s.item, ', ' order by s.tipo, s.item) filter (where not s.ok) as ausentes,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version) as n_ledger,
+         (select count(*) from led l, unnest(l.vn) v where split_part(v, '|', 1) = s.version and split_part(v, '|', 2) = s.nome) as n_nome
+  from sonda s
+  group by s.ord, s.version, s.nome
+),
+est as (
+  select v.*,
+         case
+           when v.n_ledger > 0 and v.n_nome = 0 then 'NAME_MISMATCH'
+           when v.n_ledger > 0 and v.presentes = v.total then 'OK'
+           when v.n_ledger > 0 then 'REGISTERED_NO_EFFECT'
+           when v.presentes = v.total then 'REGISTER_ONLY'
+           when v.presentes = 0 then 'MISSING'
+           else 'PARTIAL'
+         end as status
+  from ver v
+),
+primeiro as (select min(ord) as ord from est where status = 'MISSING'),
+mau as (
+  select string_agg(version || '=' || status, ', ' order by ord) as lista
+  from est
+  where status in ('PARTIAL', 'REGISTERED_NO_EFFECT', 'NAME_MISMATCH')
+     or (status <> 'MISSING' and ord > (select ord from primeiro))
+),
+veredito as (
+  select case
+           when not (select presente from led) then 'ABORT: the migration ledger (supabase_migrations.schema_migrations) does not exist'
+           when (select lista from mau) is not null then 'ABORT: unexpected state (' || (select lista from mau) || '). Stop; do not run migrations or edit the ledger'
+           when (select count(*) from est where status = 'OK') = 9 then 'ALL_APPLIED'
+           when exists (select 1 from est where status = 'REGISTER_ONLY')
+             then 'REGISTER_ONLY ' || (select string_agg(version, ', ' order by ord) from est where status = 'REGISTER_ONLY')
+                  || ': register these by hand, then re-run this report'
+           else 'RESUME_FROM ' || (select version from est where ord = (select ord from primeiro))
+         end as texto
+)
+select ord, version as item, case when n_ledger > 0 then 'registered' else 'not registered' end as ledger,
+       presentes || '/' || total || ' effects' as efeitos, status,
+       coalesce('absent: ' || ausentes, '') as detalhe
+from est
+union all
+select 99, 'VERDICT', (select case when presente then 'ledger present' else 'ledger MISSING' end from led),
+       (select count(*) from est where status = 'OK') || '/9 OK', (select texto from veredito), ''
+order by 1;
+$s$, chr(13), '')::text as rep, replace($s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
+-- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
+-- scripts/rene-api/qa/prod_rehearsals.sql section B). Existing credentials
+-- are untouched; a prod credential, if one exists, keeps working until revoked
+-- (revoke it first: select public.api_revogar_credencial('<id>', 'rollback');).
+
+create or replace function public.api_provisionar_credencial(
+  p_identificador text,
+  p_token_hash text,
+  p_escopos text[],
+  p_rotulo text,
+  p_validade_dias int default 30,
+  p_apelido_identidade text default 'René'
+)
+returns uuid
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_ambiente text;
+  v_id_funcionario uuid;
+  v_id uuid;
+begin
+  select ambiente into v_ambiente from public.api_config where id = 1;
+  if v_ambiente is distinct from 'qa' or p_identificador !~ '^rene_qa_[0-9a-f]{8}$' then
+    raise exception using errcode = 'P0001', message = 'PROVISIONAMENTO_SOMENTE_QA';
+  end if;
+  if p_token_hash !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode = 'P0001', message = 'HASH_INVALIDO';
+  end if;
+  if p_validade_dias is null or p_validade_dias not between 1 and 90 then
+    raise exception using errcode = 'P0001', message = 'VALIDADE_INVALIDA';
+  end if;
+  if coalesce(cardinality(p_escopos), 0) = 0 then
+    raise exception using errcode = 'P0001', message = 'ESCOPOS_OBRIGATORIOS';
+  end if;
+
+  select f.id into v_id_funcionario
+  from public.funcionarios f
+  where f.cargo = 'Assistente' and f.is_active = true and f.apelido = p_apelido_identidade;
+  if v_id_funcionario is null then
+    raise exception using errcode = 'P0001', message = 'IDENTIDADE_MAQUINA_NAO_ENCONTRADA';
+  end if;
+
+  insert into public.api_credenciais
+    (id_funcionario, identificador, ambiente, token_hash, rotulo, expira_em)
+  values
+    (v_id_funcionario, p_identificador, 'qa', p_token_hash, p_rotulo,
+     now() + make_interval(days => p_validade_dias))
+  returning id into v_id;
+
+  -- Unknown scopes fail on the foreign key.
+  insert into public.api_credencial_escopos (id_credencial, escopo)
+  select v_id, e from unnest(p_escopos) as e
+  on conflict do nothing;
+
+  return v_id;
+end;
+$$;
+
+revoke all on function public.api_provisionar_credencial(text, text, text[], text, int, text) from public, anon, authenticated, service_role;
+
+notify pgrst, 'reload schema';
+
+$s$, chr(13), '')::text as rb;
+create temp table t_nomes (version text, nome text);
+insert into t_nomes values ('20261127_101', 'add_api_maquina_foundation'), ('20261130_201', 'exclude_assistente_from_escala_periodo'), ('20261130_301', 'add_rene_catalogo'), ('20261130_401', 'add_rene_termos_busca'), ('20261130_501', 'add_rene_vendas_desempenho'), ('20261201_101', 'add_rene_checklist'), ('20261201_201', 'add_rene_operacoes'), ('20261201_301', 'add_rene_embalagens_treinamentos'), ('20261202_101', 'enable_rene_prod_provisioning');
+create function pg_temp.rp() returns table (ord int, item text, ledger text, efeitos text, status text, detalhe text) language plpgsql as $f$
+begin return query execute (select rep from t_f); end $f$;
+create function pg_temp.st(p_v text) returns text language sql as $f$ select status from pg_temp.rp() where item = p_v $f$;
+create function pg_temp.ver() returns text language sql as $f$ select status from pg_temp.rp() where item = 'VERDICT' $f$;
+create function pg_temp.ledger(p_versoes text[]) returns void language plpgsql as $f$
+begin
+  if to_regclass('supabase_migrations.schema_migrations') is not null then
+    execute format('alter table supabase_migrations.schema_migrations rename to %I', 'sm_' || replace(gen_random_uuid()::text, '-', ''));
+  end if;
+  create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
+  insert into supabase_migrations.schema_migrations (version, name) select n.version, n.nome from t_nomes n where n.version = any (p_versoes);
+end $f$;
+create function pg_temp.ren(p_de text, p_para text) returns void language plpgsql as $f$
+declare r record;
+begin
+  for r in select p.oid::regprocedure::text as sig from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = p_de loop
+    execute format('alter function %s rename to %I', r.sig, p_para);
+  end loop;
+end $f$;
+create schema if not exists supabase_migrations;
+do $t$
+declare
+  c_todas constant text[] := array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'];
+  v_1_8 text[] := c_todas[1:8];
+  v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
+begin
+  assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
+  assert position('PRODUCAO_ESTAGIO_INICIAL' in v_def) > 0, 'F0 deployed function is not the Production-enabled one';
+  assert to_regclass('supabase_migrations.schema_migrations') is null, 'F0 a ledger already exists on QA';
+
+  -- F1: ledger absent (checked before any ledger is created): fails closed, effects all present.
+  assert pg_temp.ver() like 'ABORT: the migration ledger%', 'F1 ledger absent not aborted: ' || pg_temp.ver();
+  assert (select count(*) from pg_temp.rp() where efeitos like '%/%' and split_part(split_part(efeitos, ' ', 1), '/', 1) = split_part(split_part(efeitos, ' ', 1), '/', 2) and ord < 99) = 9, 'F1 effects not all present on a fully deployed QA';
+
+  -- F2: ledger present but empty, all effects present: only registration is missing.
+  perform pg_temp.ledger(array[]::text[]);
+  assert pg_temp.ver() like 'REGISTER_ONLY 20261127_101, 20261130_201, 20261130_301, 20261130_401, 20261130_501, 20261201_101, 20261201_201, 20261201_301, 20261202_101:%', 'F2 ' || pg_temp.ver();
+
+  -- F3: fully deployed and registered.
+  perform pg_temp.ledger(c_todas);
+  assert pg_temp.ver() = 'ALL_APPLIED', 'F3 ' || pg_temp.ver();
+  assert (select count(*) from pg_temp.rp() where status = 'OK') = 9, 'F3 statuses';
+
+  -- F4: effects complete for 20261202_101, but its ledger row is missing (committed, registration lost).
+  perform pg_temp.ledger(v_1_8);
+  assert pg_temp.st('20261202_101') = 'REGISTER_ONLY' and pg_temp.ver() like 'REGISTER_ONLY 20261202_101:%', 'F4 ' || pg_temp.ver();
+
+  -- F5: a row missing in the middle only (20261130_401 effects present): still a register-only case.
+  perform pg_temp.ledger(array(select v from unnest(c_todas) v where v <> '20261130_401'));
+  assert pg_temp.ver() like 'REGISTER_ONLY 20261130_401:%', 'F5 ' || pg_temp.ver();
+
+  -- F6: registered under the wrong name.
+  perform pg_temp.ledger(c_todas);
+  update supabase_migrations.schema_migrations set name = 'something_else' where version = '20261130_301';
+  assert pg_temp.st('20261130_301') = 'NAME_MISMATCH' and pg_temp.ver() like 'ABORT: unexpected state (20261130_301=NAME_MISMATCH)%', 'F6 ' || pg_temp.ver();
+
+  -- F7: 20261202_101 not applied (the rollback restores the old function), ledger 1 to 8: resume point.
+  execute (select rb from t_f);
+  perform pg_temp.ledger(v_1_8);
+  assert pg_temp.st('20261202_101') = 'MISSING' and pg_temp.ver() = 'RESUME_FROM 20261202_101', 'F7 ' || pg_temp.ver();
+
+  -- F8: ledger claims 20261202_101 but the effect is absent.
+  perform pg_temp.ledger(c_todas);
+  assert pg_temp.st('20261202_101') = 'REGISTERED_NO_EFFECT' and pg_temp.ver() like 'ABORT: unexpected state (20261202_101=REGISTERED_NO_EFFECT)%', 'F8 ' || pg_temp.ver();
+
+  -- F9: 20261201_301 (two functions, two scopes, two endpoints) also absent: resume from the earlier one.
+  alter table public.api_escopos rename to api_escopos_hold;
+  alter table public.api_endpoints rename to api_endpoints_hold;
+  create table public.api_escopos (codigo text);
+  create table public.api_endpoints (codigo text);
+  insert into public.api_escopos select codigo from public.api_escopos_hold where codigo not in ('embalagens', 'treinamentos');
+  insert into public.api_endpoints select codigo from public.api_endpoints_hold where codigo not in ('embalagens', 'treinamentos');
+  perform pg_temp.ren('rene_embalagens', 'rene_embalagens_hold');
+  perform pg_temp.ren('rene_treinamentos', 'rene_treinamentos_hold');
+  perform pg_temp.ledger(c_todas[1:7]);
+  assert pg_temp.st('20261201_301') = 'MISSING' and pg_temp.st('20261202_101') = 'MISSING' and pg_temp.ver() = 'RESUME_FROM 20261201_301', 'F9 ' || pg_temp.ver();
+
+  -- F10: non-contiguous. 20261201_301 absent but 20261202_101 applied and registered: must abort, not resume.
+  execute v_def;  -- re-apply the deployed (Production-enabled) definition captured at the start
+  perform pg_temp.ledger(array(select v from unnest(c_todas) v where v <> '20261201_301'));
+  assert pg_temp.st('20261201_301') = 'MISSING' and pg_temp.st('20261202_101') = 'OK' and pg_temp.ver() like 'ABORT: unexpected state (20261202_101=OK)%', 'F10 ' || pg_temp.ver();
+
+  -- F11: 20261201_301 partially present (one function back): migrations are transactional, so abort.
+  perform pg_temp.ren('rene_embalagens_hold', 'rene_embalagens');
+  assert pg_temp.st('20261201_301') = 'PARTIAL' and pg_temp.ver() like 'ABORT: unexpected state (%20261201_301=PARTIAL%', 'F11 ' || pg_temp.ver();
+
+  -- F12: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
+  assert (select count(*) from public.api_credenciais) = 3, 'F12 credentials changed';
+  raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states';
+end $t$;
+rollback;
+
 do $t$
 begin
   assert (select ambiente from public.api_config) = 'qa', 'REHEARSALS final: QA is not in the qa environment';

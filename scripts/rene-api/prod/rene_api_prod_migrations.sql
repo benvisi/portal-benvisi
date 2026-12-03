@@ -825,12 +825,12 @@ revoke all on function public.api_definir_limites(text, int, int) from public, a
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261127_101_add_api_maquina_foundation.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261127_101', 'add_api_maquina_foundation'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261127_101');
+commit;
+-- ===== END 20261127_101_add_api_maquina_foundation.sql =====
 
 -- ===== BEGIN 20261130_201_exclude_assistente_from_escala_periodo.sql =====
 begin;
@@ -928,12 +928,12 @@ $function$;
 revoke all on function public.get_escala_periodo(text, date, date) from public;
 grant execute on function public.get_escala_periodo(text, date, date) to anon;
 
-commit;
--- ===== END 20261130_201_exclude_assistente_from_escala_periodo.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261130_201', 'exclude_assistente_from_escala_periodo'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_201');
+commit;
+-- ===== END 20261130_201_exclude_assistente_from_escala_periodo.sql =====
 
 -- ===== BEGIN 20261130_301_add_rene_catalogo.sql =====
 begin;
@@ -1679,12 +1679,12 @@ grant execute on function public.rene_catalogo_codigo_barra(text) to anon;
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261130_301_add_rene_catalogo.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261130_301', 'add_rene_catalogo'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_301');
+commit;
+-- ===== END 20261130_301_add_rene_catalogo.sql =====
 
 -- ===== BEGIN 20261130_401_add_rene_termos_busca.sql =====
 begin;
@@ -1936,12 +1936,12 @@ grant execute on function public.rene_termos_busca_minhas_sugestoes(date, intege
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261130_401_add_rene_termos_busca.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261130_401', 'add_rene_termos_busca'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_401');
+commit;
+-- ===== END 20261130_401_add_rene_termos_busca.sql =====
 
 -- ===== BEGIN 20261130_501_add_rene_vendas_desempenho.sql =====
 begin;
@@ -2368,12 +2368,12 @@ grant execute on function public.rene_desempenho_individual(date, date) to anon;
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261130_501_add_rene_vendas_desempenho.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261130_501', 'add_rene_vendas_desempenho'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_501');
+commit;
+-- ===== END 20261130_501_add_rene_vendas_desempenho.sql =====
 
 -- ===== BEGIN 20261201_101_add_rene_checklist.sql =====
 begin;
@@ -2572,12 +2572,12 @@ grant execute on function public.rene_checklist_conformidade(date, date) to anon
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261201_101_add_rene_checklist.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261201_101', 'add_rene_checklist'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_101');
+commit;
+-- ===== END 20261201_101_add_rene_checklist.sql =====
 
 -- ===== BEGIN 20261201_201_add_rene_operacoes.sql =====
 begin;
@@ -3120,12 +3120,12 @@ grant execute on function public.rene_operacoes_controles() to anon;
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261201_201_add_rene_operacoes.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261201_201', 'add_rene_operacoes'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_201');
+commit;
+-- ===== END 20261201_201_add_rene_operacoes.sql =====
 
 -- ===== BEGIN 20261201_301_add_rene_embalagens_treinamentos.sql =====
 begin;
@@ -3309,12 +3309,12 @@ grant execute on function public.rene_treinamentos() to anon;
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261201_301_add_rene_embalagens_treinamentos.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261201_301', 'add_rene_embalagens_treinamentos'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_301');
+commit;
+-- ===== END 20261201_301_add_rene_embalagens_treinamentos.sql =====
 
 -- ===== BEGIN 20261202_101_enable_rene_prod_provisioning.sql =====
 -- =============================================================================
@@ -3426,12 +3426,12 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 
 notify pgrst, 'reload schema';
 
-commit;
--- ===== END 20261202_101_enable_rene_prod_provisioning.sql =====
--- ledger entry, only reached if the migration above committed
+-- ledger entry: same transaction as the migration; commits with it or not at all
 insert into supabase_migrations.schema_migrations (version, name)
 select '20261202_101', 'enable_rene_prod_provisioning'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101');
+commit;
+-- ===== END 20261202_101_enable_rene_prod_provisioning.sql =====
 
 -- Read-only verification of the install (nothing here activates anything).
 select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace) as rene_endpoints_esperado_19,
