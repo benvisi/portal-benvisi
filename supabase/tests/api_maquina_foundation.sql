@@ -322,9 +322,9 @@ begin
   assert (select parametros from public.api_auditoria where id_credencial = v_cred3 and linhas = 0) = '{}'::jsonb, 'F1 non-allowlisted param stored';
   perform public.api_registrar_auditoria(v_cred3, 'teste_qa', 'ok', 7,
     jsonb_build_object('q', repeat('ç', 300), 'z', 1, 'o', jsonb_build_object('a', 1)));
-  assert (select parametros = jsonb_build_object('q', repeat('ç', 100)) from public.api_auditoria where linhas = 7), 'F2 allowlist/truncation';
+  assert (select parametros = jsonb_build_object('q', repeat('ç', 100)) from public.api_auditoria where id_credencial = v_cred3 and endpoint = 'teste_qa' and linhas = 7), 'F2 allowlist/truncation';
   perform public.api_registrar_auditoria(v_cred3, 'teste_qa', 'ok', 8, '"texto solto"');
-  assert (select parametros = '{}'::jsonb from public.api_auditoria where linhas = 8), 'F3 non-object params stored';
+  assert (select parametros = '{}'::jsonb from public.api_auditoria where id_credencial = v_cred3 and endpoint = 'teste_qa' and linhas = 8), 'F3 non-object params stored';
 
   -- ===========================================================================
   -- G. Retention (opportunistic, once per day)

@@ -16,7 +16,7 @@
 -- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.
 --
 -- Steps:
---   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 32170b3741024de5, 105 asserts)
+--   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 4a46e9a30eb0c935, 105 asserts)
 --   S02  Slice 1 suite                              supabase/tests/api_catalogo.sql  (sha256 7a8e3c32ffe7a129, 92 asserts)
 --   S03  Slice 2 suite                              supabase/tests/api_termos_busca.sql  (sha256 a8bfccf25e2843e5, 60 asserts)
 --   S04  Slice 3 suite                              supabase/tests/api_vendas_desempenho.sql  (sha256 74d50d86d8c9c69d, 52 asserts)
@@ -35,7 +35,7 @@
 
 -- =============================================================================
 -- S01 — Slice 0 suite
--- Source: supabase/tests/api_maquina_foundation.sql (sha256 32170b3741024de5)
+-- Source: supabase/tests/api_maquina_foundation.sql (sha256 4a46e9a30eb0c935)
 -- =============================================================================
 -- Post-apply verification for 20261127_101_add_api_maquina_foundation.sql
 -- and 20261130_201_exclude_assistente_from_escala_periodo.sql
@@ -361,9 +361,9 @@ begin
   assert (select parametros from public.api_auditoria where id_credencial = v_cred3 and linhas = 0) = '{}'::jsonb, '[QA-S01 api_maquina_foundation] F1 non-allowlisted param stored';
   perform public.api_registrar_auditoria(v_cred3, 'teste_qa', 'ok', 7,
     jsonb_build_object('q', repeat('ç', 300), 'z', 1, 'o', jsonb_build_object('a', 1)));
-  assert (select parametros = jsonb_build_object('q', repeat('ç', 100)) from public.api_auditoria where linhas = 7), '[QA-S01 api_maquina_foundation] F2 allowlist/truncation';
+  assert (select parametros = jsonb_build_object('q', repeat('ç', 100)) from public.api_auditoria where id_credencial = v_cred3 and endpoint = 'teste_qa' and linhas = 7), '[QA-S01 api_maquina_foundation] F2 allowlist/truncation';
   perform public.api_registrar_auditoria(v_cred3, 'teste_qa', 'ok', 8, '"texto solto"');
-  assert (select parametros = '{}'::jsonb from public.api_auditoria where linhas = 8), '[QA-S01 api_maquina_foundation] F3 non-object params stored';
+  assert (select parametros = '{}'::jsonb from public.api_auditoria where id_credencial = v_cred3 and endpoint = 'teste_qa' and linhas = 8), '[QA-S01 api_maquina_foundation] F3 non-object params stored';
 
   -- ===========================================================================
   -- G. Retention (opportunistic, once per day)
