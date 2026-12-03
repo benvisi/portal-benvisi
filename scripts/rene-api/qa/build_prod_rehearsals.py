@@ -58,7 +58,10 @@ def funcao_original() -> str:
 def literal(nome: str, texto: str) -> str:
     if "$s$" in texto:
         raise SystemExit(f"{nome} contains the literal delimiter $s$")
-    return f"$s${texto}$s$"
+    # Strip carriage returns at run time: the embedded sources are LF-canonical, but a paste that
+    # passed through a CRLF clipboard (e.g. PowerShell) would otherwise make byte-exact comparisons
+    # against the database differ for a reason that has nothing to do with the code under test.
+    return f"replace($s${texto}$s$, chr(13), '')"
 
 
 def construir() -> str:
@@ -152,7 +155,10 @@ begin
   -- Roll forward again: back to the exact state before the rehearsal.
   execute (select forward_txt from t_b);
   v_apos_forward := md5(pg_get_functiondef(c_fn) || coalesce((select proacl::text from pg_proc where oid = c_fn), ''));
-  assert v_apos_forward = v_novo, 'B5 roll-forward differs from the deployed definition';
+  assert v_apos_forward = v_novo, format('B5 roll-forward differs from the deployed definition (before %s, after %s, CR in embedded forward text: %s, CR in stored definition: %s)',
+    v_novo, v_apos_forward,
+    length((select forward_txt from t_b)) - length(replace((select forward_txt from t_b), chr(13), '')),
+    length(pg_get_functiondef(c_fn)) - length(replace(pg_get_functiondef(c_fn), chr(13), '')));
   assert pg_temp.erro_de(format('select public.api_provisionar_credencial(''rene_prod_0000bb01'', %L, array[''status''], ''t'', 3)', repeat('a', 64))) = 'IDENTIFICADOR_AMBIENTE_INCOMPATIVEL', 'B5 forward behaviour';
   raise notice 'B ok: rollback restores the original function and privileges; roll-forward is exact';
 end $t$;
@@ -224,6 +230,14 @@ begin
   raise notice 'D ok: one endpoint can be disabled without touching its scope siblings';
 end $t$;
 rollback;
+
+do $t$
+begin
+  assert (select ambiente from public.api_config) = 'qa', 'REHEARSALS final: QA is not in the qa environment';
+  assert (select count(*) from public.api_endpoints where not ativo) = 0, 'REHEARSALS final: an endpoint was left disabled';
+  assert to_regclass('supabase_migrations.schema_migrations') is null, 'REHEARSALS final: rehearsal ledger left behind';
+  assert to_regclass('public.api_credenciais_hold') is null and to_regclass('public.api_config_hold') is null, 'REHEARSALS final: hold tables left behind';
+end $t$;
 
 select 'PROD_REHEARSALS' as suite,
        (select ambiente from public.api_config) as ambiente_deve_ser_qa,

@@ -5,7 +5,7 @@
 
 -- ===== A. Activation script succeeds on a fresh-install look-alike, and is then refused =====
 begin;
-create temp table t_ativar as select $s$do $$
+create temp table t_ativar as select replace($s$do $$
 declare
   v_privacidade constant text := 'NAO';  -- set to: APROVADA
   v_backup constant text := 'NAO';       -- set to: FEITO
@@ -45,7 +45,7 @@ begin
   update public.api_config set ambiente = 'prod' where id = 1 and ambiente = 'nao_configurado';
   if not found then raise exception 'ABORTADO: activation did not apply'; end if;
 end;
-$$;$s$::text as txt;
+$$;$s$, chr(13), '')::text as txt;
 do $t$
 declare
   v_txt text := (select txt from t_ativar);
@@ -85,7 +85,7 @@ rollback;
 -- ===== B. Provisioning migration rollback restores the original function; forward re-applies =====
 begin;
 create temp table t_b as select
-  $s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
+  replace($s$-- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
 -- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
 -- scripts/rene-api/qa/prod_rehearsals.sql section B). Existing credentials
 -- are untouched; a prod credential, if one exists, keeps working until revoked
@@ -149,8 +149,8 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 
 notify pgrst, 'reload schema';
 
-$s$::text as rollback_txt,
-  $s$create or replace function public.api_provisionar_credencial(
+$s$, chr(13), '')::text as rollback_txt,
+  replace($s$create or replace function public.api_provisionar_credencial(
   p_identificador text,
   p_token_hash text,
   p_escopos text[],
@@ -202,8 +202,8 @@ begin
 
   return v_id;
 end;
-$$;$s$::text as original_txt,
-  $s$-- =============================================================================
+$$;$s$, chr(13), '')::text as original_txt,
+  replace($s$-- =============================================================================
 -- Portal Benvisi API — Production enablement of credential provisioning (René).
 --
 -- Replaces api_provisionar_credencial (same signature) so that it can
@@ -311,7 +311,7 @@ revoke all on function public.api_provisionar_credencial(text, text, text[], tex
 
 notify pgrst, 'reload schema';
 
-$s$::text as forward_txt;
+$s$, chr(13), '')::text as forward_txt;
 create function pg_temp.erro_de(p_sql text) returns text language plpgsql as $f$ begin execute p_sql; return null; exception when others then return sqlerrm; end; $f$;
 do $t$
 declare
@@ -344,7 +344,10 @@ begin
   -- Roll forward again: back to the exact state before the rehearsal.
   execute (select forward_txt from t_b);
   v_apos_forward := md5(pg_get_functiondef(c_fn) || coalesce((select proacl::text from pg_proc where oid = c_fn), ''));
-  assert v_apos_forward = v_novo, 'B5 roll-forward differs from the deployed definition';
+  assert v_apos_forward = v_novo, format('B5 roll-forward differs from the deployed definition (before %s, after %s, CR in embedded forward text: %s, CR in stored definition: %s)',
+    v_novo, v_apos_forward,
+    length((select forward_txt from t_b)) - length(replace((select forward_txt from t_b), chr(13), '')),
+    length(pg_get_functiondef(c_fn)) - length(replace(pg_get_functiondef(c_fn), chr(13), '')));
   assert pg_temp.erro_de(format('select public.api_provisionar_credencial(''rene_prod_0000bb01'', %L, array[''status''], ''t'', 3)', repeat('a', 64))) = 'IDENTIFICADOR_AMBIENTE_INCOMPATIVEL', 'B5 forward behaviour';
   raise notice 'B ok: rollback restores the original function and privileges; roll-forward is exact';
 end $t$;
@@ -355,7 +358,7 @@ begin;
 -- QA has no migration ledger. Create one with the standard Supabase shape; it exists only inside this transaction.
 create schema if not exists supabase_migrations;
 create table supabase_migrations.schema_migrations (version text not null primary key, statements text[], name text, created_by text, idempotency_key text);
-create temp table t_c as select $s$do $$
+create temp table t_c as select replace($s$do $$
 begin
   if to_regclass('public.api_config') is not null then
     raise exception 'ABORTADO: the René API is already installed (api_config exists). Do not re-run the migrations; use prod_04_postcheck.sql to inspect.';
@@ -373,10 +376,10 @@ begin
     raise exception 'ABORTADO: Card #48 (20261127_001) is not applied';
   end if;
 end;
-$$;$s$::text as guarda_txt, $s$insert into supabase_migrations.schema_migrations (version, name)
+$$;$s$, chr(13), '')::text as guarda_txt, replace($s$insert into supabase_migrations.schema_migrations (version, name)
 select '20261127_101', 'add_api_maquina_foundation'
 where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261127_101');
-$s$::text as insert_txt;
+$s$, chr(13), '')::text as insert_txt;
 do $t$
 declare
   v_g text := (select guarda_txt from t_c);
@@ -437,6 +440,14 @@ begin
   raise notice 'D ok: one endpoint can be disabled without touching its scope siblings';
 end $t$;
 rollback;
+
+do $t$
+begin
+  assert (select ambiente from public.api_config) = 'qa', 'REHEARSALS final: QA is not in the qa environment';
+  assert (select count(*) from public.api_endpoints where not ativo) = 0, 'REHEARSALS final: an endpoint was left disabled';
+  assert to_regclass('supabase_migrations.schema_migrations') is null, 'REHEARSALS final: rehearsal ledger left behind';
+  assert to_regclass('public.api_credenciais_hold') is null and to_regclass('public.api_config_hold') is null, 'REHEARSALS final: hold tables left behind';
+end $t$;
 
 select 'PROD_REHEARSALS' as suite,
        (select ambiente from public.api_config) as ambiente_deve_ser_qa,

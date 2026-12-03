@@ -267,24 +267,24 @@ def construir() -> str:
         )
     cabecalho = (
         "-- GENERATED FILE — do not edit. Rebuild: python -I scripts/rene-api/qa/build_qa_runner.py\n"
-        "-- René API consolidated QA runner: 15 steps, ONE SQL Editor execution, QA project only.\n"
+        "-- René API consolidated QA runner: 16 steps, ONE SQL Editor execution, QA project only.\n"
         "--\n"
         "-- Each step is its own transaction (begin ... rollback). PostgreSQL stops the\n"
         "-- whole script at the first error, so later steps never run after a failure,\n"
         "-- and nothing is ever committed. Every assertion message carries its step\n"
         "-- tag, e.g. '[QA-S03 api_termos_busca] B3 ...'.\n"
         "--\n"
-        "-- Expected result: ONE row, resultado = PASS, etapas = 15.\n"
+        "-- Expected result: ONE row, resultado = PASS, etapas = 16.\n"
         "-- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.\n"
         "--\n"
         "-- Steps:\n" + "\n".join(mapa) + "\n\n"
     )
     rodape = (
         "\n-- =============================================================================\n"
-        "-- Reached only if all 15 steps completed without error (fail-fast).\n"
+        "-- Reached only if all 16 steps completed without error (fail-fast).\n"
         "-- =============================================================================\n"
-        "select 'PASS' as resultado, 15 as etapas,\n"
-        "       'S01-S08 suites and S09-S15 rollback rehearsals completed; every step rolled back' as detalhe;\n"
+        "select 'PASS' as resultado, 16 as etapas,\n"
+        "       'S01-S08 suites, S09-S15 rollback rehearsals and S16 simulated-Production suite completed; every step rolled back' as detalhe;\n"
     )
     return cabecalho + "\n".join(blocos) + rodape
 

@@ -1,12 +1,12 @@
 -- GENERATED FILE — do not edit. Rebuild: python -I scripts/rene-api/qa/build_qa_runner.py
--- René API consolidated QA runner: 15 steps, ONE SQL Editor execution, QA project only.
+-- René API consolidated QA runner: 16 steps, ONE SQL Editor execution, QA project only.
 --
 -- Each step is its own transaction (begin ... rollback). PostgreSQL stops the
 -- whole script at the first error, so later steps never run after a failure,
 -- and nothing is ever committed. Every assertion message carries its step
 -- tag, e.g. '[QA-S03 api_termos_busca] B3 ...'.
 --
--- Expected result: ONE row, resultado = PASS, etapas = 15.
+-- Expected result: ONE row, resultado = PASS, etapas = 16.
 -- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.
 --
 -- Steps:
@@ -3806,7 +3806,7 @@ $$;
 rollback;
 
 -- =============================================================================
--- Reached only if all 15 steps completed without error (fail-fast).
+-- Reached only if all 16 steps completed without error (fail-fast).
 -- =============================================================================
-select 'PASS' as resultado, 15 as etapas,
-       'S01-S08 suites and S09-S15 rollback rehearsals completed; every step rolled back' as detalhe;
+select 'PASS' as resultado, 16 as etapas,
+       'S01-S08 suites, S09-S15 rollback rehearsals and S16 simulated-Production suite completed; every step rolled back' as detalhe;
