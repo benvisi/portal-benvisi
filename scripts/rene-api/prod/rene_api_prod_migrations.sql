@@ -17,6 +17,15 @@ begin
   if to_regclass('public.api_config') is not null then
     raise exception 'ABORTADO: the René API is already installed (api_config exists). Do not re-run the migrations; use prod_04_postcheck.sql to inspect.';
   end if;
+  if to_regclass('supabase_migrations.schema_migrations') is null then
+    raise exception 'ABORTADO: migration ledger not found (supabase_migrations.schema_migrations)';
+  end if;
+  if not exists (select 1 from supabase_migrations.schema_migrations where version ~ '^[0-9]{8}_[0-9]{3}$') then
+    raise exception 'ABORTADO: the ledger has no YYYYMMDD_NNN versions; its convention differs from the manual one, decide before registering';
+  end if;
+  if exists (select 1 from supabase_migrations.schema_migrations where version = any(array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'])) then
+    raise exception 'ABORTADO: one of these migration versions is already in the ledger';
+  end if;
   if not exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then
     raise exception 'ABORTADO: Card #48 (20261127_001) is not applied';
   end if;
@@ -818,6 +827,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261127_101_add_api_maquina_foundation.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261127_101', 'add_api_maquina_foundation'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261127_101');
 
 -- ===== BEGIN 20261130_201_exclude_assistente_from_escala_periodo.sql =====
 begin;
@@ -917,6 +930,10 @@ grant execute on function public.get_escala_periodo(text, date, date) to anon;
 
 commit;
 -- ===== END 20261130_201_exclude_assistente_from_escala_periodo.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261130_201', 'exclude_assistente_from_escala_periodo'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_201');
 
 -- ===== BEGIN 20261130_301_add_rene_catalogo.sql =====
 begin;
@@ -1664,6 +1681,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261130_301_add_rene_catalogo.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261130_301', 'add_rene_catalogo'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_301');
 
 -- ===== BEGIN 20261130_401_add_rene_termos_busca.sql =====
 begin;
@@ -1917,6 +1938,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261130_401_add_rene_termos_busca.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261130_401', 'add_rene_termos_busca'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_401');
 
 -- ===== BEGIN 20261130_501_add_rene_vendas_desempenho.sql =====
 begin;
@@ -2345,6 +2370,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261130_501_add_rene_vendas_desempenho.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261130_501', 'add_rene_vendas_desempenho'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261130_501');
 
 -- ===== BEGIN 20261201_101_add_rene_checklist.sql =====
 begin;
@@ -2545,6 +2574,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261201_101_add_rene_checklist.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261201_101', 'add_rene_checklist'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_101');
 
 -- ===== BEGIN 20261201_201_add_rene_operacoes.sql =====
 begin;
@@ -3089,6 +3122,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261201_201_add_rene_operacoes.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261201_201', 'add_rene_operacoes'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_201');
 
 -- ===== BEGIN 20261201_301_add_rene_embalagens_treinamentos.sql =====
 begin;
@@ -3274,6 +3311,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261201_301_add_rene_embalagens_treinamentos.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261201_301', 'add_rene_embalagens_treinamentos'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261201_301');
 
 -- ===== BEGIN 20261202_101_enable_rene_prod_provisioning.sql =====
 -- =============================================================================
@@ -3387,6 +3428,10 @@ notify pgrst, 'reload schema';
 
 commit;
 -- ===== END 20261202_101_enable_rene_prod_provisioning.sql =====
+-- ledger entry, only reached if the migration above committed
+insert into supabase_migrations.schema_migrations (version, name)
+select '20261202_101', 'enable_rene_prod_provisioning'
+where not exists (select 1 from supabase_migrations.schema_migrations where version = '20261202_101');
 
 -- Read-only verification of the install (nothing here activates anything).
 select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace) as rene_endpoints_esperado_19,
@@ -3394,4 +3439,5 @@ select (select count(*) from pg_proc where proname like 'rene\_%' and pronamespa
        (select count(*) from public.api_escopos) as escopos_esperado_11,
        (select ambiente from public.api_config) as ambiente_esperado_nao_configurado,
        (select count(*) from public.api_credenciais) as credenciais_esperado_0,
-       position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok;
+       position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) > 0 as provisionamento_prod_ok,
+       (select count(*) from supabase_migrations.schema_migrations where version = any(array['20261127_101', '20261130_201', '20261130_301', '20261130_401', '20261130_501', '20261201_101', '20261201_201', '20261201_301', '20261202_101'])) as ledger_esperado_9;

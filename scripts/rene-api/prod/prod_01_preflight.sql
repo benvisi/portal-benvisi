@@ -31,6 +31,18 @@ select * from (
   select 9, 'no inventory sync running',
          case when to_regclass('public.estoque_sync_execucoes') is null or not exists (select 1 from public.estoque_sync_execucoes where status = 'executando') then 'PASS' else 'FAIL' end, ''
   union all
+  select 11, 'migration ledger exists and uses the manual YYYYMMDD_NNN convention',
+         case when to_regclass('supabase_migrations.schema_migrations') is not null
+                   and exists (select 1 from supabase_migrations.schema_migrations where version ~ '^[0-9]{8}_[0-9]{3}$') then 'PASS' else 'FAIL' end,
+         'if FAIL the runner refuses to start: decide the registration format first'
+  union all
+  select 12, 'none of the nine René migrations registered in the ledger',
+         case when to_regclass('supabase_migrations.schema_migrations') is not null
+                   and not exists (select 1 from supabase_migrations.schema_migrations where version = any(array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'])) then 'PASS' else 'FAIL' end, ''
+  union all
+  select 13, 'INFO: ledger rows / latest versions', 'INFO',
+         (select count(*)::text || ' rows; latest: ' || coalesce(string_agg(version, ', ' order by version desc) filter (where rn <= 3), '') from (select version, row_number() over (order by version desc) rn from supabase_migrations.schema_migrations) l)
+  union all
   select 10, 'INFO: store sales data present for branch 060420 (last 30 days, rows)', 'INFO',
          (select count(*)::text from public.vendas_diarias_loja where codigo_filial = '060420' and data_venda >= current_date - 30)
 ) q order by n;

@@ -1,5 +1,6 @@
 -- Rollback for 20261202_101_enable_rene_prod_provisioning.sql: restores the
--- QA-only provisioning guard of 20261127_101 (same body). Existing credentials
+-- QA-only provisioning guard of 20261127_101 (byte-identical function body; verified by
+-- scripts/rene-api/qa/prod_rehearsals.sql section B). Existing credentials
 -- are untouched; a prod credential, if one exists, keeps working until revoked
 -- (revoke it first: select public.api_revogar_credencial('<id>', 'rollback');).
 begin;
@@ -49,6 +50,7 @@ begin
      now() + make_interval(days => p_validade_dias))
   returning id into v_id;
 
+  -- Unknown scopes fail on the foreign key.
   insert into public.api_credencial_escopos (id_credencial, escopo)
   select v_id, e from unnest(p_escopos) as e
   on conflict do nothing;

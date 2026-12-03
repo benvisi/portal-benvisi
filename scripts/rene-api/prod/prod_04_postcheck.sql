@@ -4,10 +4,14 @@
 -- A. State and health (every row should say PASS; INFO rows are for reading).
 select * from (
   select 1 n, 'environment is prod' v, case when (select ambiente from public.api_config) = 'prod' then 'PASS' else 'FAIL' end r, (select ambiente from public.api_config) d
-  union all select 2, '19 rene_* endpoints, 19 active, 11 scopes',
+  union all select 2, '19 rene_* endpoints catalogued, 11 scopes',
     case when (select count(*) from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace) = 19
-          and (select count(*) from public.api_endpoints where ativo) = 19
+          and (select count(*) from public.api_endpoints) = 19
           and (select count(*) from public.api_escopos) = 11 then 'PASS' else 'FAIL' end, ''
+  union all select 21, 'INFO: endpoints deliberately disabled (phased rollout)', 'INFO',
+    coalesce((select string_agg(codigo, ', ' order by codigo) from public.api_endpoints where not ativo), 'none')
+  union all select 22, 'migration ledger has all nine René versions',
+    case when (select count(*) from supabase_migrations.schema_migrations where version = any(array['20261127_101','20261130_201','20261130_301','20261130_401','20261130_501','20261201_101','20261201_201','20261201_301','20261202_101'])) = 9 then 'PASS' else 'FAIL' end, ''
   union all select 3, 'René active, exactly one Assistente',
     case when (select count(*) from public.funcionarios where cargo = 'Assistente' and apelido = 'René' and is_active) = 1
           and (select count(*) from public.funcionarios where cargo = 'Assistente') = 1 then 'PASS' else 'FAIL' end, ''
