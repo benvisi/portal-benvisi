@@ -21,13 +21,22 @@ export function ImagensProdutoPainel({ sessionToken }: { sessionToken: string })
   return (
     <Tabs defaultValue="revisao" className="flex flex-col gap-4">
       <TabsList className="grid h-auto w-full grid-cols-3 gap-1 sm:w-[32rem]">
-        <TabsTrigger value="revisao" className="min-h-11">
+        <TabsTrigger
+          value="revisao"
+          className="min-h-11 whitespace-normal px-2 text-center leading-tight"
+        >
           {IMAGENS_PRODUTO_ABA_REVISAO_LABEL}
         </TabsTrigger>
-        <TabsTrigger value="auditoria" className="min-h-11">
+        <TabsTrigger
+          value="auditoria"
+          className="min-h-11 whitespace-normal px-2 text-center leading-tight"
+        >
           {IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL}
         </TabsTrigger>
-        <TabsTrigger value="reaquisicoes" className="min-h-11">
+        <TabsTrigger
+          value="reaquisicoes"
+          className="min-h-11 whitespace-normal px-2 text-center leading-tight"
+        >
           {IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL}
         </TabsTrigger>
       </TabsList>

@@ -1209,7 +1209,7 @@ export const IMAGENS_PRODUTO_ERRO_GENERICO_MESSAGE =
 // Trello #64 — review states, approvals audit and administrator corrections.
 export const IMAGENS_PRODUTO_ABA_REVISAO_LABEL = "Revisão";
 export const IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL = "Aprovações";
-export const IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL = "Rejeições e novas aquisições";
+export const IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL = "Rejeições e pedidos";
 export const IMAGENS_PRODUTO_ESTADO_FILTRO_LABEL = "Situação dos produtos";
 export const IMAGENS_PRODUTO_ESTADO_LABELS = {
   pronta: "Prontos para revisão",
