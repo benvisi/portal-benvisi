@@ -99,7 +99,8 @@ export async function insertCandidate(supabase, { execucaoId, produto, corCodigo
 // before any paid call as a 15-minute lease with its own id; the database
 // refuses a 4th consecutive attempt (TENTATIVAS_PONTUACAO_ESGOTADAS) and a
 // candidate another run is scoring right now (PONTUACAO_EM_ANDAMENTO). Success
-// (registrar_pontuacao_candidato) resets it.
+// (registrar_pontuacao_candidato, which must present the attempt id and only
+// accepts the open, unexpired one) resets it.
 export const ESGOTADAS = "TENTATIVAS_PONTUACAO_ESGOTADAS";
 export const EM_ANDAMENTO = "PONTUACAO_EM_ANDAMENTO";
 
@@ -143,6 +144,15 @@ export async function redefinirTentativasPontuacao(supabase, candidatoId) {
     p_candidato_id: candidatoId,
   });
   if (error) throw new Error(`redefinir_tentativas_pontuacao failed: ${error.message}`);
+}
+
+/**
+ * True when registrar_pontuacao_candidato refused the result because the attempt is
+ * no longer the open one (lease expired or superseded, or the candidate was already
+ * scored). The result was discarded by the database and there is nothing to close.
+ */
+export function resultadoDescartado(err) {
+  return /TENTATIVA_NAO_ABERTA|JA_PONTUADO/.test(String(err?.message ?? ""));
 }
 
 export async function registrarPontuacao(supabase, params) {

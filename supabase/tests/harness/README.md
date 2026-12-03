@@ -21,9 +21,9 @@ or the worker.
 ## Limits
 
 - PGlite has a single connection. Concurrency safeguards (advisory and row
-  locks, the daily-cap lock order, scoring leases) are covered by
-  sequential behaviour tests and static checks, not by real parallel
-  sessions.
+  locks, the daily-cap lock order, scoring leases) are covered here by
+  sequential behaviour tests and static checks; real parallel sessions are
+  exercised by `../concurrency` against a disposable PostgreSQL 17 server.
 - The baseline README describes psql. Here psql meta-commands are commented
   out and the session `search_path` is restored after the baseline, as a
   fresh psql session would have it.

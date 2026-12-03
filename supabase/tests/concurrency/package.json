@@ -1,0 +1,12 @@
+{
+  "name": "portal-sql-concurrency-tests",
+  "private": true,
+  "type": "module",
+  "description": "Real-PostgreSQL concurrency tests for the product-image functions. Needs a DISPOSABLE PostgreSQL 17 server (CONCURRENCY_PG_URL); never Production or QA.",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "pg": "8.13.1"
+  }
+}

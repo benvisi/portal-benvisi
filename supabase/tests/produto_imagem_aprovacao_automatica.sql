@@ -97,7 +97,7 @@ begin
     'public.iniciar_tentativa_pontuacao(uuid)',
     'public.encerrar_tentativa_pontuacao(uuid, uuid, text, text)',
     'public.redefinir_tentativas_pontuacao(uuid)',
-    'public.registrar_pontuacao_candidato(uuid, text, text, text, text, jsonb, text[])'] loop
+    'public.registrar_pontuacao_candidato(uuid, uuid, text, text, text, text, jsonb, text[])'] loop
     if has_function_privilege('anon', fn, 'execute')
        or has_function_privilege('authenticated', fn, 'execute') then
       raise exception 'FAIL privileges: browser role can execute %', fn;
@@ -409,7 +409,7 @@ begin
   select tentativa, tentativa_id into v_n, v_t from public.iniciar_tentativa_pontuacao(v_f);
   perform pg_temp.expect('reset', v_n::text, '1');
   -- Success resets the counter and the lease and closes the door to re-scoring.
-  perform public.registrar_pontuacao_candidato(v_f, u0, 'r', null, null, v_ok - 'secondary_index', '{}');
+  perform public.registrar_pontuacao_candidato(v_f, v_t, u0, 'r', null, null, v_ok - 'secondary_index', '{}');
   select * into v_row from public.produto_imagem_candidatos where id = v_f;
   if v_row.pontuacao_tentativas <> 0 or v_row.pontuacao_tentativa_id is not null then
     raise exception 'FAIL success reset: %', row_to_json(v_row);

@@ -15,6 +15,7 @@ import {
   encerrarTentativaPontuacao,
   iniciarTentativaPontuacao,
   registrarPontuacao,
+  resultadoDescartado,
 } from "./supabase-client.mjs";
 import { parseArgs } from "./args.mjs";
 import { launchSession, closeSession, fetchImageBytes } from "./lacoste.mjs";
@@ -150,13 +151,14 @@ async function main() {
               usage: out.usage,
               imageCount: out.imageCount,
               policy,
+              tentativaId,
             }),
           );
           console.log(JSON.stringify({ produto, cor, persisted: true }));
         }
       } catch (e) {
         console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300) }));
-        if (persist) {
+        if (persist && !resultadoDescartado(e)) {
           await encerrarTentativaPontuacao(
             supabase,
             data.id,

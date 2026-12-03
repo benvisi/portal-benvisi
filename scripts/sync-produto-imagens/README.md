@@ -370,6 +370,14 @@ auth outage is refunded and does not count. An interrupted run keeps its
 reservation counted. Without the migration, `--persist` scoring stops
 (fail closed).
 
+Migration `20261203_001` also requires the attempt id when the result is recorded
+(`registrar_pontuacao_candidato(p_candidato_id, p_tentativa_id, ...)`). The database refuses
+a result whose lease expired, was superseded by a newer attempt, or whose candidate was
+already scored (`TENTATIVA_NAO_ABERTA` / `JA_PONTUADO`); the worker logs it as discarded and
+does not close the attempt. A worker older than this change fails closed against the new
+database (the 7-argument function no longer exists), and this worker needs the migration:
+deploy the migration first, then the worker, and keep the worker stopped in between.
+
 ```powershell
 npm run tentativas                                    # list candidates at the limit (read-only)
 npm run tentativas -- --redefinir=PROD:COR            # dry-run
