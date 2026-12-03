@@ -49,8 +49,8 @@ begin
   -- 4. non-pending rejected (needs a reviewer; use any existing funcionario)
   select id into v_aprov from funcionarios limit 1;
   if v_aprov is not null then
-    insert into produto_imagem_candidatos (execucao_id, produto, cor_codigo, status, lacoste_pid, lacoste_color_id, lacoste_color_label, lacoste_product_name, resolved_url, verification_ok, gallery_json, revisado_por, revisado_em)
-      values (v_exec, 'TEST-REF2', 'T01', 'aprovado', 'TEST-REF2', 'T01', 'Test', 'Test', 'https://x', true, v_gal, v_aprov, now()) returning id into v_aprov;
+    insert into produto_imagem_candidatos (execucao_id, produto, cor_codigo, status, lacoste_pid, lacoste_color_id, lacoste_color_label, lacoste_product_name, resolved_url, verification_ok, gallery_json, revisado_por, revisado_em, final_primary_url)
+      values (v_exec, 'TEST-REF2', 'T01', 'aprovado', 'TEST-REF2', 'T01', 'Test', 'Test', 'https://x', true, v_gal, v_aprov, now(), 'https://x') returning id into v_aprov;
     v_err := false; begin perform registrar_pontuacao_candidato(v_aprov, v_u1, 'r', null, null, '{}', '{}'); exception when others then v_err := true; end;
     assert v_err, 'non-pending accepted';
   end if;

@@ -44,6 +44,11 @@ export function candidatoFixture(
     avaliacoes_ia: AVALIACOES,
     limitacoes: ["Poucas vistas"],
     criado_em: "2026-10-30T12:00:00Z",
+    estado: "pronta",
+    pontuacao_tentativas: 0,
+    origem: "aquisicao",
+    origem_motivo: null,
+    exige_aprovacao_humana: false,
     ...overrides,
   };
 }

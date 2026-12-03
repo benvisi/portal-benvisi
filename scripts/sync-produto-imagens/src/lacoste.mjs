@@ -21,11 +21,20 @@ const PARTIALS_PATH = "/on/demandware.store/Sites-BRECOM-Site/pt_BR/Product-Part
 const FETCH_TIMEOUT_MS = 20000;
 const NAV_TIMEOUT_MS = 60000;
 
-export async function launchSession() {
-  const browser = await chromium.launch({ headless: false });
-  const context = await browser.newContext();
-  const page = await context.newPage();
+// Bounds the whole session start (browser launch + homepage + consent). Healthy
+// starts take ~5-10 s; per-item acquisition afterwards is not affected.
+export const SESSION_INIT_TIMEOUT_MS = 90_000;
 
+/** Session start failed (site/network/browser); transient from the batch's view. */
+export class SessionInitError extends Error {
+  constructor(cause) {
+    super(`session init failed: ${cause?.message ?? cause}`);
+    this.name = "SessionInitError";
+    this.cause = cause;
+  }
+}
+
+async function openHomepage(page) {
   await page.goto(HOMEPAGE_URL, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
   await page.waitForTimeout(1500);
 
@@ -35,9 +44,54 @@ export async function launchSession() {
     await consentBtn.click().catch(() => {});
     await page.waitForTimeout(1000);
   }
+  return new URL(page.url()).origin;
+}
 
-  const origin = new URL(page.url()).origin;
-  return { browser, page, origin };
+/**
+ * Opens the headed browser session. On any failure or timeout the browser is
+ * closed before rethrowing (an orphaned Chromium kept acquire.mjs alive on
+ * 2026-11-27). `launch` and `timeoutMs` are injectable for tests.
+ */
+export async function launchSession({
+  launch = () => chromium.launch({ headless: false }),
+  timeoutMs = SESSION_INIT_TIMEOUT_MS,
+} = {}) {
+  let timer;
+  let abandoned = false;
+  let launched = null;
+  let closing = null;
+  const closeOnce = () => (closing ??= launched.close().catch(() => {}));
+  const start = (async () => {
+    launched = await launch();
+    const browser = launched;
+    try {
+      if (abandoned) throw new Error("session init abandoned after timeout");
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const origin = await openHomepage(page);
+      if (abandoned) throw new Error("session init abandoned after timeout");
+      return { browser, page, origin };
+    } catch (err) {
+      // Every failure path closes the browser this attempt launched.
+      await closeOnce();
+      throw err;
+    }
+  })();
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`session init exceeded ${timeoutMs} ms`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([start, timeout]);
+  } catch (err) {
+    // On timeout the in-flight start closes its browser at its next step (or now,
+    // if it has already finished).
+    abandoned = true;
+    if (launched) await closeOnce(); // also unblocks a hung navigation
+    start.then(closeOnce, () => {});
+    throw new SessionInitError(err);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function closeSession(session) {

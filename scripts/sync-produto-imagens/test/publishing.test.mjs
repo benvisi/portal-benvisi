@@ -274,7 +274,7 @@ test("dry-run plan validates without fetching or writing", () => {
 });
 
 test("publish CLI args: dry-run default, explicit --persist, bounded limit", () => {
-  assert.deepEqual(parsePublishArgs([]), { persist: false, limit: 5 });
+  assert.deepEqual(parsePublishArgs([]), { persist: false, limit: 5, resumoJson: null });
   assert.equal(parsePublishArgs(["--persist"]).persist, true);
   assert.throws(() => parsePublishArgs(["--persist", "--dry-run"]));
   assert.throws(() => parsePublishArgs(["--limit=21"]));

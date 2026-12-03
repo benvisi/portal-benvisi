@@ -17,21 +17,28 @@
 // (Lacoste miss) and to an in-memory "tried in this run" set (crashes), so it can
 // never be selected twice in one run. Resumable: a re-run first scores candidates
 // that were acquired but not scored, then continues the selection.
+//
+// Transient acquisition failures (session start, timeout) are retried with backoff
+// and stop the run when exhausted; a timed-out worker is killed with its process
+// tree. Scoring failures are capped per candidate across runs (database counter, score.mjs).
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import dotenv from "dotenv";
 
 import { createWorkerClient } from "./supabase-client.mjs";
-import { acquireRunLock } from "./runlock.mjs";
+import { acquireOrInheritRunLock } from "./runlock.mjs";
 import {
   CHUNK_SIZE,
   DEFAULT_MAX_STOCK_AGE_HOURS,
   MAX_EMPTY_CHUNKS,
+  MAX_SCORE_ATTEMPTS,
   addSkip,
   avaliarFrescor,
   chunk,
+  defaultLoteLockFile,
   defaultSkipFile,
   escolherLote,
   keyOf,
@@ -39,6 +46,7 @@ import {
   parseLoteArgs,
   toProdutosArg,
 } from "./lote-selecao.mjs";
+import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(here, "..", ".env") });
@@ -50,27 +58,35 @@ const RPC_MAX_ROWS = 200;
 let currentChild = null;
 let interrupted = false;
 
-function runWorker(script, args) {
+/**
+ * Runs a worker script and resolves its exit code. On timeout the worker's whole
+ * process tree (including any Chromium it launched) is killed and EXIT_TIMEOUT is
+ * returned. Exported (time limit and environment injectable) for tests and the pipeline.
+ */
+export function runWorker(script, args, { timeoutMs = CHUNK_TIMEOUT_MS, env = process.env } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(here, script), ...args], {
+    const child = spawn(process.execPath, [path.resolve(here, script), ...args], {
       cwd: path.join(here, ".."),
+      env,
       stdio: ["ignore", "inherit", "inherit"],
+      // POSIX: own process group so killTree can signal the worker and its children.
+      detached: process.platform !== "win32",
+      windowsHide: true,
     });
     currentChild = child;
+    let timedOut = false;
     const timer = setTimeout(() => {
-      stamp(`${script}: tempo limite do bloco; encerrando`);
-      child.kill();
-    }, CHUNK_TIMEOUT_MS);
-    child.on("exit", (code) => {
+      timedOut = true;
+      stamp(`${path.basename(script)}: tempo limite do bloco; encerrando a árvore de processos`);
+      killTree(child.pid);
+    }, timeoutMs);
+    const done = (code) => {
       clearTimeout(timer);
-      currentChild = null;
-      resolve(code ?? 1);
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      currentChild = null;
-      resolve(1);
-    });
+      if (currentChild === child) currentChild = null;
+      resolve(timedOut ? EXIT_TIMEOUT : (code ?? 1));
+    };
+    child.on("exit", done);
+    child.on("error", () => done(1));
   });
 }
 
@@ -90,7 +106,21 @@ async function candidatosPendentes(supabase, items) {
   return found;
 }
 
-const contarProntos = (found) => [...found.values()].filter((d) => d.scoring_notes).length;
+/**
+ * Scores a block through score.mjs and returns { code, prontos, tentados, chaves }
+ * (chaves: PRODUTO:COR keys scored by this call).
+ * score.mjs reserves each attempt in the database first, so a candidate at the
+ * retry limit is skipped there (and stays pending for human review).
+ */
+async function pontuar(supabase, items) {
+  if (items.length === 0) return { code: 0, prontos: 0, tentados: 0, chaves: [] };
+  const code = await runWorker("score.mjs", [`--produtos=${toProdutosArg(items)}`, "--persist"]);
+  const found = await candidatosPendentes(supabase, items);
+  const chaves = items
+    .filter((i) => found.get(keyOf(i.produto, i.cor_codigo))?.scoring_notes)
+    .map((i) => keyOf(i.produto, i.cor_codigo));
+  return { code, prontos: chaves.length, tentados: items.length, chaves };
+}
 
 async function totalAguardandoRevisao(supabase) {
   const { count, error } = await supabase
@@ -133,7 +163,8 @@ async function contarSemPontuacao(supabase) {
     .from("produto_imagem_candidatos")
     .select("produto", { count: "exact", head: true })
     .eq("status", "pendente")
-    .is("scoring_notes", null);
+    .is("scoring_notes", null)
+    .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS);
   if (error) throw new Error(`count sem pontuação: ${error.message}`);
   return count;
 }
@@ -146,6 +177,7 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
     .select("produto,cor_codigo")
     .eq("status", "pendente")
     .is("scoring_notes", null)
+    .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS)
     .order("criado_em")
     .limit(limit);
   if (error) throw new Error(`select sem pontuação: ${error.message}`);
@@ -164,17 +196,17 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
       motivo = "interrompido";
       break;
     }
-    const code = await runWorker("score.mjs", [`--produtos=${toProdutosArg(bloco)}`, "--persist"]);
-    const prontos = contarProntos(await candidatosPendentes(supabase, bloco));
-    r.tentados += bloco.length;
+    const { code, prontos, tentados } = await pontuar(supabase, bloco);
+    r.tentados += tentados;
     r.sucesso += prontos;
-    r.falhas += bloco.length - prontos;
+    r.falhas += tentados - prontos;
     stamp(`progresso: ${r.sucesso} pontuados, ${r.falhas} falhas de ${r.tentados} tentados`);
     if (code === 2) {
       motivo = "créditos ou autenticação da Anthropic (parado; recarregue e rode de novo)";
       process.exitCode = 2;
       break;
     }
+    if (tentados === 0) continue;
     semProgresso = prontos === 0 ? semProgresso + 1 : 0;
     if (semProgresso >= 2) {
       motivo = "2 blocos seguidos sem nenhuma pontuação (veja o log)";
@@ -189,36 +221,89 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
 }
 
 async function main() {
-  const { persist, limit, round, scoreOnly } = parseLoteArgs(process.argv.slice(2));
+  const { persist, limit, round, scoreOnly, maxPontuacoes, maxMinutos, resumoJson } = parseLoteArgs(
+    process.argv.slice(2),
+  );
   const supabase = createWorkerClient();
   stamp(
-    `Lote de imagens: modo=${persist ? "PERSIST" : "dry-run"}${scoreOnly ? " SOMENTE-PONTUAÇÃO" : ""} meta=${limit} rodada=${round}`,
+    `Lote de imagens: modo=${persist ? "PERSIST" : "dry-run"}${scoreOnly ? " SOMENTE-PONTUAÇÃO" : ""} meta=${limit} rodada=${round}` +
+      (maxPontuacoes !== null ? ` max-pontuacoes=${maxPontuacoes}` : "") +
+      (maxMinutos !== null ? ` max-minutos=${maxMinutos}` : ""),
   );
 
-  const lock = persist
-    ? acquireRunLock(
-        process.env.LOTE_LOCK_FILE ||
-          path.join(process.env.TEMP || "/tmp", "portal-benvisi-lote.lock"),
-      )
-    : null;
+  const resumo = {
+    codigo: persist ? "meta_atingida" : "previa",
+    motivo: persist ? "meta atingida" : "dry-run",
+    prontos: 0,
+    adquiridos: 0,
+    naoEncontrados: 0,
+    semPontuacao: 0,
+    rodadas: 0,
+    chamadas: 0,
+    pontuados: [],
+  };
+  const escreverResumo = () => {
+    if (!resumoJson) return;
+    fs.mkdirSync(path.dirname(path.resolve(resumoJson)), { recursive: true });
+    fs.writeFileSync(
+      resumoJson,
+      JSON.stringify({ ...resumo, exitCode: process.exitCode ?? 0 }, null, 2),
+    );
+  };
+
+  const lock = persist ? acquireOrInheritRunLock(defaultLoteLockFile()) : null;
   if (lock && !lock.acquired) {
     stamp(
       `outra execução em andamento (pid ${lock.holder.pid}); nada a fazer (lock: ${lock.file})`,
     );
+    Object.assign(resumo, { codigo: "bloqueado", motivo: "outra execução em andamento" });
+    escreverResumo();
     return;
   }
   const onSignal = () => {
     interrupted = true;
     stamp("interrompido; finalizando o bloco atual");
-    currentChild?.kill();
+    if (currentChild) killTree(currentChild.pid);
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
 
-  const resumo = { prontos: 0, adquiridos: 0, naoEncontrados: 0, semPontuacao: 0, rodadas: 0 };
+  const prazo = maxMinutos === null ? Infinity : Date.now() + maxMinutos * 60_000;
+  const restante = () => (maxPontuacoes === null ? Infinity : maxPontuacoes - resumo.chamadas);
+  let parado = false;
+  const parar = (codigo, motivo, exitCode) => {
+    Object.assign(resumo, { codigo, motivo });
+    if (exitCode !== undefined) process.exitCode = exitCode;
+    parado = true;
+  };
+  // Checked between blocks: signals, wall-clock limit and the paid-call budget.
+  const deveParar = () => {
+    if (parado) return true;
+    if (interrupted) parar("interrompido", "interrompido", 130);
+    else if (Date.now() >= prazo) parar("tempo_limite", `limite de ${maxMinutos} min atingido`);
+    else if (restante() <= 0)
+      parar("limite_chamadas", `limite de ${maxPontuacoes} pontuação(ões) atingido`);
+    return parado;
+  };
+  // Scores at most the remaining budget; the rest stays acquired and is resumed later.
+  const pontuarDentroDoLimite = async (items) => {
+    const lista = items.slice(0, Math.max(0, Math.min(items.length, restante())));
+    const r = await pontuar(supabase, lista);
+    resumo.chamadas += r.tentados;
+    resumo.prontos += r.prontos;
+    resumo.semPontuacao += r.tentados - r.prontos;
+    resumo.pontuados.push(...r.chaves);
+    if (r.code === 2)
+      parar(
+        "creditos_anthropic",
+        "créditos ou autenticação da Anthropic (parado; recarregue e rode de novo)",
+        2,
+      );
+    return r;
+  };
+
   const tentados = new Set();
   let vazios = 0;
-  let motivo = "meta atingida";
 
   try {
     if (scoreOnly) {
@@ -231,6 +316,7 @@ async function main() {
       .select("produto,cor_codigo")
       .eq("status", "pendente")
       .is("scoring_notes", null)
+      .lt("pontuacao_tentativas", MAX_SCORE_ATTEMPTS)
       .order("criado_em")
       .limit(limit);
     if (semNotaErr) throw new Error(`select sem pontuação: ${semNotaErr.message}`);
@@ -238,17 +324,13 @@ async function main() {
 
     if (persist) {
       for (const bloco of chunk(semNota)) {
-        if (interrupted || resumo.prontos >= limit) break;
+        if (resumo.prontos >= limit || deveParar()) break;
         stamp(`pontuando ${bloco.length} candidato(s) pendente(s) anteriores`);
-        await runWorker("score.mjs", [`--produtos=${toProdutosArg(bloco)}`, "--persist"]);
-        const depois = await candidatosPendentes(supabase, bloco);
-        const prontos = contarProntos(depois);
-        resumo.prontos += prontos;
-        resumo.semPontuacao += bloco.length - prontos;
+        await pontuarDentroDoLimite(bloco);
       }
     }
 
-    while (resumo.prontos < limit && !interrupted) {
+    while (resumo.prontos < limit && !deveParar()) {
       const falta = limit - resumo.prontos;
       const sel = await selecionar(supabase, falta, round, tentados);
       resumo.rodadas += 1;
@@ -261,24 +343,44 @@ async function main() {
       for (const c of sel.chosen) {
         stamp(`  ${c.produto}:${c.cor_codigo}  estoque=${c.estoque_total}`);
       }
+      resumo.selecionadas = (resumo.selecionadas ?? 0) + sel.chosen.length;
       if (!persist) {
         stamp("dry-run: nenhuma aquisição, pontuação ou gravação foi feita.");
+        resumo.elegiveis = sel.eligible;
         return;
       }
       if (sel.chosen.length === 0) {
-        motivo = "sem mais combinações elegíveis";
+        parar("sem_elegiveis", "sem mais combinações elegíveis");
         break;
       }
 
       for (const bloco of chunk(sel.chosen)) {
-        if (interrupted) break;
+        if (deveParar()) break;
         for (const b of bloco) tentados.add(keyOf(b.produto, b.cor_codigo));
         const lista = toProdutosArg(bloco);
         stamp(`adquirindo: ${lista}`);
-        const code = await runWorker("acquire.mjs", [
-          `--produtos=${lista}`,
-          `--limit=${CHUNK_SIZE}`,
-        ]);
+        // Transient failures (session start, timeout) are retried with backoff;
+        // acquire.mjs skips combinations that already have a pending candidate.
+        const tentativa = await comRetentativas(
+          () => runWorker("acquire.mjs", [`--produtos=${lista}`, `--limit=${CHUNK_SIZE}`]),
+          {
+            shouldStop: () => interrupted,
+            onRetry: ({ code: c, attempt, delay }) =>
+              stamp(
+                `aquisição falhou (código ${c}, tentativa ${attempt}); nova tentativa em ${delay / 1000}s`,
+              ),
+          },
+        );
+        const code = tentativa.code;
+        if (tentativa.exhausted) {
+          parar(
+            "falha_sistemica_aquisicao",
+            `falha sistêmica na aquisição (código ${code} após ${tentativa.attempts} tentativas; ` +
+              `site ou rede indisponível?)`,
+            1,
+          );
+          break;
+        }
         const achados = await candidatosPendentes(supabase, bloco);
         const faltando = bloco.filter((b) => !achados.has(keyOf(b.produto, b.cor_codigo)));
         resumo.adquiridos += achados.size;
@@ -293,38 +395,37 @@ async function main() {
         if (achados.size === 0) {
           vazios += 1;
           if (vazios >= MAX_EMPTY_CHUNKS) {
-            motivo = `${MAX_EMPTY_CHUNKS} blocos seguidos sem nenhum candidato (bloqueio do site?)`;
-            interrupted = true;
-            process.exitCode = 1;
+            parar(
+              "site_bloqueado",
+              `${MAX_EMPTY_CHUNKS} blocos seguidos sem nenhum candidato (bloqueio do site?)`,
+              1,
+            );
             break;
           }
           continue;
         }
         vazios = 0;
-        if (interrupted) break;
+        if (deveParar()) break;
         stamp(`pontuando ${achados.size} candidato(s)`);
-        await runWorker("score.mjs", [
-          `--produtos=${toProdutosArg([...achados.values()])}`,
-          "--persist",
-        ]);
-        const prontos = contarProntos(await candidatosPendentes(supabase, bloco));
-        resumo.prontos += prontos;
-        resumo.semPontuacao += achados.size - prontos;
+        await pontuarDentroDoLimite([...achados.values()]);
         stamp(`progresso: prontos ${resumo.prontos}/${limit}`);
       }
     }
 
-    if (interrupted && motivo === "meta atingida") motivo = "interrompido";
     const aguardando = persist ? await totalAguardandoRevisao(supabase) : "—";
     stamp(
-      `RESUMO: motivo="${motivo}" prontos=${resumo.prontos}/${limit} adquiridos=${resumo.adquiridos} ` +
+      `RESUMO: motivo="${resumo.motivo}" prontos=${resumo.prontos}/${limit} adquiridos=${resumo.adquiridos} ` +
         `sem-pontuação=${resumo.semPontuacao} não-encontrados=${resumo.naoEncontrados} ` +
-        `rodadas=${resumo.rodadas} aguardando-revisão-total=${aguardando}`,
+        `chamadas=${resumo.chamadas} rodadas=${resumo.rodadas} aguardando-revisão-total=${aguardando}`,
     );
-    if (interrupted && !process.exitCode) process.exitCode = 130;
+  } catch (e) {
+    Object.assign(resumo, { codigo: "erro", motivo: String(e.message).slice(0, 500) });
+    process.exitCode = 1;
+    throw e;
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    escreverResumo();
     lock?.release();
   }
 }
