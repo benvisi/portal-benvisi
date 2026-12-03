@@ -1,6 +1,8 @@
 -- René API — final QA post-check (read-only). Run FIRST (pre-check) and LAST
--- in the manual package. Expected values are the QA state verified after all
--- slices were applied and the D2.1 correction (2026-12-01). Also detects a
+-- in the manual package. Expected values are the QA state verified after the
+-- 2026-12-02 end-to-end session was closed and its dataset cleaned up (3 API
+-- credentials, all revoked; audit 98, failure counters 6, rate-limit windows 9).
+-- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
 -- unrelated QA activity (another person using QA) must be investigated, not
@@ -48,8 +50,8 @@ esperado(item, valor) as (
     ('rene_* endpoints', '19'), ('active catalogued endpoints', '19'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),
-    ('API credentials', '1'), ('ACTIVE API credentials', '0'), ('test credentials rene_qa_0000*', '0'),
-    ('audit rows', '62'), ('failure-counter rows', '3'), ('rate-limit windows', '3'), ('René suggestions', '0'),
+    ('API credentials', '3'), ('ACTIVE API credentials', '0'), ('test credentials rene_qa_0000*', '0'),
+    ('audit rows', '98'), ('failure-counter rows', '6'), ('rate-limit windows', '9'), ('René suggestions', '0'),
     ('fixture employees', '0'), ('fixture inventory ZZQA*', '0'), ('fixture colour map *QA', '0'), ('fixture search terms', '0'),
     ('fixture image files', '0'), ('fixture sales (QA90x)', '0'), ('contagens', '0'), ('training modules', '0'),
     ('Escala publications', '0'), ('checklist rows', '0'), ('Escala excludes Assistente', 'true')

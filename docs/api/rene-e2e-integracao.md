@@ -203,6 +203,8 @@ Until then, René must **fail closed** (report that it has no credential, never 
 
 ---
 
+**QA login convention (2026-12-02).** Fictional QA accounts for interactive login use PIN `0000` (see Blueprint §4.4). It does not apply to René, machine identities, security-test credentials or Production. QA Admin was reset to it for M-05 (only that account was changed).
+
 # Stage B — Functional testing (execute on review)
 
 Run on **one day, D0, Monday to Saturday**. Sunday's store hours (14:00–21:00) change the Escala section labels the matrix expects. Start in the morning: the dataset's "today" views (Lista da Vez, today's check-in, controls) are valid on D0 only.

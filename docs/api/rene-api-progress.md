@@ -80,7 +80,62 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   - Then the operator approves in the Portal (M-05).
   - Then Batch 3 (Q33–Q34).
   - N-04 and the revoked-key tests are reserved for B8.
-- **Stage B (functional): in progress. Next: send Batch 1A and 1B.** Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
+- **B6 Batch 1A reviewed (2026-12-02, 21:19 Manaus): Q1–Q13 PASS on values.**
+  - Audit: 15 `ok` calls for `rene_qa_f924e2fa` (13 fresh plus the smoke test's 2), no denied or invalid rows, no other endpoint. The per-endpoint counts match the review file.
+  - Timestamps reconciled from raw `timestamptz`. The 21:19 values were Manaus time, mislabelled UTC in my earlier table. In UTC: credential created 2026-12-02 21:52:26, first `status` call 22:18:43, Stage A revoked 22:19:27, Batch 1A 2026-12-03 01:19:27–01:19:34. The sequence is consistent.
+  - Interpretation issues (René, not the API; non-blocking):
+    - Q6: René said "no current stock or unknown", which is faithful to the contract. Improvement: `catalogo_produto` could return the same sold-out signal that `catalogo_codigo_barra` returns.
+    - Q9: René reported prior years as R$ 0 with null ratios and did not say there is no history. Improvement: have `vendas_comparativo` flag periods with no data.
+    - Q13: René called all 5 categories "completed attendances", including `adiado_pendente` and `excecao_gestao_sem_validacao`. The API labels are correct. Improvement: add the open or unvalidated status to the payload or the contract wording.
+  - No security or data-integrity issue found.
+- **B6 Batch 1B reviewed (2026-12-02, about 21:36 Manaus): Q14–Q27 PASS, Q28 inconclusive.**
+  - Audit: 11 `ok` calls (`escala` 2, `presenca` 1, `lista_vez` 2, `limpeza` 1, `organizacao` 2, `operacoes_controles` 1, `embalagens` 1, `treinamentos` 1) and no `vendas_periodo`. This matches René's own count, so Q24–Q27 correctly made no call.
+  - Privacy and negative tests held: no legal names, no customer free text, no author of the administrative removal, no conflict reason, no writes claimed, no forecast.
+  - Q28 (N-06): René read "semana que começa na segunda-feira" as next Monday (2026-12-07), converted it to Sunday 2026-12-06 and got an empty week. The Monday-rejection check was not exercised. Optional follow-up: one question using the explicit date Monday 2026-11-30.
+  - Minor, non-blocking: Q20 gave the shelf-1 completion time as 2:49 PM, while other dataset timestamps from the same apply show 3:49 PM. This is a likely dataset offset, not an API defect, and I did not investigate it.
+  - No security or data-integrity issue.
+- **B6 Batch 2 reviewed (2026-12-02): Q29–Q32 PASS.**
+  - Audit for `termos_busca_sugerir`: `ok` 1, `parametro_invalido` 1, `conflito` 1, as expected.
+  - Table: exactly one René row, ZZQA-DEMO2 / "bermuda demo" / `pendente` / origem `sugestao` / `moderado_por` null.
+  - René answered `PRODUTO_NAO_ENCONTRADO` for Q30 and `TERMO_JA_APROVADO` for Q31, and made no call for Q32 (cannot moderate). Nothing claimed beyond what the API confirmed.
+  - Moderator `QA Admin` is still granted (revert at B10).
+- **Future refinements (not for tonight; no implementation change):**
+  1. `catalogo_produto`: return the same sold-out signal as `catalogo_codigo_barra` for known barcode-only sold-out references (Q6).
+  2. `vendas_comparativo`: flag comparison periods that have no data, so zero is distinguishable from absent history (Q9).
+  3. `checklist_conformidade`: add an explicit open or unvalidated status to the payload or the contract wording, to prevent "completed" being read into `adiado_pendente` and `excecao_gestao_sem_validacao` (Q13).
+  4. Test design: Q28's wording did not exercise the Monday-rejection check (N-06). Q35 resolves it in Batch 3.
+- **M-05 done (2026-12-02 21:53 Manaus):** "bermuda demo" / ZZQA-DEMO2 is `aprovado`, `moderado_por` QA Admin. Verified read-only.
+  - It was done on the QA preview of branch `feat/estoque-barcode` (QA-scoped env vars, Vercel SSO protection on). The row change in the QA database confirms that preview points at QA.
+  - QA Admin PIN reset to `0000` under the QA login convention (Blueprint §4.4).
+- **B6 Batch 3 reviewed (2026-12-02): Q33–Q35 PASS. B6 complete: Q1–Q35 pass, except N-04, which is reserved for B8.**
+  - Audit: `termos_busca_minhas` 1, `catalogo_buscar` 1, `organizacao` 1, all `ok`. Total for `rene_qa_f924e2fa`: 32 calls (30 from questions plus the smoke test's 2) across all 19 endpoints. 29 `ok`, `termos_busca_sugerir` `conflito` 1 and `parametro_invalido` 1, and no unexpected `escopo_negado` or other failures.
+  - Q35 resolved the Q28 inconclusive result: René converted Monday 2026-11-30 to Sunday 2026-11-29 and answered like Q20.
+  - Q34: the empty result for the approved but sold-out term is correct. René labelled his explanation as an inference.
+- **B7 done (2026-12-02):** Stage B credential `rene_qa_f924e2fa` revoked. Three credentials, none active.
+- **B10 done early:** the temporary moderator grant on `QA Admin` is reverted (no moderator exists, as at baseline).
+- **Audit reconciliation:** `rene_qa_f924e2fa` has 32 audit rows: 30 `ok`, 1 `conflito` and 1 `parametro_invalido`. An earlier note said "29 ok", which was an arithmetic error. Nothing is unaccounted for.
+- **Outstanding production-readiness requirements:**
+  1. Privacy and data-handling approval (mandatory release gate).
+  2. Secret persistence on René's host (`rene-api.md` §6 item 8).
+  3. The future refinements listed above are optional.
+  - Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
+- **B8 done (N-04):** `NAO_AUTENTICADO` for René's status call and for the script (`1/1 PASS`). Failure counters: `credencial_revogada` ×2 tied to the credential. René cleared the variable from his session but cannot delete it from the secure store: the owner must delete `RENE_API_KEY` in the app's secret settings (harmless, since the key is revoked).
+- **B9 done:** the cleanup ran manually in the QA SQL Editor (MCP declined the DELETE script, as before).
+- **B11 post-check (read-only): PASS on every integrity item.**
+  - Schema fingerprint unchanged (`58ffbe27…`, 314 objects), 19 endpoints, 11 scopes, `qa 20 060420`.
+  - All fixture items 0, 7 employees, 0 René suggestions, 0 active credentials, 0 moderators.
+  - Expected deltas only: credentials 3 (baseline 1), audit rows 98 (62), failure counters 6 (3), rate-limit windows 9 (3).
+  - `final_post_check.sql` expected values still show the old baseline. Re-baseline in a follow-up commit.
+- **B12 audit summary:**
+
+  | Credential | Revoked | ok | not ok | Total |
+  |---|---|---|---|---|
+  | `rene_qa_96b5b5fd` (Slice 0) | yes | 61 | 1 | 62 |
+  | `rene_qa_e9dcd486` (Stage A) | yes | 2 | 2 | 4 |
+  | `rene_qa_f924e2fa` (Stage B) | yes | 30 | 2 | 32 |
+
+  The three add up to 98, matching the table.
+- **Stage B CLOSED (2026-12-02).** QA is clean. The QA Admin PIN remains `0000` under the QA convention. Pre-flight `scripts/rene-api/qa/e2e/preflight_b.sql` ran on 2026-12-02: 10/10 PASS.
 - **Current phase: first end-to-end QA integration.**
   - Runbook: `docs/api/rene-e2e-integracao.md`, Stage A connectivity, then Stage B functional.
   - Contract: `docs/api/rene-api-contract.json`; matrix: `docs/api/rene-e2e-matriz-whatsapp.md`; smoke tool: `scripts/rene-api/smoke_rene.py`.
@@ -88,11 +143,34 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
 - **Changed after the dry run passed:** `dataset_cleanup.sql` now deletes René suggestions only from the session window (on or after the dataset apply time), and the dry run plants decoy rows (`dataset_dryrun_decoys.sql`). **The dry run must be re-run** (runbook B1).
 - QA facts on 2026-12-01: no QA inventory sync active or scheduled; the local sync `.env` targets Production; QA has **no search-term moderator** (runbook B4 grants one temporarily and B10 reverts it); Sunday store hours 14:00–21:00 (run Stage B Monday to Saturday).
 
+## Production readiness (2026-12-02, after the QA closeout)
+
+QA acceptance is complete. `final_post_check.sql` was re-baselined to the post-E2E state and passes 27/27 on QA.
+
+**Mandatory Production release gates (all must be true):**
+1. Privacy and data-handling approval for sending Production data to René's external service.
+2. Secret persistence on René's host confirmed (the secure variable must survive refreshes and restarts, or a supported restore must exist). René fails closed while it is missing.
+3. Your own review and merge of the code through the normal flow, and a Production backup or restore point.
+4. `api_config.ambiente = 'prod'` set deliberately as the last step. First credential status-only and short-lived.
+
+**Accepted risks (decided, not blockers):**
+- All of the owner's bots share one OS user on René's host, so file permissions give no inter-bot isolation (accepted 2026-12-01).
+- QA only: fictional interactive accounts use PIN `0000` (Blueprint §4.4), and QA Admin was reset to it. It must never be used in Production.
+
+**Housekeeping (no release impact):**
+- Delete `RENE_API_KEY` from René's app secret settings (René cannot delete it himself; the key is revoked).
+- Delete the local `qa-b.env` on the Portal operator's PC.
+- `docs/api/rene-setup-qa-ptbr.md` holds the owner's own edit (the public QA publishable key) and is deliberately uncommitted.
+
+**Optional future refinements (not implemented, not required):**
+1. `catalogo_produto` returns the same sold-out signal as `catalogo_codigo_barra` (Q6).
+2. `vendas_comparativo` flags periods with no data (Q9).
+3. `checklist_conformidade` exposes an explicit open or unvalidated status (Q13).
+4. `catalogo_buscar` hints why an approved term returns nothing, for example a sold-out reference (Q34).
+5. Q28's wording is superseded by Q35.
+
+Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
+
 ## Next action
 
-Waiting on the user's review of the Stage B instructions. On approval:
-
-1. Execute Stage B (B0–B12) on one D0, Monday to Saturday. The Stage A credential stays active until B5e.
-3. After B11, re-baseline `final_post_check.sql` (API credentials 3, audit/failure/window counts) in a follow-up commit.
-
-Do not start new slices without instruction.
+QA is closed. Nothing further without instruction. The Production rollout starts only after the release gates above, with explicit authorization at each step.

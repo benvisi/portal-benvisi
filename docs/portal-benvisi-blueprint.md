@@ -272,6 +272,14 @@ Portal Benvisi is **not yet** declared operational production. The current Supab
 - the current environment may continue to be used for product demos and controlled exploration after a merge;
 - transactional test/demo data will be cleaned in a deliberate pre-production cleanup pass before real operational launch — no cleanup tooling exists or is scoped yet, and none should be built speculatively ahead of that decision.
 
+### Standing QA convention: PIN `0000` (decided 2026-12-02)
+
+In the **QA Supabase project only** (`fupdeihsucacsprunljk`), fictional accounts meant for interactive login use PIN `0000`, unless a specific test requires otherwise.
+
+- It never applies to Production accounts, accounts deliberately blocked from logging in, machine identities (such as the René `Assistente` employee), or security-test credentials.
+- It is a QA-only convenience for fictional data. It must never be copied into Production, real-employee data, or any shared credential.
+- PINs are still never logged or documented per account, apart from this convention.
+
 ---
 
 # 5. Security and Trust Model
