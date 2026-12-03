@@ -1209,7 +1209,7 @@ export const IMAGENS_PRODUTO_ERRO_GENERICO_MESSAGE =
 // Trello #64 — review states, approvals audit and administrator corrections.
 export const IMAGENS_PRODUTO_ABA_REVISAO_LABEL = "Revisão";
 export const IMAGENS_PRODUTO_ABA_AUDITORIA_LABEL = "Aprovações";
-export const IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL = "Nova aquisição";
+export const IMAGENS_PRODUTO_ABA_REAQUISICOES_LABEL = "Rejeições e novas aquisições";
 export const IMAGENS_PRODUTO_ESTADO_FILTRO_LABEL = "Situação dos produtos";
 export const IMAGENS_PRODUTO_ESTADO_LABELS = {
   pronta: "Prontos para revisão",
@@ -1274,7 +1274,7 @@ export const IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_VAZIO_MESSAGE =
   "Nenhuma nova aquisição aguardando.";
 export const IMAGENS_PRODUTO_REJEITADAS_TITLE = "Rejeitadas";
 export const IMAGENS_PRODUTO_REJEITADAS_AJUDA =
-  "Produtos cuja última decisão foi a rejeição. Você pode pedir uma nova aquisição das imagens.";
+  "Produtos cuja última decisão foi a rejeição. Você pode reavaliar as imagens já adquiridas ou pedir uma nova aquisição.";
 export const IMAGENS_PRODUTO_REJEITADAS_VAZIO_MESSAGE = "Nenhuma rejeição para rever.";
 export const IMAGENS_PRODUTO_REAQUISICOES_ERRO_MESSAGE =
   "Não foi possível carregar as novas aquisições. Tente novamente.";
@@ -1283,6 +1283,12 @@ export const IMAGENS_PRODUTO_SOLICITADO_POR_PREFIX = "Solicitado por";
 export const IMAGENS_PRODUTO_MOTIVO_PREFIX = "Motivo:";
 export const IMAGENS_PRODUTO_REAQUISICAO_REJEITADA_DESCRICAO =
   "As imagens serão buscadas novamente no site da Lacoste na próxima execução. A rejeição continua no histórico. O novo resultado exigirá aprovação humana.";
+export const IMAGENS_PRODUTO_REAVALIAR_LABEL = "Reavaliar imagens";
+export const IMAGENS_PRODUTO_REAVALIAR_TITLE = "Reavaliar as imagens já adquiridas?";
+export const IMAGENS_PRODUTO_REAVALIAR_DESCRICAO =
+  "As mesmas imagens já adquiridas voltam para a revisão, sem buscar de novo no site da Lacoste. A rejeição continua no histórico. O novo item exigirá aprovação humana.";
+export const IMAGENS_PRODUTO_REAVALIAR_MOTIVO_LABEL = "Por que reavaliar (obrigatório)";
+export const IMAGENS_PRODUTO_REAVALIAR_CONFIRMAR_LABEL = "Enviar para revisão";
 export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_LABEL = "Cancelar solicitação";
 export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_TITLE = "Cancelar esta nova aquisição?";
 export const IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_DESCRICAO =

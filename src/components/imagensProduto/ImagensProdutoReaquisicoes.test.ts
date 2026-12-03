@@ -92,6 +92,45 @@ describe("reacquisition tab", () => {
     await screen.findByText("TST-001 · T01");
     expect(screen.queryByRole("button", { name: "Cancelar solicitação" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Solicitar nova aquisição" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reavaliar imagens" })).toBeNull();
+  });
+
+  it("re-evaluates the already acquired images of a rejected candidate", async () => {
+    mockRpc([], [REJEITADA]);
+    renderAba(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Reavaliar imagens" }));
+    const dialogo = await screen.findByRole("alertdialog");
+    expect(within(dialogo).getByText(/mesmas imagens já adquiridas/)).toBeTruthy();
+    expect(within(dialogo).getByText(/aprovação humana/)).toBeTruthy();
+    const confirmar = within(dialogo).getByRole("button", {
+      name: "Enviar para revisão",
+    }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+    fireEvent.change(within(dialogo).getByRole("textbox"), { target: { value: " IA foi dura " } });
+    fireEvent.click(confirmar);
+    await waitFor(() => expect(callsTo("corrigir_selecao_imagem")).toHaveLength(1));
+    expect(callsTo("corrigir_selecao_imagem")[0][1]).toEqual({
+      p_session_token: "tok",
+      p_candidato_id: "cand-2",
+      p_motivo: "IA foi dura",
+    });
+    expect(callsTo("solicitar_reaquisicao_imagem")).toHaveLength(0);
+    expect(await screen.findByText(/Seleção reaberta/)).toBeTruthy();
+  });
+
+  it("shows a pt-BR message and keeps the dialog when re-evaluation is refused", async () => {
+    mockRpc([], [REJEITADA], { data: null, error: { message: "SEM_IMAGENS" } });
+    renderAba(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Reavaliar imagens" }));
+    const dialogo = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialogo).getByRole("textbox"), { target: { value: "x" } });
+    fireEvent.click(within(dialogo).getByRole("button", { name: "Enviar para revisão" }));
+    expect(
+      await within(dialogo).findByText(
+        "Não há imagens adquiridas para corrigir. Solicite uma nova aquisição.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("cancels a request only after a reason is given", async () => {

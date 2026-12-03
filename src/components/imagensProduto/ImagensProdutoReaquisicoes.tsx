@@ -11,6 +11,7 @@ import {
   IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_OK_MESSAGE,
   IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_TITLE,
   IMAGENS_PRODUTO_MOTIVO_PREFIX,
+  IMAGENS_PRODUTO_CORRIGIR_OK_MESSAGE,
   IMAGENS_PRODUTO_REAQUISICAO_CONFIRMAR_LABEL,
   IMAGENS_PRODUTO_REAQUISICAO_LABEL,
   IMAGENS_PRODUTO_REAQUISICAO_MOTIVO_LABEL,
@@ -21,6 +22,11 @@ import {
   IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_AJUDA,
   IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_TITLE,
   IMAGENS_PRODUTO_REAQUISICOES_PENDENTES_VAZIO_MESSAGE,
+  IMAGENS_PRODUTO_REAVALIAR_CONFIRMAR_LABEL,
+  IMAGENS_PRODUTO_REAVALIAR_DESCRICAO,
+  IMAGENS_PRODUTO_REAVALIAR_LABEL,
+  IMAGENS_PRODUTO_REAVALIAR_MOTIVO_LABEL,
+  IMAGENS_PRODUTO_REAVALIAR_TITLE,
   IMAGENS_PRODUTO_REJEITADAS_AJUDA,
   IMAGENS_PRODUTO_REJEITADAS_TITLE,
   IMAGENS_PRODUTO_REJEITADAS_VAZIO_MESSAGE,
@@ -37,7 +43,10 @@ import {
 import { formatManaus } from "@/lib/session";
 
 type Alvo =
-  { tipo: "solicitar"; candidatoId: string } | { tipo: "cancelar"; eventoId: string } | null;
+  | { tipo: "solicitar"; candidatoId: string }
+  | { tipo: "reavaliar"; candidatoId: string }
+  | { tipo: "cancelar"; eventoId: string }
+  | null;
 
 interface ImagensProdutoReaquisicoesProps {
   sessionToken: string;
@@ -66,7 +75,8 @@ function Erro({ onTentar }: { onTentar: () => void }) {
 /**
  * Reacquisition requests (Trello #64): outstanding requests, which can be
  * cancelled, and rejected candidates, for which a new acquisition can be
- * requested. Both actions need the correction capability (re-checked by the
+ * requested, or whose already acquired images can be sent back to review
+ * (corrigir_selecao_imagem). All actions need the correction capability (re-checked by the
  * RPCs); a new acquisition always requires human approval.
  */
 export function ImagensProdutoReaquisicoes({
@@ -89,12 +99,16 @@ export function ImagensProdutoReaquisicoes({
     const ok =
       alvo.tipo === "solicitar"
         ? await actions.solicitarReaquisicao(alvo.candidatoId, motivo)
-        : await actions.cancelarReaquisicao(alvo.eventoId, motivo);
+        : alvo.tipo === "reavaliar"
+          ? await actions.corrigirSelecao(alvo.candidatoId, motivo)
+          : await actions.cancelarReaquisicao(alvo.eventoId, motivo);
     if (!ok) return;
     setAviso(
       alvo.tipo === "solicitar"
         ? IMAGENS_PRODUTO_REAQUISICAO_OK_MESSAGE
-        : IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_OK_MESSAGE,
+        : alvo.tipo === "reavaliar"
+          ? IMAGENS_PRODUTO_CORRIGIR_OK_MESSAGE
+          : IMAGENS_PRODUTO_CANCELAR_REAQUISICAO_OK_MESSAGE,
     );
     fechar();
   };
@@ -197,14 +211,28 @@ export function ImagensProdutoReaquisicoes({
                     )}
                   </div>
                   {podeCorrigir && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="min-touch"
-                      onClick={() => setAlvo({ tipo: "solicitar", candidatoId: row.candidato_id })}
-                    >
-                      {IMAGENS_PRODUTO_REAQUISICAO_LABEL}
-                    </Button>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-touch"
+                        onClick={() =>
+                          setAlvo({ tipo: "reavaliar", candidatoId: row.candidato_id })
+                        }
+                      >
+                        {IMAGENS_PRODUTO_REAVALIAR_LABEL}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-touch"
+                        onClick={() =>
+                          setAlvo({ tipo: "solicitar", candidatoId: row.candidato_id })
+                        }
+                      >
+                        {IMAGENS_PRODUTO_REAQUISICAO_LABEL}
+                      </Button>
+                    </div>
                   )}
                 </article>
               </li>
@@ -222,6 +250,19 @@ export function ImagensProdutoReaquisicoes({
           descricao={IMAGENS_PRODUTO_REAQUISICAO_REJEITADA_DESCRICAO}
           motivoLabel={IMAGENS_PRODUTO_REAQUISICAO_MOTIVO_LABEL}
           confirmarLabel={IMAGENS_PRODUTO_REAQUISICAO_CONFIRMAR_LABEL}
+          erro={actions.errorMessage}
+          onConfirmar={(motivo) => void confirmar(motivo)}
+        />
+      )}
+      {alvo?.tipo === "reavaliar" && (
+        <ConfirmarComMotivoDialog
+          open
+          busy={actions.busy}
+          onOpenChange={(aberto) => !aberto && fechar()}
+          titulo={IMAGENS_PRODUTO_REAVALIAR_TITLE}
+          descricao={IMAGENS_PRODUTO_REAVALIAR_DESCRICAO}
+          motivoLabel={IMAGENS_PRODUTO_REAVALIAR_MOTIVO_LABEL}
+          confirmarLabel={IMAGENS_PRODUTO_REAVALIAR_CONFIRMAR_LABEL}
           erro={actions.errorMessage}
           onConfirmar={(motivo) => void confirmar(motivo)}
         />
