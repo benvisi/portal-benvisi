@@ -95,7 +95,8 @@ Expected: `qa`, `René QA E2E etapa A`, `expira_em` about now + 3 days, `revogad
 
 | Error | Meaning |
 |---|---|
-| `PROVISIONAMENTO_SOMENTE_QA` | Wrong project, or malformed identifier. Stop. |
+| `AMBIENTE_NAO_CONFIGURADO` | `api_config.ambiente` is not set. Stop. |
+| `IDENTIFICADOR_AMBIENTE_INCOMPATIVEL` | Wrong project, or the identifier is not `rene_qa_…` for QA. Stop. (Before 2026-12-02 this was `PROVISIONAMENTO_SOMENTE_QA`.) |
 | `HASH_INVALIDO` | The line was altered. Regenerate in A2 with a new file name. |
 
 ### A4. Enter the key in René's secret input (Portal operator)

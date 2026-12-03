@@ -596,7 +596,7 @@ Business endpoints (slices 1–7) must follow these rules. Reviewers should reje
 
 ## 6. Production prerequisites (not met in Slice 0)
 
-Production provisioning is blocked in the database (`PROVISIONAMENTO_SOMENTE_QA`). A later migration lifts this only after all of these:
+Production provisioning was blocked in the database in Slice 0 (`PROVISIONAMENTO_SOMENTE_QA`). Migration `20261202_101` lifts the guard in code, but it stays inert: `api_config.ambiente` remains `nao_configurado` (nothing can be provisioned or authenticate) until the guarded `scripts/rene-api/prod/prod_03_ativar.sql` is run. Production is only to be activated after all of these:
 
 1. **LGPD basis documented.** Legitimate-interest assessment (or other basis) for processing employee performance data with an external AI provider. Employees informed per internal policy.
 2. **Data processing terms** reviewed for René's AI provider and hosting: where data is processed, retention, no training on submitted data.
@@ -606,7 +606,7 @@ Production provisioning is blocked in the database (`PROVISIONAMENTO_SOMENTE_QA`
 6. **Credential custody.** A named person owns provisioning, rotation (at most 90 days) and revocation. The incident runbook is tested, including the kill switch.
 7. **Business endpoints approved slice by slice** against §5, with field allowlists reviewed.
 8. **Secret persistence on René's host: accepted operational risk (2026-12-02).** René's native secure environment variable disappeared once after an overnight machine refresh. The owner accepts this, pending provider confirmation of a permanent fix. Meanwhile René fails closed (no credential, no calls, no retry loops) and the owner restores or rotates the credential through masked secret input (`rene-producao-runbook.md` §3). It is no longer a release blocker. The shared OS user across the owner's bots is also an accepted risk (2026-12-01).
-9. `api_config.ambiente` set to `'prod'` deliberately, as the last step.
+9. `api_config.ambiente` set to `'prod'` deliberately, as the last step, through `prod_03_ativar.sql` (it refuses to run without the privacy and backup confirmations). The first Production credential is `status`-only and at most 7 days; the database refuses anything wider until `status` has authenticated in Production.
 
 ---
 
