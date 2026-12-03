@@ -189,11 +189,11 @@ begin
   -- ===========================================================================
   update public.api_config set ambiente = 'nao_configurado' where id = 1;
   assert pg_temp.erro_de(format('select public.api_provisionar_credencial(''rene_qa_0000aaaa'', %L, array[''status''], ''t'')',
-    public.hash_session_token(c_tok1))) = 'PROVISIONAMENTO_SOMENTE_QA', 'C1 provisioned in unconfigured env';
+    public.hash_session_token(c_tok1))) = 'AMBIENTE_NAO_CONFIGURADO', 'C1 provisioned in unconfigured env';
 
   update public.api_config set ambiente = 'qa' where id = 1;
   assert pg_temp.erro_de('select public.api_provisionar_credencial(''rene_prod_0000aaaa'', repeat(''a'',64), array[''status''], ''t'')')
-    = 'PROVISIONAMENTO_SOMENTE_QA', 'C1 prod credential provisioned';
+    = 'IDENTIFICADOR_AMBIENTE_INCOMPATIVEL', 'C1 prod credential provisioned in QA';
   assert pg_temp.erro_de('select public.api_provisionar_credencial(''rene_qa_0000aaaa'', ''abc'', array[''status''], ''t'')')
     = 'HASH_INVALIDO', 'C1 bad hash accepted';
   assert pg_temp.erro_de('select public.api_provisionar_credencial(''rene_qa_0000aaaa'', repeat(''a'',64), array[''status''], ''t'', 91)')

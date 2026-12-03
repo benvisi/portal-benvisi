@@ -1,6 +1,6 @@
 """Build the consolidated René API QA runner (one SQL Editor execution).
 
-Concatenates the 15 transactional QA steps (8 suites + 7 rollback rehearsals)
+Concatenates the 16 transactional QA steps (9 suites + 7 rollback rehearsals)
 in dependency order into scripts/rene-api/qa/rene_api_qa_runner.sql. Each step
 keeps its OWN `begin; ... rollback;` transaction, byte-for-byte; nothing is
 merged into a shared transaction.
@@ -50,6 +50,7 @@ ETAPAS = [
     ("S13", "scripts/rene-api/qa/slice2_rollback_rehearsal.sql", "Slice 2 rollback rehearsal"),
     ("S14", "scripts/rene-api/qa/slice1_rollback_rehearsal.sql", "Slice 1 rollback rehearsal"),
     ("S15", "scripts/rene-api/qa/full_chain_rollback_rehearsal.sql", "Full-chain rollback rehearsal (6 -> 0)"),
+    ("S16", "supabase/tests/api_producao_provisionamento.sql", "Production provisioning guards (simulated prod, rolled back)"),
 ]
 
 DOLLAR = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)?\$")

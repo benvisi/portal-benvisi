@@ -2,6 +2,8 @@
 -- in the manual package. Expected values are the QA state verified after the
 -- 2026-12-02 end-to-end session was closed and its dataset cleaned up (3 API
 -- credentials, all revoked; audit 98, failure counters 6, rate-limit windows 9).
+-- Schema fingerprint rebaselined 2026-12-02 after 20261202_101 (Production provisioning;
+-- previous fingerprint 58ffbe27b320d4a702fb7181d1d6207d; same 314 objects).
 -- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
@@ -46,7 +48,7 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '314'), ('schema fingerprint', '58ffbe27b320d4a702fb7181d1d6207d'),
+    ('schema objects', '314'), ('schema fingerprint', 'f46aec81574ad47f15a2751606070cf4'),
     ('rene_* endpoints', '19'), ('active catalogued endpoints', '19'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),

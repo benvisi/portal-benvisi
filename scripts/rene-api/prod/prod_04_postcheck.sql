@@ -1,0 +1,42 @@
+-- René API, Production: read-only POST-CHECK / audit review. Writes nothing.
+-- Paste into the PRODUCTION SQL editor after activation (P7), after rotation (P8),
+-- after the acceptance run (P9) and for the day-1 and day-7 reviews (P10).
+-- A. State and health (every row should say PASS; INFO rows are for reading).
+select * from (
+  select 1 n, 'environment is prod' v, case when (select ambiente from public.api_config) = 'prod' then 'PASS' else 'FAIL' end r, (select ambiente from public.api_config) d
+  union all select 2, '19 rene_* endpoints, 19 active, 11 scopes',
+    case when (select count(*) from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace) = 19
+          and (select count(*) from public.api_endpoints where ativo) = 19
+          and (select count(*) from public.api_escopos) = 11 then 'PASS' else 'FAIL' end, ''
+  union all select 3, 'René active, exactly one Assistente',
+    case when (select count(*) from public.funcionarios where cargo = 'Assistente' and apelido = 'René' and is_active) = 1
+          and (select count(*) from public.funcionarios where cargo = 'Assistente') = 1 then 'PASS' else 'FAIL' end, ''
+  union all select 4, 'no non-prod credentials',
+    case when not exists (select 1 from public.api_credenciais where ambiente <> 'prod') then 'PASS' else 'FAIL' end, ''
+  union all select 5, 'at most one ACTIVE credential (rotation overlap aside)',
+    case when (select count(*) from public.api_credenciais where revogado_em is null and expira_em > now()) <= 1 then 'PASS' else 'FAIL' end,
+    (select count(*)::text from public.api_credenciais where revogado_em is null and expira_em > now())
+  union all select 6, 'no active credential expires beyond 90 days',
+    case when not exists (select 1 from public.api_credenciais where revogado_em is null and expira_em > now() + interval '90 days 1 minute') then 'PASS' else 'FAIL' end, ''
+  union all select 7, 'no audit row for an unknown endpoint',
+    case when not exists (select 1 from public.api_auditoria a where not exists (select 1 from public.api_endpoints e where e.codigo = a.endpoint)) then 'PASS' else 'FAIL' end, ''
+  union all select 8, 'INFO: failed authentications, last 24 h', 'INFO',
+    (select coalesce(sum(contagem), 0)::text from public.api_falhas_autenticacao where janela_inicio > now() - interval '24 hours')
+) q order by n;
+
+-- B. Credentials (no secrets are stored): scopes, expiry, last use.
+select c.identificador, c.rotulo, c.criado_em, c.expira_em, c.revogado_em, c.ultimo_uso_em,
+       (select array_agg(escopo order by escopo) from public.api_credencial_escopos s where s.id_credencial = c.id) as escopos
+from public.api_credenciais c order by c.criado_em desc;
+
+-- C. Calls by endpoint and result (last 7 days). Unexpected endpoints or results show here.
+select a.endpoint, a.resultado, count(*) as chamadas, max(a.ocorrido_em) as ultima
+from public.api_auditoria a
+where a.ocorrido_em > now() - interval '7 days'
+group by 1, 2 order by 1, 2;
+
+-- D. Failed authentications by reason (last 7 days).
+select f.motivo, f.endpoint, sum(f.contagem) as total
+from public.api_falhas_autenticacao f
+where f.janela_inicio > now() - interval '7 days'
+group by 1, 2 order by 3 desc;
