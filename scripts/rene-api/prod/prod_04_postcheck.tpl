@@ -18,6 +18,18 @@ select * from (
     case when exists (select 1 from pg_trigger where tgname = 'trg_assistente_sem_permissoes' and tgrelid = 'public.funcionarios'::regclass and not tgisinternal)
           and not exists (select 1 from public.funcionarios f, jsonb_each(to_jsonb(f)) e
                           where f.cargo = 'Assistente' and e.key like 'pode\_%' and e.value <> 'false'::jsonb) then 'PASS' else 'FAIL' end, ''
+  union all select 24, 'every funcionarios foreign-key column is covered by the machine-identity guard (includes tables added by earlier releases, e.g. produto_imagem_eventos_admin)',
+    case when not exists (
+      select 1 from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+      where c.contype = 'f' and c.confrelid = 'public.funcionarios'::regclass
+        and c.conrelid <> 'public.funcionarios'::regclass
+        and not (c.conrelid = 'public.estoque_termos_busca'::regclass and a.attname = 'sugerido_por')
+        and c.conrelid <> 'public.api_credenciais'::regclass
+        and not exists (select 1 from pg_trigger t
+                        where t.tgrelid = c.conrelid and t.tgname = 'trg_bloquear_identidade_maquina'
+                          and a.attname::text = any(string_to_array(rtrim(encode(t.tgargs, 'escape'), '\000'), '\000')))
+    ) then 'PASS' else 'FAIL' end, ''
   union all select 3, 'René active, exactly one Assistente',
     case when (select count(*) from public.funcionarios where cargo = 'Assistente' and apelido = 'René' and is_active) = 1
           and (select count(*) from public.funcionarios where cargo = 'Assistente') = 1 then 'PASS' else 'FAIL' end, ''
