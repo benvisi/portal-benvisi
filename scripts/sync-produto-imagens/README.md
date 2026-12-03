@@ -123,6 +123,13 @@ No AI/vision calls, no primary/secondary candidate selection, no image
 downloads/Storage, no `produto_imagem_publicadas`, no approval/rejection
 RPCs. Those are later slices.
 
+## Scoring response reliability
+
+- The scoring call asks for the tool result with `tool_choice: auto` (forced `tool_choice` is rejected by claude-sonnet-5-5). `max_tokens` is bounded per gallery: `min(8000, 4000 + 250 x images)`. It also covers the model reasoning and is only a cap; billing is for tokens actually generated.
+- A response that stops at `max_tokens` is **never validated** (its tool input is partial): it fails as `[truncada]`. Other failures are `[malformada]` (schema/contract violation), `[recusada]` or `[sem_ferramenta]`. Each message carries `stop_reason` and `output_tokens/ceiling` and is stored in `pontuacao_ultimo_erro`; the dry-run/persist log adds a `diag` object. Successful results store `stop_reason` in `scoring_notes`.
+- Confidence is never defaulted or promoted: a missing or unknown value fails the attempt (counted like any scoring failure; no automatic paid retry).
+- Optional `ANTHROPIC_SCORING_STRICT=1` sends the tool with `strict: true` (nullable indexes expressed with `anyOf`). Off by default until validated in one supervised canary.
+
 ## Slice 4B — human approval and publication
 
 Approval and publication are separate stages with separate actors:

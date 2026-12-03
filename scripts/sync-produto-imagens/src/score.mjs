@@ -23,18 +23,21 @@ import {
   assertLacosteImageUrl,
   buildPersistParams,
   normalizeGallery,
-  validateScoring,
-  SCORE_TOOL,
+  buildScoreTool,
+  interpretScoringResponse,
+  maxOutputTokens,
   SYSTEM_PROMPT,
   buildPromptText,
   isFatalApiError,
+  ScoringResponseError,
 } from "./scoring.mjs";
 import { avaliarPolitica } from "./politica-imagens.mjs";
 
 const MODEL = process.env.ANTHROPIC_SCORING_MODEL || "claude-sonnet-5-5";
 const MAX_EDGE_PX = 768;
 const JPEG_QUALITY = 70;
-const MAX_OUTPUT_TOKENS = 2000;
+// Opt-in strict tool schema (see buildScoreTool); off until validated in a supervised canary.
+const STRICT_TOOL = process.env.ANTHROPIC_SCORING_STRICT === "1";
 
 async function fetchResized(session, url) {
   assertLacosteImageUrl(url);
@@ -58,19 +61,20 @@ export async function scoreCandidate(anthropic, session, candidate) {
       source: { type: "base64", media_type: "image/jpeg", data: jpg.toString("base64") },
     });
   }
+  const maxTokens = maxOutputTokens(gallery.length);
+  // One paid request per attempt: no automatic retry here (the SDK client is built with maxRetries: 0).
   const resp = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: MAX_OUTPUT_TOKENS,
+    max_tokens: maxTokens,
     system: SYSTEM_PROMPT,
-    tools: [SCORE_TOOL],
+    tools: [buildScoreTool({ strict: STRICT_TOOL })],
     tool_choice: { type: "auto" }, // forced tool_choice unsupported by this model; the prompt requires the tool call
     messages: [{ role: "user", content }],
   });
-  const block = resp.content.find((b) => b.type === "tool_use");
-  if (!block) throw new Error("model returned no tool_use block");
   return {
-    result: validateScoring(block.input, gallery),
+    result: interpretScoringResponse(resp, gallery, maxTokens),
     usage: resp.usage,
+    stopReason: resp.stop_reason ?? null,
     imageBytes,
     imageCount: gallery.length,
   };
@@ -152,12 +156,18 @@ async function main() {
               imageCount: out.imageCount,
               policy,
               tentativaId,
+              stopReason: out.stopReason,
             }),
           );
           console.log(JSON.stringify({ produto, cor, persisted: true }));
         }
       } catch (e) {
-        console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300) }));
+        // A classified response failure also reports why it stopped and what it cost (billed even when invalid).
+        const diag =
+          e instanceof ScoringResponseError
+            ? { causa: e.causa, stop_reason: e.stopReason, usage: e.usage, max_tokens: e.maxTokens }
+            : undefined;
+        console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300), diag }));
         if (persist && !resultadoDescartado(e)) {
           await encerrarTentativaPontuacao(
             supabase,

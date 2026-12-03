@@ -131,6 +131,92 @@ export const SCORE_TOOL = {
   },
 };
 
+// Strict variant (Anthropic "strict tool use": the API constrains the tool input to the
+// schema). Differences from SCORE_TOOL, both required by the strict-schema subset:
+// nullable indexes use anyOf (never a type array) and nothing else is changed. Opt-in
+// through ANTHROPIC_SCORING_STRICT=1 because it has not been exercised against the live API.
+const nullableIndex = { anyOf: [{ type: "integer" }, { type: "null" }] };
+export function buildScoreTool({ strict = false } = {}) {
+  if (!strict) return SCORE_TOOL;
+  const props = SCORE_TOOL.input_schema.properties;
+  const withIndex = (slot) => ({
+    ...slot,
+    properties: { ...slot.properties, index: nullableIndex },
+  });
+  return {
+    ...SCORE_TOOL,
+    strict: true,
+    input_schema: {
+      ...SCORE_TOOL.input_schema,
+      properties: {
+        ...props,
+        primary: withIndex(props.primary),
+        secondary: withIndex(props.secondary),
+      },
+    },
+  };
+}
+
+// Output-token ceiling for one scoring call. max_tokens also covers the model's
+// reasoning, and the tool input lists every image BEFORE the trailing confidence and
+// limitations fields, so a ceiling that is too low cuts exactly those fields off. The
+// ceiling is only a cap: billing is for tokens actually generated (a normal 6-image
+// result used ~1,000). Bounded so a runaway response cannot exceed it.
+export const MIN_OUTPUT_TOKENS = 4000;
+export const MAX_OUTPUT_TOKENS = 8000;
+export function maxOutputTokens(imageCount) {
+  const n = Number.isInteger(imageCount) && imageCount > 0 ? imageCount : MAX_IMAGES;
+  return Math.min(MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS + 250 * n);
+}
+
+// A failed scoring response, classified so diagnostics can tell a response that was cut
+// off (raise the ceiling) from one that is malformed (model/schema problem).
+export class ScoringResponseError extends Error {
+  constructor(causa, detail, resp, maxTokens) {
+    const usage = resp?.usage ?? {};
+    const stopReason = resp?.stop_reason ?? null;
+    super(
+      `[${causa}] ${detail} (stop_reason=${stopReason}, output_tokens=${usage.output_tokens ?? "?"}/${maxTokens ?? "?"}, input_tokens=${usage.input_tokens ?? "?"})`,
+    );
+    this.name = "ScoringResponseError";
+    this.causa = causa; // truncada | recusada | sem_ferramenta | malformada
+    this.stopReason = stopReason;
+    this.usage = {
+      input_tokens: usage.input_tokens ?? null,
+      output_tokens: usage.output_tokens ?? null,
+    };
+    this.maxTokens = maxTokens ?? null;
+  }
+}
+
+// Turns a Messages response into a validated result or a classified error. A response
+// that hit max_tokens is NEVER validated: its tool input is partial, and a partial input
+// could otherwise pass validation with fields silently missing or shortened.
+export function interpretScoringResponse(resp, gallery, maxTokens) {
+  if (resp?.stop_reason === "max_tokens")
+    throw new ScoringResponseError(
+      "truncada",
+      "response hit the output-token ceiling",
+      resp,
+      maxTokens,
+    );
+  if (resp?.stop_reason === "refusal")
+    throw new ScoringResponseError("recusada", "model refused the request", resp, maxTokens);
+  const block = resp?.content?.find((b) => b.type === "tool_use");
+  if (!block)
+    throw new ScoringResponseError(
+      "sem_ferramenta",
+      "model returned no tool_use block",
+      resp,
+      maxTokens,
+    );
+  try {
+    return validateScoring(block.input, gallery);
+  } catch (e) {
+    throw new ScoringResponseError("malformada", e.message, resp, maxTokens);
+  }
+}
+
 export const SYSTEM_PROMPT = `You evaluate retail product photo galleries. You are advisory only; a human decides.
 Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
 Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
@@ -255,7 +341,7 @@ export function validateScoring(input, gallery) {
 export function buildPersistParams(
   candidateId,
   scored,
-  { model, usage, imageCount, policy, tentativaId },
+  { model, usage, imageCount, policy, tentativaId, stopReason },
 ) {
   if (!tentativaId) throw new Error("buildPersistParams: tentativaId is required");
   const { result } = scored;
@@ -278,6 +364,7 @@ export function buildPersistParams(
         input_tokens: usage?.input_tokens ?? null,
         output_tokens: usage?.output_tokens ?? null,
       },
+      stop_reason: stopReason ?? null,
       images: result.images,
       diagnostics: findInconsistencies(result.images),
       // Category policy (advisory only; approval is still a separate step).
