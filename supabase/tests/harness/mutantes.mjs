@@ -4,7 +4,7 @@
 //   cd supabase/tests/harness; npm run mutantes
 //
 // A mutant is applied to EVERY listed migration that contains the snippet
-// (20261201_002 redefines functions of 20261201_001, 20261201_004 those of 002), each in its original
+// (20261201_002 redefines functions of 20261201_001, 20261201_004 those of 002, 20261203_001 those of 001/002), each in its original
 // position in the migration order.
 
 import fs from "node:fs";
@@ -15,11 +15,13 @@ const MIGRACOES = [
   "20261201_001_add_produto_imagem_aprovacao_automatica.sql",
   "20261201_002_add_produto_imagem_correcao_admin.sql",
   "20261201_004_add_cancelamento_reaquisicao_imagem.sql",
+  "20261203_001_harden_scoring_lease_and_reacquisition_lock.sql",
 ];
 const TESTES = [
   "produto_imagem_aprovacao_automatica.sql",
   "produto_imagem_correcao_admin.sql",
   "produto_imagem_cancelamento_reaquisicao.sql",
+  "registrar_pontuacao_candidato.sql",
 ];
 const MARKER = "ALL_TESTS_PASSED_ROLLBACK";
 
@@ -123,6 +125,16 @@ const MUTANTES = {
     "  before truncate on public.produto_imagem_eventos_admin\n  for each statement",
   ],
   "revocation not logged": ["  values (v_gestor, 'revogacao',", "  select v_gestor, 'revogacao',"],
+  // 20261203_001 (scoring result needs the open, unexpired attempt)
+  "result accepted for any attempt": [
+    "     or v_tentativa is distinct from p_tentativa_id",
+    "     or false",
+  ],
+  "expired attempt accepted": [
+    "     or v_expira <= pg_catalog.clock_timestamp() then",
+    "     or false then",
+  ],
+  "completed candidate scored again": ["  if v_notes is not null then", "  if false then"],
 };
 // "revocation not logged" turns the insert into a no-op insert ... select
 // with a WHERE false appended below.

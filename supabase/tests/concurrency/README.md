@@ -28,7 +28,7 @@ npm test                       # all files
 node run.mjs 03                # files whose name contains "03"
 ```
 
-A template database (`portal_concorrencia_tpl`: roles, baseline, every migration after
+A template database (`portal_concorrencia_tpl_<hash>`: roles, baseline, every migration after
 the watermark) is built once; each scenario repetition clones a fresh database from it
 and drops it afterwards. Worker functions run as `service_role`, session RPCs as `anon`,
 fixtures as the superuser.
@@ -42,6 +42,7 @@ fixtures as the superuser.
 | `03_leases_pontuacao.mjs`       | One paid attempt per lease, 3-attempt ceiling across expiries, single refund, stale-result protection         |
 | `04_reaquisicao.mjs`            | Requests, cancellations, scoring lease vs request, and the acquisition worker racing a cancellation           |
 | `05_desativacao_automatica.mjs` | Disabled switch holds automatic publications, never human-approved ones; in-flight approvals vs the disable   |
+| `06_ordem_de_travas.mjs`        | Mixed workload across colours (approvals, cancellations, requests, worker inserts): no deadlock               |
 
 ## Interleavings
 
@@ -50,15 +51,13 @@ forces it: an open transaction holds an uncommitted row or lock, and `esperarBlo
 waits until the other backend is really blocked (`pg_stat_activity`). Repetitions give
 the timing-dependent scenarios more chances to fail.
 
-## Known defects
+## Regression scenarios and `defeitoConhecido`
 
-A scenario with `defeitoConhecido` documents a defect in the application SQL that has
-not been fixed. It prints `KNOWN` and does not fail the run; if it starts passing the
-run fails so the flag is removed. Current ones:
+A scenario flagged `defeitoConhecido` documents an application defect that is not fixed yet:
+it prints `KNOWN` and does not fail the run; if it starts passing the run fails so the flag
+gets removed. None is open. The two found by the first version of this suite were fixed by
+migration `20261203_001` and are now mandatory regressions:
 
-1. `03` stale scoring result: `registrar_pontuacao_candidato` ignores the lease id and
-   an existing `scoring_notes`, so a worker whose lease expired overwrites the newer
-   worker's result.
-2. `04` cancellation vs acquisition: the acquisition insert trigger and
-   `cancelar_reaquisicao_imagem` share no lock, so a request can be cancelled and also
-   fulfilled by a candidate.
+1. `03` stale scoring result / superseded, expired and completed attempts.
+2. `04` cancellation vs acquisition (both orders, queued behind a held lock, 25 simultaneous
+   rounds): a request is cancelled XOR fulfilled.

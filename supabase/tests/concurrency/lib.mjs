@@ -9,13 +9,24 @@
 // Supabase API roles, supabase/baseline and every migration after its watermark
 // (the same sources as the PGlite harness). Everything is synthetic.
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { lerMigracao, lerSql, migracoes } from "../harness/db.mjs";
 
 const { Client } = pg;
 
-const TEMPLATE = "portal_concorrencia_tpl";
+// The template name carries a hash of its sources, so a reused server never serves a stale one.
+const TEMPLATE = `portal_concorrencia_tpl_${createHash("sha256")
+  .update(
+    [
+      ...["00_prerequisites.sql", "10_schema_public.sql", "20_reference_data.sql"].map((f) =>
+        lerSql("supabase", "baseline", f),
+      ),
+      ...migracoes().map((f) => lerMigracao(f)),
+    ].join(String.fromCharCode(10)),
+  )
+  .digest("hex")
+  .slice(0, 10)}`;
 
 function adminUrl() {
   const raw = process.env.CONCURRENCY_PG_URL;

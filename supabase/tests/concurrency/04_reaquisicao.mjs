@@ -142,27 +142,89 @@ export const cenarios = [
     },
   },
   {
-    nome: "cancellation committing while the worker's candidate (already linked to the request) is uncommitted",
-    defeitoConhecido:
-      "the acquisition trigger and cancelar_reaquisicao_imagem do not share a lock, so a request can be cancelled and fulfilled",
+    nome: "cancellation waits for the worker's uncommitted candidate that is linked to the request, then is refused",
+    repeticoes: 3,
     async executar(banco) {
       const { su, execucaoId, admin, c1, h } = await corRejeitada(banco, "TSTREA6");
       const evento = (await solicitar(h, admin.token, c1)).rows[0].id;
       const worker = await banco.cliente();
       const canceladora = await banco.cliente("anon");
 
-      // Worker transaction: the trigger links the new candidate to the open request.
+      // Worker transaction: the trigger links the new candidate to the open request
+      // and keeps the colour lock until commit.
       await worker.query("begin");
       await criarCandidato(worker, execucaoId, { produto: "TSTREA6", cor: "A01" });
-      // The administrator cancels meanwhile (the worker's row is not visible yet).
-      const cancelamento = await cancelar(canceladora, admin.token, evento);
+      const cancelamento = cancelar(canceladora, admin.token, evento);
+      await esperarBloqueio(su, canceladora.processID);
       await worker.query("commit");
 
-      afirmar(
-        cancelamento.ok || cancelamento.erro === "REAQUISICAO_NAO_PENDENTE",
-        `unexpected: ${cancelamento.erro}`,
+      igual((await cancelamento).erro, "REAQUISICAO_NAO_PENDENTE", "cancellation after fulfilment");
+      igual(
+        (await eventosDe(su, "cancelamento_reaquisicao")).length,
+        0,
+        "no cancellation recorded",
       );
-      // A request must end up either cancelled OR fulfilled, never both.
+      const { rows } = await su.query(
+        "select origem from public.produto_imagem_candidatos where evento_origem_id = $1",
+        [evento],
+      );
+      igual(rows, [{ origem: "reaquisicao" }], "the request was fulfilled");
+      await verificarInvariantes(su);
+    },
+  },
+  {
+    nome: "the worker's insert waits for an uncommitted cancellation, then is a plain acquisition",
+    repeticoes: 3,
+    async executar(banco) {
+      const { su, execucaoId, admin, c1, h } = await corRejeitada(banco, "TSTREA9");
+      const evento = (await solicitar(h, admin.token, c1)).rows[0].id;
+      const canceladora = await banco.cliente("anon");
+      const worker = await banco.cliente();
+
+      await canceladora.query("begin");
+      const c = await cancelar(canceladora, admin.token, evento);
+      afirmar(c.ok, `cancel inside the transaction: ${c.erro}`);
+      const insercao = criarCandidato(worker, execucaoId, { produto: "TSTREA9", cor: "A01" });
+      await esperarBloqueio(su, worker.processID);
+      await canceladora.query("commit");
+      await insercao;
+
+      const { rows } = await su.query(
+        "select origem, evento_origem_id is null as sem_evento from public.produto_imagem_candidatos order by criado_em desc limit 1",
+      );
+      igual(
+        rows[0],
+        { origem: "aquisicao", sem_evento: true },
+        "candidate after a cancelled request",
+      );
+      await verificarInvariantes(su);
+    },
+  },
+  {
+    nome: "cancellation and the worker's insert fired together: the request is cancelled XOR fulfilled",
+    repeticoes: 25,
+    async executar(banco) {
+      const { su, execucaoId, admin, c1, h } = await corRejeitada(banco, "TSTREA10");
+      const evento = (await solicitar(h, admin.token, c1)).rows[0].id;
+      const canceladora = await banco.cliente("anon");
+      const worker = await banco.cliente();
+      const [canc, ins] = await emParalelo([
+        () => cancelar(canceladora, admin.token, evento),
+        () =>
+          criarCandidato(worker, execucaoId, { produto: "TSTREA10", cor: "A01" }).then(
+            () => ({ ok: true }),
+            (e) => ({ ok: false, erro: e.message }),
+          ),
+      ]);
+      afirmar(ins.ok, `the acquisition insert never fails: ${ins.erro}`);
+      const { rows } = await su.query(
+        "select count(*)::int as n from public.produto_imagem_candidatos where evento_origem_id = $1",
+        [evento],
+      );
+      afirmar(
+        canc.ok ? rows[0].n === 0 : canc.erro === "REAQUISICAO_NAO_PENDENTE" && rows[0].n === 1,
+        `cancel=${canc.ok ? "OK" : canc.erro}, candidates linked to the request=${rows[0].n}`,
+      );
       await verificarInvariantes(su);
     },
   },
@@ -183,23 +245,36 @@ export const cenarios = [
     },
   },
   {
-    nome: "an open reacquisition blocks cancellation of a fulfilled request deterministically (lock wait, then refusal)",
+    nome: "cancellation and the worker's insert both queued behind a held colour lock: the request is cancelled XOR fulfilled",
+    repeticoes: 5,
     async executar(banco) {
       const { su, execucaoId, admin, c1, h } = await corRejeitada(banco, "TSTREA8");
       const evento = (await solicitar(h, admin.token, c1)).rows[0].id;
-      // A second administrator holds the colour lock inside a transaction (as any correction would).
+      // Another administrator action holds the colour lock inside a transaction.
       const segura = await banco.cliente();
       await segura.query("begin");
       await segura.query("select public.produto_imagem_lock('TSTREA8', 'A01')");
       const canc = await banco.cliente("anon");
-      const pendente = cancelar(canc, admin.token, evento);
+      const worker = await banco.cliente();
+      const cancelamento = cancelar(canc, admin.token, evento);
       await esperarBloqueio(su, canc.processID);
-      // While the cancellation waits, the worker fulfils the request and commits.
-      const w = await banco.cliente();
-      await criarCandidato(w, execucaoId, { produto: "TSTREA8", cor: "A01" });
+      const insercao = criarCandidato(worker, execucaoId, { produto: "TSTREA8", cor: "A01" }).then(
+        () => ({ ok: true }),
+        (e) => ({ ok: false, erro: e.message }),
+      );
+      await esperarBloqueio(su, worker.processID); // the insert queues on the same lock (trigger)
       await segura.query("commit");
-      const r = await pendente;
-      igual(r.erro, "REAQUISICAO_NAO_PENDENTE", "cancellation after fulfilment is refused");
+      const [c, ins] = await Promise.all([cancelamento, insercao]);
+
+      afirmar(ins.ok, `the acquisition insert never fails: ${ins.erro}`);
+      const { rows } = await su.query(
+        "select count(*)::int as n from public.produto_imagem_candidatos where evento_origem_id = $1",
+        [evento],
+      );
+      afirmar(
+        c.ok ? rows[0].n === 0 : c.erro === "REAQUISICAO_NAO_PENDENTE" && rows[0].n === 1,
+        `cancel=${c.ok ? "OK" : c.erro}, candidates linked to the request=${rows[0].n}`,
+      );
       await verificarInvariantes(su);
     },
   },
