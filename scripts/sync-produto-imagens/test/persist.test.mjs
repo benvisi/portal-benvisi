@@ -64,8 +64,9 @@ test("persist params carry URLs, reasons, notes without image payloads", () => {
       { index: 0, url: "https://h/a.jpg", reason: "r1" },
       { index: null, url: null, reason: "none" },
     ),
-    { model: "m", usage: { input_tokens: 1, output_tokens: 2 }, imageCount: 1 },
+    { model: "m", usage: { input_tokens: 1, output_tokens: 2 }, imageCount: 1, tentativaId: "t1" },
   );
+  assert.equal(p.p_tentativa_id, "t1");
   assert.equal(p.p_primary_url, "https://h/a.jpg");
   assert.equal(p.p_secondary_url, null);
   assert.equal(p.p_secondary_reason, null);
@@ -81,7 +82,7 @@ test("no-primary result persists null primary with explanation in notes", () => 
       { index: null, url: null, reason: "nothing qualifies" },
       { index: null, url: null, reason: "" },
     ),
-    { model: "m", usage: {}, imageCount: 1 },
+    { model: "m", usage: {}, imageCount: 1, tentativaId: "t1" },
   );
   assert.equal(p.p_primary_url, null);
   assert.equal(p.p_scoring_notes.no_primary_reason, "nothing qualifies");
@@ -92,4 +93,25 @@ test("score.mjs: RPC call only reachable under persist; dry-run default", () => 
   assert.equal((src.match(/registrarPontuacao\(/g) || []).length, 1);
   assert.match(src, /if \(persist\) \{\s*await registrarPontuacao/);
   assert.match(src, /maxRetries: 0/);
+});
+
+test("persist params refuse to be built without an attempt id", () => {
+  assert.throws(
+    () =>
+      buildPersistParams(
+        "id1",
+        scored(
+          { index: 0, url: "https://h/a.jpg", reason: "r" },
+          { index: null, url: null, reason: "" },
+        ),
+        { model: "m", usage: {}, imageCount: 1 },
+      ),
+    /tentativaId is required/,
+  );
+});
+
+test("score.mjs passes the reserved attempt id and does not close a discarded result", () => {
+  const src = fs.readFileSync(new URL("src/score.mjs", new URL("../", import.meta.url)), "utf8");
+  assert.match(src, /policy,\s*tentativaId,/);
+  assert.match(src, /if \(persist && !resultadoDescartado\(e\)\)/);
 });

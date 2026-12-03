@@ -61,7 +61,9 @@ const NOVAS = [
   "get_reaquisicoes_imagem_pendentes",
   "get_candidatos_imagem_rejeitados",
 ];
-const SO_PRE = MIGRACOES;
+// The deployment package describes the Production state around 001..004 only: later
+// migrations (20261203_001 redefines two of the restored functions) are left out.
+const SO_PRE = [...MIGRACOES, "20261203_001_harden_scoring_lease_and_reacquisition_lock.sql"];
 const lerPacote = (f) => lerSql("supabase", "deploy", "20261201-produto-imagens", "rollback", f);
 
 const rows = async (db, sql) => (await db.query(sql)).rows;

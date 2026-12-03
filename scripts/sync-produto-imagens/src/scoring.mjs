@@ -250,10 +250,18 @@ export function validateScoring(input, gallery) {
 
 // Maps a validated scoring result to the RPC parameters. No image payloads;
 // scoring_notes carries the per-image evaluation and run metadata only.
-export function buildPersistParams(candidateId, scored, { model, usage, imageCount, policy }) {
+// tentativaId is the attempt id issued by iniciar_tentativa_pontuacao: the database
+// (migration 20261203_001) refuses a result for an expired, superseded or completed attempt.
+export function buildPersistParams(
+  candidateId,
+  scored,
+  { model, usage, imageCount, policy, tentativaId },
+) {
+  if (!tentativaId) throw new Error("buildPersistParams: tentativaId is required");
   const { result } = scored;
   return {
     p_candidato_id: candidateId,
+    p_tentativa_id: tentativaId,
     p_primary_url: result.primary.url,
     p_primary_reason: result.primary.index === null ? null : result.primary.reason,
     p_secondary_url: result.secondary.url,

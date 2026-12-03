@@ -1,0 +1,49 @@
+name: Product-image concurrency tests
+
+# Manual only. Runs the real-PostgreSQL concurrency scenarios in
+# supabase/tests/concurrency against a disposable PostgreSQL 17 service container
+# that exists for this job alone. Synthetic data only; no Supabase project,
+# Production/QA credential, AI service or network scraping is involved.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: produto-imagens-concorrencia-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  concorrencia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres # throwaway container, reachable only from this job
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CONCURRENCY_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The scenarios reuse the SQL-source helpers (baseline + migrations) of the PGlite harness.
+      - name: Install harness dependencies
+        working-directory: supabase/tests/harness
+        run: npm ci
+      - name: Install concurrency test dependencies
+        working-directory: supabase/tests/concurrency
+        run: npm ci
+      - name: Concurrency scenarios
+        working-directory: supabase/tests/concurrency
+        run: npm test
