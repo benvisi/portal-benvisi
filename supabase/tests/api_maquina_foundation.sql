@@ -188,7 +188,15 @@ begin
    where id = v_vend;
   assert (select pode_gerenciar_termos_busca and pode_gerenciar_imagens_produto and pode_corrigir_imagens_produto
           from public.funcionarios where id = v_vend), 'B6b a human employee cannot hold permissions';
-  update public.funcionarios set pode_corrigir_imagens_produto = false where id = v_vend;
+  -- Promotion of a human who still holds flags is refused by the permission guard (it fires first, trigger
+  -- names sort alphabetically); the cargo must stay unchanged either way.
+  assert pg_temp.erro_de(format('update public.funcionarios set cargo = ''Assistente'' where id = %L', v_vend))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', 'B6b a human holding flags became Assistente';
+  assert (select cargo from public.funcionarios where id = v_vend) = 'Vendedor', 'B6b cargo changed despite the refusal';
+  -- Clear every flag so B6 below exercises the immutability trigger itself, not the permission guard.
+  update public.funcionarios
+     set pode_gerenciar_termos_busca = false, pode_gerenciar_imagens_produto = false, pode_corrigir_imagens_produto = false
+   where id = v_vend;
   assert (select count(*) from public.funcionarios where cargo = 'Assistente'
             and (pode_gerenciar_termos_busca or pode_gerenciar_imagens_produto or pode_corrigir_imagens_produto)) = 0,
          'B6b an Assistente holds a permission';

@@ -28,7 +28,7 @@ end $$;
 -- Any ERROR: stop, record the [QA-Snn ...] tag and assertion id.
 --
 -- Steps:
---   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 37df913364696519, 112 asserts)
+--   S01  Slice 0 suite                              supabase/tests/api_maquina_foundation.sql  (sha256 603a303ba0b2518d, 114 asserts)
 --   S02  Slice 1 suite                              supabase/tests/api_catalogo.sql  (sha256 7a8e3c32ffe7a129, 92 asserts)
 --   S03  Slice 2 suite                              supabase/tests/api_termos_busca.sql  (sha256 a8bfccf25e2843e5, 60 asserts)
 --   S04  Slice 3 suite                              supabase/tests/api_vendas_desempenho.sql  (sha256 74d50d86d8c9c69d, 52 asserts)
@@ -47,7 +47,7 @@ end $$;
 
 -- =============================================================================
 -- S01 — Slice 0 suite
--- Source: supabase/tests/api_maquina_foundation.sql (sha256 37df913364696519)
+-- Source: supabase/tests/api_maquina_foundation.sql (sha256 603a303ba0b2518d)
 -- =============================================================================
 -- Post-apply verification for 20261127_101_add_api_maquina_foundation.sql
 -- and 20261130_201_exclude_assistente_from_escala_periodo.sql
@@ -239,7 +239,15 @@ begin
    where id = v_vend;
   assert (select pode_gerenciar_termos_busca and pode_gerenciar_imagens_produto and pode_corrigir_imagens_produto
           from public.funcionarios where id = v_vend), '[QA-S01 api_maquina_foundation] B6b a human employee cannot hold permissions';
-  update public.funcionarios set pode_corrigir_imagens_produto = false where id = v_vend;
+  -- Promotion of a human who still holds flags is refused by the permission guard (it fires first, trigger
+  -- names sort alphabetically); the cargo must stay unchanged either way.
+  assert pg_temp.erro_de(format('update public.funcionarios set cargo = ''Assistente'' where id = %L', v_vend))
+    = 'ASSISTENTE_SEM_PERMISSAO: pode_corrigir_imagens_produto', '[QA-S01 api_maquina_foundation] B6b a human holding flags became Assistente';
+  assert (select cargo from public.funcionarios where id = v_vend) = 'Vendedor', '[QA-S01 api_maquina_foundation] B6b cargo changed despite the refusal';
+  -- Clear every flag so B6 below exercises the immutability trigger itself, not the permission guard.
+  update public.funcionarios
+     set pode_gerenciar_termos_busca = false, pode_gerenciar_imagens_produto = false, pode_corrigir_imagens_produto = false
+   where id = v_vend;
   assert (select count(*) from public.funcionarios where cargo = 'Assistente'
             and (pode_gerenciar_termos_busca or pode_gerenciar_imagens_produto or pode_corrigir_imagens_produto)) = 0,
          '[QA-S01 api_maquina_foundation] B6b an Assistente holds a permission';
