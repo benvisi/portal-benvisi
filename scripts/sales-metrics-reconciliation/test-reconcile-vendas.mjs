@@ -59,7 +59,9 @@ console.log("classifyTicket");
   check("not a zero-attribution anomaly", valid.isZeroAttribution === false);
   check("not a multi-attribution anomaly", valid.isMultiAttribution === false);
 
-  const cancelled = classifyTicket(row({ data_hora_cancelamento: new Date("2026-09-02T00:00:00Z") }));
+  const cancelled = classifyTicket(
+    row({ data_hora_cancelamento: new Date("2026-09-02T00:00:00Z") }),
+  );
   check("cancelled ticket -> isValid=false", cancelled.isValid === false);
   check("cancelled ticket -> isCancelled=true", cancelled.isCancelled === true);
 
@@ -80,9 +82,15 @@ console.log("\ndetectDuplicateCanonicalKeys");
   check("no duplicates -> duplicateKeyCount=0", dupUnique.duplicateKeyCount === 0);
   check("canonicalKeyCount=2 for 2 distinct tickets", dupUnique.canonicalKeyCount === 2);
 
-  const withDup = [row({ ticket: "A" }), row({ ticket: "A" }), row({ ticket: "B" })].map(classifyTicket);
+  const withDup = [row({ ticket: "A" }), row({ ticket: "A" }), row({ ticket: "B" })].map(
+    classifyTicket,
+  );
   const dupResult = detectDuplicateCanonicalKeys(withDup);
-  check("one duplicated key detected", dupResult.duplicateKeyCount === 1, JSON.stringify(dupResult));
+  check(
+    "one duplicated key detected",
+    dupResult.duplicateKeyCount === 1,
+    JSON.stringify(dupResult),
+  );
   check("3 total rows, 2 of them in the duplicate group", dupResult.duplicateRowCount === 2);
   check("canonicalKeyCount counts distinct keys, not rows", dupResult.canonicalKeyCount === 2);
 }
@@ -169,7 +177,11 @@ console.log("\nbuildReport");
   );
 
   const dupRawRows = [row({ ticket: "A" }), row({ ticket: "A" })];
-  const dupReport = buildReport(dupRawRows, { filial: "060420", start: "2026-09-01", end: "2026-09-30" });
+  const dupReport = buildReport(dupRawRows, {
+    filial: "060420",
+    start: "2026-09-01",
+    end: "2026-09-30",
+  });
   check(
     "duplicate canonical key surfaces in the report, not silently merged",
     dupReport.duplicateCanonicalKeyCount === 1 && dupReport.duplicateRowCount === 2,

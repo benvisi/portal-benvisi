@@ -101,3 +101,30 @@ test("isFatalApiError: stops on credit/auth errors only", async () => {
   assert.equal(isFatalApiError({ status: 500, message: "overloaded" }), false);
   assert.equal(isFatalApiError(new Error("model returned no tool_use block")), false);
 });
+
+test("limitations: a lone string is wrapped; other malformed values fail closed", () => {
+  const gallery = [{ url: "u0" }];
+  const ev = {
+    index: 0,
+    has_person: false,
+    shows_full_product: true,
+    is_crop_or_detail: false,
+    angle: "front",
+    product_only_still: true,
+    notes: "",
+  };
+  const base = {
+    images: [ev],
+    primary: { index: 0, reason: "r" },
+    secondary: { index: null, reason: "" },
+    confidence: "high",
+  };
+  assert.deepEqual(validateScoring({ ...base, limitations: "no back view" }, gallery).limitations, [
+    "no back view",
+  ]);
+  for (const bad of [undefined, null, 3, "", [1], [{ text: "x" }]])
+    assert.throws(
+      () => validateScoring({ ...base, limitations: bad }, gallery),
+      /limitations must be string\[\]/,
+    );
+});

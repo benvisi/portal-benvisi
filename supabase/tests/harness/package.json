@@ -1,0 +1,14 @@
+{
+  "name": "portal-sql-test-harness",
+  "private": true,
+  "type": "module",
+  "description": "Isolated in-process Postgres (PGlite) for Portal migration and SQL behaviour tests. Never connects to any server.",
+  "scripts": {
+    "test": "node run.mjs",
+    "mutantes": "node mutantes.mjs",
+    "rollback": "node validate-rollback.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.3.15"
+  }
+}

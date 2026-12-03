@@ -1,5 +1,18 @@
 import {
+  IMAGENS_PRODUTO_ERRO_CONFIRMACAO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_EXCECAO_DESNECESSARIA_MESSAGE,
   IMAGENS_PRODUTO_ERRO_GENERICO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_MAIS_RECENTE_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_MOTIVO_LONGO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_MOTIVO_OBRIGATORIO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_PESSOA_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_PONTUACAO_EM_ANDAMENTO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_PUBLICACAO_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_ENCONTRADA_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_PENDENTE_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_REAQUISICAO_PENDENTE_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_SEM_IMAGENS_MESSAGE,
+  IMAGENS_PRODUTO_ERRO_SEM_PERMISSAO_CORRECAO_MESSAGE,
   IMAGENS_PRODUTO_ERRO_IDENTIDADE_MESSAGE,
   IMAGENS_PRODUTO_ERRO_INELEGIVEL_MESSAGE,
   IMAGENS_PRODUTO_ERRO_MOTIVO_MESSAGE,
@@ -28,6 +41,8 @@ export interface ImagemGaleria {
   alt: string;
   elegivel: boolean;
   motivo: MotivoInelegivel | null;
+  /** Some AI evaluation of this index says it shows a person (never overridable). */
+  temPessoa: boolean;
 }
 
 // Same host rule as produto_imagem_url_galeria (SQL) and normalizeGallery
@@ -57,16 +72,17 @@ function classificarIndice(
   entry: unknown,
   avaliacoes: unknown,
   index: number,
-): { url: string | null; motivo: MotivoInelegivel | null } {
+): { url: string | null; motivo: MotivoInelegivel | null; temPessoa: boolean } {
   const item =
     typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>) : {};
   const url = normalizarUrlGaleria(item.desktopUrl);
-
-  if (item.type !== "image") return { url, motivo: "nao_e_foto" };
-  if (url === null) return { url, motivo: "origem_nao_permitida" };
-
   const doIndice = avaliacoesDoIndice(avaliacoes, index);
-  if (doIndice.length === 0) return { url, motivo: "sem_avaliacao" };
+  // Same reading as produto_imagem_tem_pessoa (SQL): boolean or string "true".
+  const temPessoa = doIndice.some((av) => av.has_person === true || av.has_person === "true");
+
+  if (item.type !== "image") return { url, motivo: "nao_e_foto", temPessoa };
+  if (url === null) return { url, motivo: "origem_nao_permitida", temPessoa };
+  if (doIndice.length === 0) return { url, motivo: "sem_avaliacao", temPessoa };
 
   let ambigua = false;
   let pessoa = false;
@@ -81,23 +97,23 @@ function classificarIndice(
       ambigua = true;
     }
   }
-  if (ambigua) return { url, motivo: "avaliacao_ambigua" };
-  if (pessoa) return { url, motivo: "pessoa" };
-  return { url, motivo: null };
+  if (ambigua) return { url, motivo: "avaliacao_ambigua", temPessoa };
+  if (pessoa) return { url, motivo: "pessoa", temPessoa };
+  return { url, motivo: null, temPessoa };
 }
 
 /** Builds the reviewer's view of the retained gallery with per-image eligibility. */
 export function montarGaleria(galeria: unknown, avaliacoes: unknown): ImagemGaleria[] {
   if (!Array.isArray(galeria)) return [];
   return galeria.map((entry, index) => {
-    const { url, motivo } = classificarIndice(entry, avaliacoes, index);
+    const { url, motivo, temPessoa } = classificarIndice(entry, avaliacoes, index);
     const alt =
       typeof entry === "object" &&
       entry !== null &&
       typeof (entry as { alt?: unknown }).alt === "string"
         ? (entry as { alt: string }).alt
         : "";
-    return { index, url, alt, elegivel: motivo === null, motivo };
+    return { index, url, alt, elegivel: motivo === null, motivo, temPessoa };
   });
 }
 
@@ -124,6 +140,36 @@ export function selecaoValida(galeria: readonly ImagemGaleria[], selecao: Seleca
   return elegivel(principal) && (secundaria === null || elegivel(secundaria));
 }
 
+/**
+ * Administrator exception (aprovar_candidato_imagem_excecao): an image without
+ * a positive AI evaluation may be chosen, but the hard rules stay — a gallery
+ * photo on a Lacoste URL that no AI evaluation flags as showing a person.
+ */
+export function selecionavelEmExcecao(img: ImagemGaleria): boolean {
+  return (
+    img.url !== null &&
+    img.motivo !== "nao_e_foto" &&
+    img.motivo !== "origem_nao_permitida" &&
+    !img.temPessoa
+  );
+}
+
+/** Valid exception selection: hard rules hold and at least one image lacks AI clearance. */
+export function selecaoValidaExcecao(
+  galeria: readonly ImagemGaleria[],
+  selecao: SelecaoImagens,
+): boolean {
+  const { principal, secundaria } = selecao;
+  if (principal === null || principal === secundaria) return false;
+  const escolhidas = [principal, secundaria]
+    .filter((i): i is number => i !== null)
+    .map((i) => galeria.find((img) => img.index === i));
+  return (
+    escolhidas.every((img) => img !== undefined && selecionavelEmExcecao(img)) &&
+    escolhidas.some((img) => img?.elegivel === false)
+  );
+}
+
 /** Initial selection: the AI recommendation, kept only where it is eligible. */
 export function selecaoInicial(
   galeria: readonly ImagemGaleria[],
@@ -148,6 +194,20 @@ const RPC_ERROR_MESSAGES: Record<string, string> = {
   IDENTIDADE_NAO_VERIFICADA: IMAGENS_PRODUTO_ERRO_IDENTIDADE_MESSAGE,
   IDENTIDADE_INVALIDA: IMAGENS_PRODUTO_ERRO_IDENTIDADE_MESSAGE,
   OBSERVACAO_OBRIGATORIA: IMAGENS_PRODUTO_ERRO_MOTIVO_MESSAGE,
+  // Trello #64: administrator corrections.
+  SEM_PERMISSAO_CORRECAO_IMAGENS: IMAGENS_PRODUTO_ERRO_SEM_PERMISSAO_CORRECAO_MESSAGE,
+  MOTIVO_OBRIGATORIO: IMAGENS_PRODUTO_ERRO_MOTIVO_OBRIGATORIO_MESSAGE,
+  MOTIVO_MUITO_LONGO: IMAGENS_PRODUTO_ERRO_MOTIVO_LONGO_MESSAGE,
+  IMAGEM_COM_PESSOA: IMAGENS_PRODUTO_ERRO_PESSOA_MESSAGE,
+  CONFIRMACAO_SOMENTE_PRODUTO_OBRIGATORIA: IMAGENS_PRODUTO_ERRO_CONFIRMACAO_MESSAGE,
+  EXCECAO_DESNECESSARIA: IMAGENS_PRODUTO_ERRO_EXCECAO_DESNECESSARIA_MESSAGE,
+  PONTUACAO_EM_ANDAMENTO: IMAGENS_PRODUTO_ERRO_PONTUACAO_EM_ANDAMENTO_MESSAGE,
+  CANDIDATO_NAO_E_O_MAIS_RECENTE: IMAGENS_PRODUTO_ERRO_MAIS_RECENTE_MESSAGE,
+  REAQUISICAO_PENDENTE: IMAGENS_PRODUTO_ERRO_REAQUISICAO_PENDENTE_MESSAGE,
+  REAQUISICAO_NAO_PENDENTE: IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_PENDENTE_MESSAGE,
+  REAQUISICAO_NAO_ENCONTRADA: IMAGENS_PRODUTO_ERRO_REAQUISICAO_NAO_ENCONTRADA_MESSAGE,
+  SEM_IMAGENS: IMAGENS_PRODUTO_ERRO_SEM_IMAGENS_MESSAGE,
+  PUBLICACAO_NAO_ENCONTRADA: IMAGENS_PRODUTO_ERRO_PUBLICACAO_MESSAGE,
 };
 
 /**

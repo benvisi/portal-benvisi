@@ -8,7 +8,14 @@
 import "dotenv/config";
 import Anthropic from "@anthropic-ai/sdk";
 import sharp from "sharp";
-import { createWorkerClient, registrarPontuacao } from "./supabase-client.mjs";
+import {
+  EM_ANDAMENTO,
+  ESGOTADAS,
+  createWorkerClient,
+  encerrarTentativaPontuacao,
+  iniciarTentativaPontuacao,
+  registrarPontuacao,
+} from "./supabase-client.mjs";
 import { parseArgs } from "./args.mjs";
 import { launchSession, closeSession, fetchImageBytes } from "./lacoste.mjs";
 import {
@@ -21,6 +28,7 @@ import {
   buildPromptText,
   isFatalApiError,
 } from "./scoring.mjs";
+import { avaliarPolitica } from "./politica-imagens.mjs";
 
 const MODEL = process.env.ANTHROPIC_SCORING_MODEL || "claude-sonnet-5-5";
 const MAX_EDGE_PX = 768;
@@ -67,6 +75,9 @@ export async function scoreCandidate(anthropic, session, candidate) {
   };
 }
 
+/** A credits/auth outage says nothing about the candidate: its attempt is refunded. */
+export const resultadoDaFalha = (err) => (isFatalApiError(err) ? "falha_sistemica" : "falha");
+
 async function main() {
   const { items, dryRun, persist, truncated, requestedCount, limit } = parseArgs();
   if (dryRun && persist) throw new Error("--dry-run and --persist are mutually exclusive");
@@ -104,9 +115,33 @@ async function main() {
         console.log(JSON.stringify({ produto, cor, skipped: "already scored" }));
         continue;
       }
+      let tentativa = null;
+      let tentativaId = null;
+      if (persist) {
+        // Durable retry limit: reserve the attempt BEFORE any paid work, so an
+        // interrupted or concurrent run cannot exceed it. Any other reservation
+        // error (e.g. migration not applied) stops the run: fail closed.
+        try {
+          ({ tentativa, tentativaId } = await iniciarTentativaPontuacao(supabase, data.id));
+          console.log(JSON.stringify({ produto, cor, attempt: tentativa }));
+        } catch (e) {
+          if (e.code === ESGOTADAS) {
+            console.log(
+              JSON.stringify({ produto, cor, skipped: "score attempts exhausted (human review)" }),
+            );
+            continue;
+          }
+          if (e.code === EM_ANDAMENTO) {
+            console.log(JSON.stringify({ produto, cor, skipped: "being scored by another run" }));
+            continue;
+          }
+          throw e;
+        }
+      }
       try {
         const out = await scoreCandidate(anthropic, session, data);
-        console.log(JSON.stringify({ produto, cor, model: MODEL, ...out }, null, 2));
+        const policy = avaliarPolitica(out.result, data.lacoste_product_name);
+        console.log(JSON.stringify({ produto, cor, model: MODEL, ...out, policy }, null, 2));
         if (persist) {
           await registrarPontuacao(
             supabase,
@@ -114,12 +149,24 @@ async function main() {
               model: MODEL,
               usage: out.usage,
               imageCount: out.imageCount,
+              policy,
             }),
           );
           console.log(JSON.stringify({ produto, cor, persisted: true }));
         }
       } catch (e) {
         console.log(JSON.stringify({ produto, cor, error: String(e.message).slice(0, 300) }));
+        if (persist) {
+          await encerrarTentativaPontuacao(
+            supabase,
+            data.id,
+            tentativaId,
+            resultadoDaFalha(e),
+            e.message,
+          ).catch((closeErr) =>
+            console.log(JSON.stringify({ produto, cor, error: String(closeErr.message) })),
+          );
+        }
         if (isFatalApiError(e)) {
           // Credits/auth: every remaining item would fail (and the caller must know).
           console.log(JSON.stringify({ fatal: "anthropic-credits-or-auth" }));

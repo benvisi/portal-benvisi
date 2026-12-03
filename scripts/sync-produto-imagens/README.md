@@ -332,3 +332,319 @@ chunks with nothing acquired abort the run (likely a site block). The Windows la
 Dry-run by default (lists identifiers); `--persist` makes the paid calls. Each candidate is attempted once per
 run; credit/authentication errors stop the run (exit code 2); two chunks in a row with no success also stop it.
 The final `RESUMO` line reports attempted, scored, failed and remaining.
+
+### Category-aware selection policy and shadow calibration
+
+`src/politica-imagens.mjs` decides, per scored candidate, `auto_approve` or `human_review` (it never rejects).
+`score.mjs` now asks the model for per-category secondary rules (sneakers/caps alternate angle, t-shirt back
+print, polo back-neck crocodile, fabric texture, pants rear crocodile, other accessories) plus four feature
+flags, and stores the verdict under `scoring_notes.policy` (advisory; approval is unchanged and still human).
+Auto-approval requires high confidence, an eligible primary, an eligible and non-redundant secondary that fits
+the category rule, and no missing informative secondary. Routine approvals have a blank observation.
+
+`npm run calibrar` is read-only (no API calls, no writes): it replays the policy on stored scores of reviewed
+candidates and compares with the human decision. Scores made before this change have no feature flags, so the
+feature-dependent rules cannot be replayed from them.
+
+### Production shadow mode (`npm run sombra`)
+
+Every candidate scored by `score.mjs` (through `npm run lote` or `--score-only`) stores the policy verdict in
+`scoring_notes.policy` (`version`, `decision`, `reasons`, `advisories`). Approval stays human: the verdict is
+advisory and nothing is approved or published automatically.
+
+`npm run sombra -- --version=2026-11-27` (read-only, no API calls) compares the stored verdict with what the
+reviewer then did: exact agreement, acceptable variation, material quality error and critical eligibility
+error; the proposed auto-approval and human-review rates; results by category; and scoring failures found in
+the worker logs (`%LOCALAPPDATA%\PortalBenvisi\logs\lote-*.log`, or `--logs=<dir>`) with whether each
+candidate was later scored. Target: about 100 reviewed candidates under one policy version before any
+automatic approval is considered. Candidates scored before the policy existed have no verdict and are
+excluded. Run batches through `iniciar-lote.cmd` so their output lands in the log folder.
+
+### Scoring retry limit (`npm run tentativas`)
+
+Requires migration `20261201_001`. Before any paid call `score.mjs` reserves an
+attempt in the database (`iniciar_tentativa_pontuacao`). After 3 consecutive
+failed attempts the candidate is skipped by every run and stays pending for
+human review. A successful score resets the counter. An Anthropic credit or
+auth outage is refunded and does not count. An interrupted run keeps its
+reservation counted. Without the migration, `--persist` scoring stops
+(fail closed).
+
+```powershell
+npm run tentativas                                    # list candidates at the limit (read-only)
+npm run tentativas -- --redefinir=PROD:COR            # dry-run
+npm run tentativas -- --redefinir=PROD:COR --persist  # allow 3 new attempts (fix the cause first)
+```
+
+Each reservation is a 15-minute lease with its own attempt id. While it is
+open, no other run can score that candidate (`PONTUACAO_EM_ANDAMENTO`, so it
+is skipped). An attempt can be closed or refunded only once, with its own id.
+A lease that expires (an interrupted run) stays counted.
+
+### Automatic approval (backend only, disabled)
+
+Migration `20261201_001` adds `aprovar_candidato_imagem_automatico(candidato_id)`,
+which is callable by `service_role` only. The caller supplies only the candidate
+id. The database re-validates the stored verdict (`scoring_notes.policy`):
+`auto_approve` with no reasons, an accepted policy version, an allowed
+category and high confidence. It also re-checks the stored primary and
+secondary (index against URL, Lacoste `image` entry, no person or product-only,
+uncropped primary) and the verified identity. It refuses a colour that
+already has a pending or active publication. On success it queues the usual
+publication. The audit fields are `aprovacao_automatica = true`, no reviewer
+(`revisado_por` null), `revisado_em`, `aprovacao_politica_versao` and
+`aprovacao_motivo`, with a blank observation.
+
+The safeguards live in one row of `produto_imagem_aprovacao_automatica_config`,
+which no API role can read or write. It ships disabled: `habilitada = false`,
+`limite_diario = 0`, and empty categories and versions. The daily cap
+(America/Sao_Paulo day) is enforced under a global transaction lock. Enabling
+it is a deliberate SQL change by the database owner, and only after the
+shadow validation is complete, for example:
+
+```sql
+update public.produto_imagem_aprovacao_automatica_config
+   set versoes_politica_aceitas = '{2026-11-27}', categorias_permitidas = '{polo}',
+       limite_diario = 10, habilitada = true;
+-- kill switch:
+update public.produto_imagem_aprovacao_automatica_config set habilitada = false;
+```
+
+The pipeline (`npm run pipeline`, below) is the only caller. Revocation stays
+`revogar_publicacao_imagem` (an authorised employee).
+
+**Kill switch and queued work:** while `habilitada = false`, publications of
+automatically approved candidates that are already queued are held. The
+publication worker does not list them, and activation refuses them
+(`APROVACAO_AUTOMATICA_DESATIVADA`). They resume when the switch is turned
+back on, or an employee revokes them. Human-approved publications are never
+held. `get_aprovacao_automatica_status()` reports how many are queued
+(`publicacoes_automaticas_pendentes`).
+
+### Administrator corrections and reacquisition (Trello #64)
+
+Migration `20261201_002` adds the correction tools of the image page
+(`/administrativo/imagens-produto`). They need the
+`funcionarios.pode_corrigir_imagens_produto` capability as well as
+`pode_gerenciar_imagens_produto`. Nobody has it until it is granted per
+employee. What it means for the worker:
+
+- **Reacquisition.** An administrator can ask for a colour to be acquired
+  again. `listar_cores_estoque_sem_imagem` then lists that colour first, even
+  with no stock. The next `lote` run acquires it through the usual
+  `acquire.mjs` insert; no worker change is involved. A database trigger links
+  the new candidate to the request and marks it `exige_aprovacao_humana`.
+  A Lacoste miss goes into the usual 3-day skip list, and the request stays
+  open until a candidate arrives.
+- **No automatic-approval loop.** Every candidate of a colour that already had
+  one gets `exige_aprovacao_humana` (correction, reacquisition or manual
+  re-acquisition). `aprovar_candidato_imagem_automatico` refuses it with
+  `APROVACAO_HUMANA_EXIGIDA`, which the pipeline counts as a normal refusal.
+  The candidate stays pending for an employee to decide.
+- **Corrections are never scored.** "Corrigir seleção" copies the acquired
+  images and the stored AI notes into a new pending candidate. If the original
+  candidate was never scored, the copy's retry counter is set at the limit, so
+  no run pays to score it, and `npm run tentativas` refuses to reset it.
+
+## End-to-end pipeline (`npm run pipeline`)
+
+```powershell
+npm run pipeline                                   # read-only preview (default)
+npm run pipeline -- --persist                      # acquire, score (PAID), auto-approve, publish
+npm run pipeline -- --persist --max-candidatos=40 --max-chamadas=50 --max-minutos=90 --max-publicacoes=10
+```
+
+| Option              | Range | Default | Meaning                                                               |
+| ------------------- | ----- | ------- | --------------------------------------------------------------------- |
+| `--max-candidatos`  | 1–500 | 10      | scored candidates to aim for (`lote --limit`)                         |
+| `--max-chamadas`    | 0–500 | 20      | candidates sent to scoring in this run; an upper bound on paid calls  |
+| `--max-minutos`     | 5–600 | 120     | whole-run limit; checked between blocks (one block can take ≤ 25 min) |
+| `--max-publicacoes` | 0–20  | 5       | publications processed (`publicar --limit`); 0 skips publication      |
+
+The pipeline runs these steps in order:
+
+1. A read-only check of migrations `20261201_001`, `20261201_002` and `20261201_003`. If any is missing, the run
+   fails with `falha_configuracao` (exit 3) before any lock or write.
+2. It takes the `lote` and `publicar` locks without waiting, so a standalone
+   worker or another pipeline run means `bloqueado` and nothing runs. Its
+   own child processes inherit the locks (`PORTAL_LOCKS_HERDADOS`) instead of
+   taking them again.
+3. `lote.mjs --persist` acquires and scores, within the paid-call and time
+   limits. It resumes unscored candidates first and respects the scoring
+   retry limit and leases.
+4. Automatic approval, only when the database has it enabled; disabled is
+   normal. Only candidates scored by this run with a stored `auto_approve`
+   verdict are offered to `aprovar_candidato_imagem_automatico`. Historical
+   shadow candidates are never swept in. Every refusal leaves the candidate
+   pending for human review. The daily cap, or the switch being turned off
+   mid-run, ends this step.
+5. `publish.mjs --persist` publishes the queue: human and automatic
+   approvals, never held ones.
+6. A JSON summary is printed and saved as
+   `%LOCALAPPDATA%\PortalBenvisi\logs\pipeline-<start>.json`.
+
+A systemic failure (site blocked, acquisition retries exhausted, Anthropic
+credits or auth, a publication run error) stops the run cleanly. Anything
+already scored stays pending for human review.
+
+**Outcomes** (`resultado`; exit code in brackets):
+
+- `sucesso` [0]
+- `sucesso_sem_trabalho` [0]: an empty eligible queue and nothing to publish
+- `parcial` [0]: a time, paid-call or daily-cap limit was reached, the run was
+  interrupted, or some publications failed (they are retried later)
+- `bloqueado` [0]
+- `previa` [0]
+- `falha_configuracao` [3]
+- `falha_sistemica` [1]
+- `erro` [1]
+
+`precisaAtencao` is true for failures and for any alert other than the
+routine ones: approval disabled, a time or paid-call limit, or the daily cap.
+The summary is meant as the input for future exception e-mails. Its fields
+are `versao`, `execucaoId`, `inicio`/`fim`/`duracaoS`, `resultado`,
+`codigoParada`, `limites`, `compatibilidade`, `aprovacaoConfig`, `etapas`
+(`aquisicao`, `pontuacao`, `aprovacao`, `publicacao`) and `alertas`.
+
+### Exception e-mails
+
+At the end of every `npm run pipeline` run, the summary goes through
+`src/notificacoes.mjs`. Only problems that need a person send an e-mail, to
+`NOTIFICACAO_PARA` (default `josh@benvisi.com.br`):
+
+| Sends an e-mail                                                                                                   | Never sends an e-mail                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Lacoste acquisition failed after its automatic retries (`falha_sistemica_aquisicao`, `site_bloqueado`)            | Successful runs, empty queues                                               |
+| Anthropic credits or authentication (`creditos_anthropic`)                                                        | Candidates referred to human review                                         |
+| Migration or configuration incompatible (`migracao_ausente`, missing `.env`, invalid arguments)                   | Run, paid-call or daily-cap limits; overlapping runs                        |
+| Publications with exhausted retries (5 failures, `listar_publicacoes_imagem_esgotadas`, migration `20261201_003`) | Publication failures that are still being retried; an operator interruption |
+| Unexpected errors, including a failed publication run                                                             | Automatic approval switched off, before or during a run                     |
+
+Previews (`npm run pipeline` without `--persist`) never send an e-mail.
+
+- **One e-mail per run, in pt-BR.** It says what the problem is, what work it
+  affects and what to do, and gives the run summary file and the log folder.
+- **Deduplication.** The state is kept in `NOTIFICACAO_ESTADO_FILE`
+  (`%LOCALAPPDATA%\PortalBenvisi\notificacoes-estado.json`) and survives
+  across runs. The same problem is e-mailed once, then as a reminder every
+  24 h while it continues. Exhausted publications are e-mailed once per
+  publication. A completed run without the problem closes it, so a later
+  recurrence is new again; a blocked run or a failure at an earlier stage
+  closes nothing.
+- **Flood control.** At most 6 e-mails in any 24 h. Anything over the cap is
+  left for a later run.
+- **Delivery failures.** A failure to send is logged and recorded in the
+  summary (`notificacao`). It is never thrown, and it never changes the run's
+  result or exit code. Because it isn't recorded as sent, the next run tries
+  again.
+- **Credentials.** Keys, tokens and JWTs are redacted, together with the
+  value of any environment variable named like a key, secret, token or
+  password. This applies to the e-mail, the printed summary and the saved
+  summary.
+
+Safe test mode (no database, no API, never sends):
+
+```powershell
+npm run notificacoes -- --simular=anthropic   # aquisicao | anthropic | configuracao | publicacao_esgotada | erro | sucesso
+```
+
+It always uses the mock transport and a temporary state file, and prints the
+e-mail it would send.
+
+**Transports** (`NOTIFICACAO_TRANSPORTE`):
+
+| Value            | What it does                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `mock` (default) | Writes each e-mail as JSON to `%LOCALAPPDATA%\PortalBenvisi\notificacoes-mock`. Nothing is sent.  |
+| `desativado`     | No e-mail at all.                                                                                 |
+| `graph`          | Sends through Microsoft Graph (`src/email-graph.mjs`), from `MAIL_SENDER`, to `NOTIFICACAO_PARA`. |
+
+The deduplication state of `mock` and `desativado` lives in its own file
+(`...estado.simulado.json`), so a mock run can never suppress a later real
+notification. Missing or wrong e-mail configuration never stops the pipeline:
+the failure is logged and reported in the summary (`notificacao`), and the next
+run tries again.
+
+#### Microsoft Graph (`NOTIFICACAO_TRANSPORTE=graph`)
+
+Application-only OAuth 2.0 client credentials through `@azure/msal-node`
+(scope `https://graph.microsoft.com/.default`, tenant-specific authority; the
+token is cached by msal and reused until it nears expiry), then
+`POST https://graph.microsoft.com/v1.0/users/<MAIL_SENDER>/sendMail` with
+`saveToSentItems: true`. HTTP 202 means the message was **accepted**, not that
+it was delivered.
+
+Read from the **process environment** (Windows environment variables; never
+put them in source, Git, logs or a shared config file):
+
+| Variable                       | Value                                     |
+| ------------------------------ | ----------------------------------------- |
+| `AZURE_TENANT_ID`              | Entra tenant                              |
+| `AZURE_CLIENT_ID`              | Entra application (client) id             |
+| `PORTAL_BENVISI_CLIENT_SECRET` | Client secret **value**                   |
+| `MAIL_SENDER`                  | `portal@benvisi.com.br`                   |
+| `NOTIFICACAO_PARA`             | Recipient (default `josh@benvisi.com.br`) |
+
+The Entra application deliberately has **zero API permissions**. Sending is
+authorized only by Exchange Online Application RBAC scoped to the Portal
+mailbox. Do not add API permissions and do not change that configuration. A
+`403` from Graph means the RBAC assignment (or its scope) is the thing to
+check, not the Entra permissions.
+
+Delivery rules (`src/email-graph.mjs`, covered by `test/email-graph.test.mjs`
+with mocked authentication and HTTP):
+
+- Bounded time: 15 s to obtain a token, 20 s per request, 90 s overall.
+- Retried: `429` (throttled before processing) and `503` (waits `Retry-After`,
+  at most 60 s, at most 3 attempts), one token refresh after a `401`, and DNS
+  or connection-refused errors before the request left the machine. `sendMail`
+  has no idempotency key, so after a `503` a duplicate is unlikely but not
+  ruled out; for an exception-only notice that is accepted over a lost one.
+- **Never retried** because the message may already have been processed:
+  timeouts, connection loss after sending and `5xx` other than `503`. The
+  e-mail is then recorded as sent (outcome `incerta`) so the next run does not
+  duplicate it; the 24 h reminder covers a genuinely lost one (incidents and
+  exhausted publications alike).
+- Authentication errors expose only the error code (for example
+  `invalid_client`), never the message, token or secret.
+
+Reusable by future Portal features: `criarTransporteGraph(env)` returns
+`{ enviar({ para, assunto, texto }) }` and knows nothing about the pipeline.
+
+**Test e-mail** (no database, no pipeline, no deduplication state):
+
+```powershell
+npm run email-teste             # dry run: checks the configuration, prints the message, sends nothing
+npm run email-teste -- --enviar # sends ONE test e-mail through NOTIFICACAO_TRANSPORTE
+```
+
+With `NOTIFICACAO_TRANSPORTE=graph` the second form sends a real e-mail to
+`NOTIFICACAO_PARA`; with `mock` it only writes a file and says so.
+
+**Credential renewal.** The client secret was created on 2026-12-01 with a
+180-day lifetime (expires about 2027-05-30; a reminder is set for 2027-05-01).
+To renew without downtime:
+
+1. In Entra, add a **new** client secret to the same application (do not
+   delete the old one yet) and copy its **value**.
+2. Set the Windows environment variable `PORTAL_BENVISI_CLIENT_SECRET` to the
+   new value on the server (machine or the service account that runs the
+   pipeline), then start a new terminal or restart the scheduled task so it is
+   picked up.
+3. Run `npm run email-teste -- --enviar` and confirm the e-mail arrives.
+4. Delete the old secret in Entra.
+
+If the secret expires before it is replaced, e-mails fail with
+`invalid_client` (logged and shown in the summary); the pipeline keeps working.
+Restricted credential storage on the server and the external heartbeat are
+part of the Windows server configuration milestone.
+
+**Not covered: runs that never happen.** A server that is off, asleep, has
+lost its network or whose scheduled task is broken cannot report its own
+failure. Detecting a missed run needs an outside watcher, for example:
+
+- a heartbeat ping at the end of every run to a dead-man's-switch service
+  (Healthchecks.io, Better Stack, Cronitor) that e-mails when a ping is late;
+- or a check in Supabase on the latest `pipeline` run time.
+
+This is not implemented yet.

@@ -6,11 +6,14 @@ import {
   IMAGENS_PRODUTO_ADQUIRIDO_PREFIX,
   IMAGENS_PRODUTO_COR_PREFIX,
   IMAGENS_PRODUTO_ERRO_CARREGAR_MESSAGE,
+  IMAGENS_PRODUTO_ESTADO_BADGES,
   IMAGENS_PRODUTO_FILA_VAZIO_MESSAGE,
+  IMAGENS_PRODUTO_ORIGEM_CORRECAO_LABEL,
+  IMAGENS_PRODUTO_ORIGEM_REAQUISICAO_LABEL,
   IMAGENS_PRODUTO_REVISAR_LABEL,
   IMAGENS_PRODUTO_SEM_NOME_LABEL,
-  IMAGENS_PRODUTO_STATUS_PENDENTE_LABEL,
   IMAGENS_PRODUTO_TENTAR_NOVAMENTE_LABEL,
+  IMAGENS_PRODUTO_TENTATIVAS_LABEL,
 } from "@/config/constants";
 import type { CandidatoImagemPendente } from "@/integrations/supabase/contracts";
 import { formatManaus } from "@/lib/session";
@@ -21,15 +24,24 @@ interface ImagensProdutoFilaProps {
   isError: boolean;
   onRetry: () => void;
   onSelecionar: (id: string) => void;
+  /** Message when the (filtered) list is empty. */
+  vazioMessage?: string;
 }
 
-/** Pending review queue; one row per produto/cor candidate. */
+const ORIGEM_LABELS = {
+  aquisicao: null,
+  correcao: IMAGENS_PRODUTO_ORIGEM_CORRECAO_LABEL,
+  reaquisicao: IMAGENS_PRODUTO_ORIGEM_REAQUISICAO_LABEL,
+} as const;
+
+/** Pending review queue; one row per produto/cor candidate, with its review state. */
 export function ImagensProdutoFila({
   candidatos,
   isLoading,
   isError,
   onRetry,
   onSelecionar,
+  vazioMessage = IMAGENS_PRODUTO_FILA_VAZIO_MESSAGE,
 }: ImagensProdutoFilaProps) {
   if (isLoading) {
     return (
@@ -51,11 +63,7 @@ export function ImagensProdutoFila({
   }
 
   if (!candidatos || candidatos.length === 0) {
-    return (
-      <p className="py-10 text-center text-sm text-muted-foreground">
-        {IMAGENS_PRODUTO_FILA_VAZIO_MESSAGE}
-      </p>
-    );
+    return <p className="py-10 text-center text-sm text-muted-foreground">{vazioMessage}</p>;
   }
 
   return (
@@ -78,9 +86,17 @@ export function ImagensProdutoFila({
               <span className="text-xs text-muted-foreground">
                 {IMAGENS_PRODUTO_ADQUIRIDO_PREFIX} {formatManaus(candidato.criado_em)}
               </span>
+              {candidato.pontuacao_tentativas > 0 && candidato.estado !== "pronta" && (
+                <span className="text-xs text-muted-foreground">
+                  {IMAGENS_PRODUTO_TENTATIVAS_LABEL}: {candidato.pontuacao_tentativas}/3
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-3">
-              <Badge variant="secondary">{IMAGENS_PRODUTO_STATUS_PENDENTE_LABEL}</Badge>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              {ORIGEM_LABELS[candidato.origem] && (
+                <Badge variant="outline">{ORIGEM_LABELS[candidato.origem]}</Badge>
+              )}
+              <Badge variant="secondary">{IMAGENS_PRODUTO_ESTADO_BADGES[candidato.estado]}</Badge>
               <Button
                 type="button"
                 className="min-touch"

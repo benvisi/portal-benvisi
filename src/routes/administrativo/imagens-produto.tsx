@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 
 import { ImagensProdutoAcesso } from "@/components/imagensProduto/ImagensProdutoAcesso";
-import { ImagensProdutoRevisaoView } from "@/components/imagensProduto/ImagensProdutoRevisaoView";
+import { ImagensProdutoPainel } from "@/components/imagensProduto/ImagensProdutoPainel";
 import { AuthUtilityBar } from "@/components/layout/AuthUtilityBar";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +29,8 @@ export const Route = createFileRoute("/administrativo/imagens-produto")({
 // funcionarios.pode_gerenciar_imagens_produto capability — NOT cargo — so the
 // gate is the permission RPC (ImagensProdutoAcesso). The client-side redirect
 // is UX only: every review RPC re-checks the capability server-side.
+// Trello #64 adds the approvals audit and the administrator corrections
+// (funcionarios.pode_corrigir_imagens_produto, also re-checked server-side).
 function ImagensProdutoPage() {
   const goBack = useGoBack(ROUTES.ADMINISTRATIVO);
   const { session, ready } = useRequireSession();
@@ -65,7 +67,7 @@ function ImagensProdutoPage() {
         <p className="text-sm text-muted-foreground">{IMAGENS_PRODUTO_PAGE_SUBTITLE}</p>
 
         <ImagensProdutoAcesso sessionToken={sessionToken}>
-          <ImagensProdutoRevisaoView sessionToken={sessionToken} />
+          <ImagensProdutoPainel sessionToken={sessionToken} />
         </ImagensProdutoAcesso>
       </div>
 

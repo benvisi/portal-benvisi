@@ -17,6 +17,7 @@
 // is transactional, so an overlap would only waste work.
 
 import fs from "node:fs";
+import path from "node:path";
 
 const UNREADABLE_GRACE_MS = 10_000;
 const GUARD_STALE_MS = 60_000;
@@ -104,4 +105,44 @@ export function acquireRunLock(
   } finally {
     fs.rmSync(guard, { recursive: true, force: true });
   }
+}
+
+// --- Lock inheritance (pipeline -> its own child workers) ----------------------
+// The pipeline holds the lote and publicar locks for its whole run, so a
+// standalone worker cannot overlap it. Its own children must not try to take
+// the same locks (they would be refused, or wait on themselves): the parent
+// names the locks it holds in PORTAL_LOCKS_HERDADOS, and a child runs under one
+// only while the lock file still records exactly that holder AND the holder is
+// the child's own parent process. Anything else is refused, never acquired.
+
+export const LOCKS_HERDADOS_ENV = "PORTAL_LOCKS_HERDADOS";
+
+const norm = (f) => path.resolve(f).toLowerCase();
+
+/** Parent side: the env value describing locks this process holds. */
+export function descreverLocksHerdados(files) {
+  return JSON.stringify(
+    files.map((file) => ({ file: path.resolve(file), ...(readHolder(file) ?? {}) })),
+  );
+}
+
+export function acquireOrInheritRunLock(
+  file,
+  { env = process.env, ppid = process.ppid, ...opts } = {},
+) {
+  let herdados = [];
+  try {
+    herdados = JSON.parse(env[LOCKS_HERDADOS_ENV] || "[]");
+  } catch {
+    herdados = [];
+  }
+  const h = Array.isArray(herdados)
+    ? herdados.find((x) => x?.file && norm(x.file) === norm(file))
+    : null;
+  if (!h) return acquireRunLock(file, opts);
+  const holder = readHolder(file);
+  if (holder && sameHolder(holder, h) && holder.pid === ppid) {
+    return { acquired: true, inherited: true, release: () => {} };
+  }
+  return { acquired: false, holder: holder ?? {}, file };
 }
