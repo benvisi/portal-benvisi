@@ -118,7 +118,9 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   1. Privacy and data-handling approval (mandatory release gate).
   2. Secret persistence on René's host (`rene-api.md` §6 item 8).
   3. The future refinements listed above are optional.
-  - Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
+  - **Privacy findings (2026-12-03):** provider retention and data-processing terms unresolved; WhatsApp sender identity is available to René but no platform-enforced sender allowlist was identified, so recipient control for employee-level data is not yet enforceable. A phased rollout is supported by the current architecture without code changes (scopes per credential plus `api_endpoints.ativo`); phases 0 to 1b expose no employee-level data. Details and the list of employee-level endpoints inside apparently lower-risk scopes: `docs/api/rene-fases-e-autorizacao.md`.
+
+Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed). René's Production guide: `docs/api/rene-setup-producao-ptbr.md` (substitute the public Production key before sending). Acceptance matrix: `docs/api/rene-producao-aceitacao.md`.
 - **B8 done (N-04):** `NAO_AUTENTICADO` for René's status call and for the script (`1/1 PASS`). Failure counters: `credencial_revogada` ×2 tied to the credential. René cleared the variable from his session but cannot delete it from the secure store: the owner must delete `RENE_API_KEY` in the app's secret settings (harmless, since the key is revoked).
 - **B9 done:** the cleanup ran manually in the QA SQL Editor (MCP declined the DELETE script, as before).
 - **B11 post-check (read-only): PASS on every integrity item.**
@@ -149,13 +151,13 @@ QA acceptance is complete. `final_post_check.sql` was re-baselined and passes 27
 
 **Mandatory Production release gates:**
 1. Privacy and data-handling approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. Open items need your decisions and provider answers.
-2. Production enablement: **implemented and tested on QA 2026-12-02 (commit `6df4199`); awaiting your review and merge.** Migration `20261202_101` (provisioning per environment, prod credentials status-only and at most 7 days until `status` has worked; does not activate), `gerar_credencial.py` and `smoke_rene.py` with an explicit `--ambiente` (QA default, never Production), the Production scripts in `scripts/rene-api/prod/` (pre-flight, configure, guarded activation, post-check, one-paste migration runner). Tests: a simulated-prod suite (rolled back; QA never left `qa`), 12 offline script tests, a hardening and C1 regression slice, the QA runner rebuilt with the new suite as S16. Not run: the full QA runner, the rollback rehearsals, and a successful `prod_03_ativar.sql` path (see runbook §9).
+2. Production enablement: **implemented (commit `6df4199`) and validated on QA 2026-12-03; awaiting your review and merge.** Validation: simulated-Production suite, `prod_rehearsals.sql` (activation on a fresh-install look-alike, byte-identical provisioning rollback, migration-ledger guard and registration, endpoint-level disabling; all rolled back, QA never committed as `prod`), 12 offline script tests. The Production migration runner now registers each version in `supabase_migrations.schema_migrations` only after that migration commits, and refuses an unrecognised ledger. The full 16-step QA runner was not run by me: `qa_validation_package.sql` bundles it with the rehearsals and the post-check for one paste by you.
 3. Your review and merge of the code through the normal flow, and a Production backup or restore point.
 4. `rene-api.md` §6 prerequisites still hold: Card #48 in Production, logging re-verified for the custom header, a named credential custodian. `api_config.ambiente = 'prod'` is set last, and the first credential is status-only and short-lived.
 
 **Accepted risks (decided; not blockers):**
 - All of the owner's bots share one OS user on René's host (accepted 2026-12-01).
-- René's secure credential may not persist across host refreshes (seen once). Accepted 2026-12-02: René fails closed with no retry loops, and the owner restores or rotates the credential through masked secret input (`docs/api/rene-producao-runbook.md` §3). Permanent fix awaits provider confirmation, and we do not wait for it.
+- René's secure credential may not persist across host refreshes (seen once). Provider ticket T-M4878 (2026-12-03): known issue, a computer update intended to fix it, rotation through masked input supported; not yet verified. Accepted 2026-12-02: René fails closed with no retry loops, and the owner restores or rotates the credential through masked secret input (`docs/api/rene-producao-runbook.md` §3). Permanent fix awaits provider confirmation, and we do not wait for it.
 - QA only: fictional interactive accounts use PIN `0000` (Blueprint §4.4). Never in Production.
 
 **Housekeeping (no release impact):**
