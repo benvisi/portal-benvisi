@@ -105,7 +105,7 @@ export async function scoreCandidate(anthropic, session, candidate, budget) {
       messages: [{ role: "user", content }],
     });
   } catch (e) {
-    await budget.fail(reservation, e); // releases money only when zero billing is established
+    await budget.fail(reservation, e); // the full reservation is always retained
     throw e;
   }
   // Billed even when the response turns out invalid, so reconcile before interpreting it.

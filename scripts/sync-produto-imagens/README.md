@@ -151,9 +151,9 @@ month in which it was **reserved**, even if it is reconciled later.
    reservation would break the daily USD, monthly USD or daily attempt limit.
 3. _Reconcile:_ the actual `usage` replaces the reservation (also for truncated or invalid responses, which are billed).
    `output_tokens` already includes thinking tokens; they are not added again.
-4. _Failures:_ the money is released only for responses that prove zero billing (HTTP 400, 401, 403, 404, 413, 429). A
-   timeout, connection error, 5xx/529 or unknown error keeps the **full reservation**. Every dispatched request counts
-   toward the attempt limit. The SDK client keeps `maxRetries: 0`.
+4. _Failures:_ the provider documentation does not prove zero billing for any request that fails without usage
+   information, so **every** such failure (any HTTP status, timeout, connection error, abort) keeps the **full
+   reservation**; nothing is ever released. Every dispatched request counts toward the attempt limit. The SDK client keeps `maxRetries: 0`.
 5. _Crashes:_ a reservation that is never reconciled (killed process, restart) stays charged at its full amount. An
    incomplete last line in the ledger is charged as a worst-case request and recorded as a `fragment` event. It is
    never discarded. An unreadable line anywhere else stops paid scoring.
@@ -196,8 +196,9 @@ new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistate
   spending limits remain a useful complement.
 - The ledger is a plain file: anyone with write access can edit or delete it (deletion is detected, editing is not).
   The clock of the machine decides the budget day.
-- Whether failed requests are billed is not stated in the provider documentation, so only client-error responses
-  release money. The 429 rate-limit storm case therefore costs attempts, not dollars.
+- Whether failed requests are billed is not stated in the provider documentation, so no failure releases money. A
+  burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
+  reservation each, and can exhaust the day early; this errs on the side of spending less.
 
 ## Slice 4B — human approval and publication
 

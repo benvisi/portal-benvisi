@@ -21,7 +21,6 @@ import {
   readBudgetConfig,
   replayLedger,
   reservationFor,
-  zeroBillingEstablished,
 } from "../src/orcamento-ia.mjs";
 import { parseOrcamentoArgs } from "../src/orcamento.mjs";
 import { NOON_BASE, initializedBudget, readEvents } from "./helpers/budget.mjs";
@@ -414,7 +413,7 @@ test("the daily attempt cap counts every reserved request, successful or not", a
   const a = await budget.reserve(REQ);
   await budget.settle(a, USAGE);
   const b = await budget.reserve(REQ);
-  await budget.fail(b, { status: 429 }); // money released, attempt still counted
+  await budget.fail(b, { status: 429 }); // money retained, attempt counted
   const c = await budget.reserve(REQ);
   await budget.fail(c, new Error("socket hang up"));
   await assert.rejects(budget.reserve(REQ), expectExhausted("avaliacoes_dia"));
@@ -520,57 +519,42 @@ test("an abandoned reservation from yesterday keeps counting against its own day
 });
 
 // ---------------------------------------------------------------------------
-// Failures: release money only when zero billing is established
+// Failures: the reservation is never released
 // ---------------------------------------------------------------------------
 
-test("zero billing is established only for client-error responses that the API produced", () => {
-  for (const status of [400, 401, 403, 404, 413, 429])
-    assert.equal(zeroBillingEstablished({ status }), true, String(status));
+test("no failure releases money: every failure keeps the full reservation and counts as an attempt", async () => {
   for (const err of [
-    { status: 408 },
-    { status: 409 },
-    { status: 500 },
-    { status: 502 },
-    { status: 503 },
-    { status: 504 },
-    { status: 529 },
-    { status: undefined, name: "APIConnectionTimeoutError" },
-    new Error("socket hang up"),
-    { name: "AbortError" },
-    undefined,
-    null,
-    { status: "429" },
-  ])
-    assert.equal(zeroBillingEstablished(err), false, JSON.stringify(err));
-});
-
-test("a rejected request releases the money but still counts as an attempt", async () => {
-  const { budget, ledgerFile } = await initializedBudget();
-  const r = await budget.reserve(REQ);
-  assert.deepEqual(await budget.fail(r, { status: 429 }), { released: true });
-  const s = await budget.status();
-  assert.equal(s.usadoDiaUsd, 0);
-  assert.equal(s.usadoMesUsd, 0);
-  assert.equal(s.avaliacoesDia, 1);
-  assert.equal(readEvents(ledgerFile).at(-1).t, "void");
-});
-
-test("an ambiguous failure keeps the full reservation and counts as an attempt", async () => {
-  for (const err of [
+    { status: 400 },
+    { status: 401 },
+    { status: 403 },
+    { status: 404 },
+    { status: 413 },
+    { status: 429 },
     { status: 500 },
     { status: 529 },
     Object.assign(new Error("Request timed out."), { name: "APIConnectionTimeoutError" }),
     new Error("read ECONNRESET"),
     Object.assign(new Error("aborted"), { name: "AbortError" }),
+    undefined,
+    null,
   ]) {
     const { budget, ledgerFile } = await initializedBudget();
     const r = await budget.reserve(REQ);
     assert.deepEqual(await budget.fail(r, err), { released: false });
     const s = await budget.status();
-    assert.equal(s.usadoDiaUsd, REQ_MICRO / 1e6, String(err.status ?? err.name));
+    assert.equal(s.usadoDiaUsd, REQ_MICRO / 1e6, JSON.stringify(err));
+    assert.equal(s.usadoMesUsd, REQ_MICRO / 1e6);
     assert.equal(s.avaliacoesDia, 1);
     assert.equal(readEvents(ledgerFile).at(-1).t, "retain");
   }
+});
+
+test("a hand-written void event is treated as corruption, never as a release", async () => {
+  const { budget, ledgerFile } = await initializedBudget();
+  const r = await budget.reserve(REQ);
+  const line = JSON.stringify({ t: "void", id: r.id, ts: new Date().toISOString() });
+  fs.appendFileSync(ledgerFile, line + String.fromCharCode(10));
+  await assert.rejects(budget.status(), (e) => e instanceof BudgetFailureError);
 });
 
 test("unusable usage keeps the full reservation instead of guessing", async () => {

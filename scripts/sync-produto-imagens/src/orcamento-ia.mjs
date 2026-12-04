@@ -258,15 +258,6 @@ const fragmentChargeMicro = () => {
   return input * price.input + MAX_OUTPUT_TOKENS * price.output;
 };
 
-// API failures after which ZERO billing is reliably established: the API answered
-// with a client-error status, i.e. it rejected the request before any generation
-// (no usage in the reply). The documentation does not state billing for failures,
-// so this is deliberately narrow; anything else (timeouts, connection errors, 5xx,
-// 529, unknown errors) keeps the full reservation. The attempt always counts.
-export const STATUS_WITHOUT_BILLING = Object.freeze([400, 401, 403, 404, 413, 429]);
-export const zeroBillingEstablished = (err) =>
-  Number.isInteger(err?.status) && STATUS_WITHOUT_BILLING.includes(err.status);
-
 // ---------------------------------------------------------------------------
 // Ledger file: replay
 // ---------------------------------------------------------------------------
@@ -393,7 +384,6 @@ function applyEvent(state, ev, index, markerLedgerId) {
       return;
     }
     case "settle":
-    case "void":
     case "retain": {
       const r = state.reservations.get(ev.id);
       if (!r) throw bad(`${ev.t} de reserva desconhecida`);
@@ -402,18 +392,12 @@ function applyEvent(state, ev, index, markerLedgerId) {
         r.state = "retained";
         return;
       }
-      if (r.state === "settled" || r.state === "voided") throw bad("reserva encerrada duas vezes");
-      let next;
-      if (ev.t === "void") {
-        if (r.state !== "open") throw bad("liberação de reserva retida");
-        next = 0;
-        r.state = "voided";
-      } else {
-        if (!isMicro(ev.micro)) throw bad("custo inválido");
-        next = ev.micro;
-        r.state = "settled";
-        if (next > r.reserved) state.excesses += 1;
-      }
+      // No event ever releases money: a reservation only becomes the actual cost.
+      if (r.state === "settled") throw bad("reserva encerrada duas vezes");
+      if (!isMicro(ev.micro)) throw bad("custo inválido");
+      const next = ev.micro;
+      r.state = "settled";
+      if (next > r.reserved) state.excesses += 1;
       const delta = next - r.charged;
       dayOf(state, r.day).micro += delta;
       addMonth(state, r.month, delta);
@@ -770,14 +754,13 @@ export function createBudget({ env = process.env, now = Date.now, lockWaitMs = 1
       }),
 
     /**
-     * Records a failed request. The money is released only when zero billing is
-     * established (see zeroBillingEstablished); otherwise the reservation stays at its
-     * full amount. The attempt counts either way. Never throws: the reservation
-     * already holds the conservative charge if this write fails.
-     * @returns {Promise<{released: boolean, error?: string}>}
+     * Records a failed request. The provider documentation does not prove zero billing
+     * for any failure without usage information, so the reservation ALWAYS stays at its
+     * full amount and the attempt counts. Never throws: the reservation already holds
+     * the conservative charge if this write fails.
+     * @returns {Promise<{released: false, error?: string}>}
      */
     fail: async (reservation, err) => {
-      const release = zeroBillingEstablished(err);
       try {
         const cfg = config();
         const at = nowMs();
@@ -786,16 +769,16 @@ export function createBudget({ env = process.env, now = Date.now, lockWaitMs = 1
           appendDurably(
             files(cfg.dir).ledger,
             `${JSON.stringify({
-              t: release ? "void" : "retain",
+              t: "retain",
               id: reservation.id,
               ts: new Date(at).toISOString(),
-              reason: release ? "rejected_before_generation" : "ambiguous_failure",
+              reason: "failure_without_usage",
               status: Number.isInteger(err?.status) ? err.status : null,
               errorName: String(err?.name ?? "Error").slice(0, 60),
             })}\n`,
           );
         });
-        return { released: release };
+        return { released: false };
       } catch (e) {
         return { released: false, error: String(e?.message ?? e) };
       }

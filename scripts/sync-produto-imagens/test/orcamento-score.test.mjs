@@ -175,10 +175,10 @@ test("an invalid or truncated response is billed: its usage is reconciled before
   }
 });
 
-test("API failures: money is released only for responses that prove zero billing", async () => {
+test("API failures: the full reservation is always retained and the attempt counts", async () => {
   const cases = [
-    [{ status: 429, message: "rate limited" }, "void", 0],
-    [{ status: 400, message: "bad request" }, "void", 0],
+    [{ status: 429, message: "rate limited" }, "retain", "full"],
+    [{ status: 400, message: "bad request" }, "retain", "full"],
     [{ status: 500, message: "boom" }, "retain", "full"],
     [{ status: 529, message: "overloaded" }, "retain", "full"],
     [
