@@ -20,7 +20,7 @@ select * from (
          case when exists (select 1 from pg_constraint where conname = 'funcionarios_cargo_check' and pg_get_constraintdef(oid) like '%Observador%') then 'PASS' else 'FAIL' end, ''
   union all
   select 6, 'Card #48 present: Escala excludes Observador (20261130_101)',
-         case when exists (select 1 from pg_proc where oid = 'public.escala_periodo_dados(date,date,boolean)'::regprocedure and prosrc like '%f.cargo <> ''Observador''%') then 'PASS' else 'FAIL' end, ''
+         case when exists (select 1 from pg_proc where oid = 'public.get_escala_periodo(text,date,date)'::regprocedure and prosrc like '%f.cargo <> ''Observador''%') then 'PASS' else 'FAIL' end, ''
   union all
   select 7, 'required tables exist',
          case when (select count(*) from unnest(array['funcionarios','sessoes_funcionario','estoque_atual','estoque_precos_atual','estoque_barcodes','estoque_cores_mapeamento','estoque_termos_busca','produto_imagem_publicacao_arquivos','vendas_diarias_vendedor','vendas_diarias_loja','atendimentos','atendimento_checklists','checklist_pendencias','treinamento_modulos','escala_publicacoes']) t where to_regclass('public.' || t) is null) = 0 then 'PASS' else 'FAIL' end,
