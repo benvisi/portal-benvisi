@@ -883,3 +883,30 @@ Nothing below touches existing scheduled tasks, the encrypted configuration's se
 **Reboot and logoff:** the tasks use the interactive token (headed Chromium). They run with the RDP session
 disconnected, but **not** after a reboot or a logoff until the account is logged on to the desktop again; a window
 missed that way is skipped, not caught up. After any reboot, sign in over RDP and disconnect (do not log off).
+
+### Production state and runbook notes (2026-12-04)
+
+- **Worker:** APLSERVER runs `snapshot-16CCAC4672D8-575576b7` (commit `36e0f74`, ZIP SHA256 `16CCAC46…B97A6`); account `BENVISI\joshua`, interactive logon (headed Chromium; RDP may stay disconnected, but a reboot or logoff stops the tasks until the session is restored).
+- **Tasks (registered and verified, with `-Monitor`):** `\Portal Benvisi - Imagens Noturno Janela 1` (daily 23:30, window 23:30–01:45, execution limit **148 min**) and `... Janela 2` (daily 02:05, window 02:05–08:30, limit **400 min**). Existing tasks (stock sync, production backup, sales metrics) are untouched; window 2 requires today's backup to have completed.
+- **Configuration:** DPAPI file `%LOCALAPPDATA%\PortalBenvisi\secure\produto-imagens-worker.xml` verified with **5 secrets and 10 settings** (includes the two Healthchecks ping URLs).
+- **Healthchecks.io:** one check per window (America/Manaus; cron `30 23 * * *` / `5 2 * * *`; grace 155 / 405 min). Live connectivity, a controlled failure e-mail and the recovery e-mail were tested; both checks are green.
+- **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
+- **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
+
+**Entering the Healthchecks ping URLs over RDP.** `Read-Host -AsSecureString` (used by
+`Set-ProdutoImagensPingUrls.ps1`) did not accept pasted text reliably through the RDP clipboard. The workaround used in
+Production, which does not change the installed worker, builds the secret from the clipboard and clears it:
+
+```powershell
+$url = (Get-Clipboard -Raw).Trim()
+if ($url -notmatch '^https://\S+$' -or $url -match '[?#@]') { throw 'not a plain https ping URL' }
+$secure = ConvertTo-SecureString $url -AsPlainText -Force
+Set-Clipboard -Value ' '          # clear the clipboard at once
+Remove-Variable url
+# then store $secure as HEALTHCHECKS_PING_URL_JANELA_1 (or _2) in the DPAPI configuration:
+# Import-Clixml the file, set $cfg.Secrets[...] = $secure, copy the file to .bak-<timestamp> first,
+# Export-Clixml -Depth 5 to a .new file, re-import to verify, then replace the original.
+```
+
+Never echo the URL or the variable, and never paste it into chat, tickets or Git. Verify with the launcher preview or the
+next window's log line `monitoramento: ping start enviado`; the value itself is never printed.

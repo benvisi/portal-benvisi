@@ -3214,6 +3214,17 @@ A failed price read/validate aborts the whole run (`markErro`) before either del
 - 2026-12-02 health check: 24 successful recorded executions since installation; 3,661/3,661 positive-stock SKUs covered; zero missing prices; zero pending barcode retries; Windows Task Scheduler last result 0.
 - Open observation: one 11:55 audit record is absent; cause unconfirmed. Intermittent JWT failures are tracked separately in Trello #71.
 
+### Product images — unattended overnight worker (operational state, 2026-12-04)
+
+Operational record of the Lacoste product-image worker (`scripts/sync-produto-imagens`, runbook in its README). It runs unattended on APLSERVER in two processing windows (server local time, Manaus), sequential `pipeline` batches with an absolute admission deadline honoured by every stage, backup/inventory preconditions, AI budget ledger (`orcamento-ia`), and an optional Healthchecks.io dead-man's switch.
+
+- **Worker:** APLSERVER runs `snapshot-16CCAC4672D8-575576b7` (commit `36e0f74`, ZIP SHA256 `16CCAC46…B97A6`); account `BENVISI\joshua`, interactive logon (headed Chromium; RDP may stay disconnected, but a reboot or logoff stops the tasks until the session is restored).
+- **Tasks (registered and verified, with `-Monitor`):** `\Portal Benvisi - Imagens Noturno Janela 1` (daily 23:30, window 23:30–01:45, execution limit **148 min**) and `... Janela 2` (daily 02:05, window 02:05–08:30, limit **400 min**). Existing tasks (stock sync, production backup, sales metrics) are untouched; window 2 requires today's backup to have completed.
+- **Configuration:** DPAPI file `%LOCALAPPDATA%\PortalBenvisi\secure\produto-imagens-worker.xml` verified with **5 secrets and 10 settings** (includes the two Healthchecks ping URLs).
+- **Healthchecks.io:** one check per window (America/Manaus; cron `30 23 * * *` / `5 2 * * *`; grace 155 / 405 min). Live connectivity, a controlled failure e-mail and the recovery e-mail were tested; both checks are green.
+- **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
+- **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
+
 ### Card #48 — Observador Read-Only Role
 
 **Status: COMPLETE — released to Production 2026-11-30.** PR #33 merged into `main` (merge commit `9ac89c5`); Vercel deployment READY; all seven production database verification checks and all five product-owner production smoke tests passed; Trello Card #48 Done. Architecture decision: ADR-025.
