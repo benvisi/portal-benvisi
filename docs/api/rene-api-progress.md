@@ -120,7 +120,7 @@ Durable recovery file for the overnight implementation, authorised 2026-11-30. I
   3. The future refinements listed above are optional.
   - **Privacy findings (2026-12-03):** provider retention and data-processing terms unresolved; WhatsApp sender identity is available to René but no platform-enforced sender allowlist was identified, so recipient control for employee-level data is not yet enforceable. A phased rollout is supported by the current architecture without code changes (scopes per credential plus `api_endpoints.ativo`); phases 0 to 1b expose no employee-level data. Details and the list of employee-level endpoints inside apparently lower-risk scopes: `docs/api/rene-fases-e-autorizacao.md`.
 
-Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed). René's Production guide: `docs/api/rene-setup-producao-ptbr.md` (substitute the public Production key before sending). Acceptance matrix: `docs/api/rene-producao-aceitacao.md`.
+Rollout plan: `docs/api/rene-producao-runbook.md` (executed 2026-12-04; see §10). René's Production guide: `docs/api/rene-setup-producao-ptbr.md` (substitute the public Production key before sending). Acceptance matrix: `docs/api/rene-producao-aceitacao.md`.
 - **B8 done (N-04):** `NAO_AUTENTICADO` for René's status call and for the script (`1/1 PASS`). Failure counters: `credencial_revogada` ×2 tied to the credential. René cleared the variable from his session but cannot delete it from the secure store: the owner must delete `RENE_API_KEY` in the app's secret settings (harmless, since the key is revoked).
 - **B9 done:** the cleanup ran manually in the QA SQL Editor (MCP declined the DELETE script, as before).
 - **B11 post-check (read-only): PASS on every integrity item.**
@@ -177,14 +177,14 @@ Card #10 (product images, migrations `20261201_001..004`) reached Production and
 
 - **Scope: all 11 scopes and all 19 endpoints, no phased functional release.** The staged *technical* activation stays: the temporary status-only credential is retained for the initial activation and proof (the provisioning function enforces it in Production), and the full-scope credential follows by rotation (runbook P5 to P8).
 - **René's operating rules (recorded by René, not technically enforced):** supplier communications, quote requests and authorised outbound team WhatsApp group messages continue, and portal-specific restrictions must not interfere with them. Portal data retrieval and disclosure are restricted to the owner's authorised private WhatsApp conversations and direct authenticated Grok Bot conversations.
-- **Technical recipient enforcement remains a known limitation.** No additional infrastructure is authorised. It is a potential future enhancement (`rene-fases-e-autorizacao.md` §4, options A to E), **pending the owner's explicit risk acceptance**.
-- **Privacy and LGPD approval: still PENDING.** It remains a mandatory release gate.
+- **Technical recipient enforcement remains a known limitation.** No additional infrastructure is authorised. It is a potential future enhancement (`rene-fases-e-autorizacao.md` §4, options A to E), **residual risk accepted by the owner on 2026-12-04**.
+- **Privacy and LGPD approval: recorded by the owner on 2026-12-04 (not independent legal certification).** It remains a mandatory release gate.
 - **Status-only credential:** revoked immediately after the full-scope credential passes its initial smoke test.
 - **Production ledger format:** confirmed read-only at P1 (runbook P1), not assumed.
 - **Recovery:** atomic registration and the read-only recovery report are approved and implemented; an automated resume runner is deferred (supervised deployment).
 
 **Mandatory Production release gates:**
-1. Privacy and data-handling (LGPD) approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. **Pending.** Because the release is full-scope, employee-level data is included from day one, so this approval and the explicit acceptance of the recipient-control limitation (see above) are both required before activation. Provider retention and data-processing terms are still unresolved.
+1. Privacy and data-handling (LGPD) approval for sending Production data to René's external service. Checklist: `docs/api/rene-privacidade-checklist.md`. **Owner approval recorded 2026-12-04.** Because the release is full-scope, employee-level data is included from day one, so this approval and the explicit acceptance of the recipient-control limitation (see above) are both required before activation. Provider retention and data-processing terms are still unresolved.
 2. Production enablement: **implemented (commit `6df4199`), validated on QA (milestone above); awaiting your review and merge.** Validation: simulated-Production suite, `prod_rehearsals.sql` (activation on a fresh-install look-alike, byte-identical provisioning rollback, migration-ledger guard and registration, endpoint-level disabling; all rolled back, QA never committed as `prod`), 12 offline script tests, and the owner's full-package run. The Production migration runner registers each version in `supabase_migrations.schema_migrations` after that migration commits, and refuses an unrecognised ledger. Runner partial-failure recovery implemented 2026-12-03 (`rene-producao-runbook.md` §9): ledger registration is atomic with each migration, and `prod_05_recovery_report.sql` is a read-only recovery report. Targeted QA rehearsals passed (`prod_rehearsals.sql` sections E and F, run through the connector, rolled back). The full API QA suite was not repeated (no runtime behaviour changed). The consolidated package was regenerated; it has **not** been re-run by the owner since the change.
 3. Your review and merge of the code through the normal flow, and a Production backup or restore point.
 4. `rene-api.md` §6 prerequisites still hold: Card #48 in Production, logging re-verified for the custom header, a named credential custodian. `api_config.ambiente = 'prod'` is set last, and the first credential is status-only and short-lived.
@@ -205,8 +205,12 @@ Card #10 (product images, migrations `20261201_001..004`) reached Production and
 3. `checklist_conformidade` exposes an explicit open or unvalidated status (Q13).
 4. `catalogo_buscar` hints why an approved term returns nothing (Q34).
 
-Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
+Rollout plan: `docs/api/rene-producao-runbook.md` (executed 2026-12-04; see §10).
+
+## Production rollout (2026-12-04)
+
+The ten migrations were applied in Production, the API was configured and activated, and the Production acceptance passed with all 19 endpoints and 11 scopes (`rene-producao-runbook.md` §10, `rene-producao-aceitacao.md`). The operational credential has 90-day validity and expires 2027-03-04; renew by 2027-02-18.
 
 ## Next action
 
-QA technical milestone is closed. Pending: the privacy and LGPD approval, the explicit risk acceptance for recipient control, and review and merge. Nothing further without instruction. The Production rollout starts only after the release gates above, with explicit authorization at each step.
+Day-1 and day-7 reviews (runbook §10), confirm local key-file cleanup; preflight correction (`8cdd26e`) merged in PR #39. The kill switches in the runbook §3 remain the emergency controls.
