@@ -221,6 +221,8 @@ async function executar(argv) {
 
 async function main() {
   const argv = process.argv.slice(2);
+  // Read separately so the summary is also saved when the arguments themselves are invalid.
+  const resumoJson = argv.find((a) => a.startsWith("--resumo-json="))?.slice(14) || null;
   let resumo;
   try {
     resumo = await executar(argv);
@@ -247,6 +249,10 @@ async function main() {
 
   const json = ocultarSegredos(JSON.stringify(resumo, null, 2));
   console.log(json);
+  if (resumoJson) {
+    fs.mkdirSync(path.dirname(path.resolve(resumoJson)), { recursive: true });
+    fs.writeFileSync(resumoJson, json);
+  }
   if (resumo.modo === "persist") {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, nome), json);

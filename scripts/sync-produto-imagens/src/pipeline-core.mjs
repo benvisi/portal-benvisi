@@ -74,6 +74,7 @@ export function parsePipelineArgs(argv) {
     "max-chamadas",
     "max-minutos",
     "max-publicacoes",
+    "resumo-json",
   ];
   for (const k of Object.keys(flags))
     if (!conhecidos.includes(k)) throw new Error(`opção desconhecida: --${k}`);
@@ -94,6 +95,8 @@ export function parsePipelineArgs(argv) {
     maxChamadas: inteiro("max-chamadas", 0, 500, LIMITES_PADRAO.maxChamadas),
     maxMinutos: inteiro("max-minutos", 5, 600, LIMITES_PADRAO.maxMinutos),
     maxPublicacoes: inteiro("max-publicacoes", 0, 20, LIMITES_PADRAO.maxPublicacoes),
+    // Optional machine-readable copy of the final summary (used by noturno.mjs).
+    resumoJson: typeof flags["resumo-json"] === "string" ? flags["resumo-json"] : null,
   };
 }
 

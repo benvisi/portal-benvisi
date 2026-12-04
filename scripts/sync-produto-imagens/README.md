@@ -733,3 +733,110 @@ failure. Detecting a missed run needs an outside watcher, for example:
 - or a check in Supabase on the latest `pipeline` run time.
 
 This is not implemented yet.
+
+## Overnight orchestration (`npm run noturno`)
+
+Runs the pipeline unattended in two processing windows, **server local time (Manaus)**: **23:30–01:45** and
+**02:05–08:30**. The gap protects the 02:00 production backup. One invocation handles the window the clock is in:
+sequential `pipeline --persist` batches until the window closes, the work runs out, the AI budget is spent and
+the publication backlog is drained, or something systemic fails. It never runs outside a window (no catch-up).
+
+```powershell
+npm run noturno                      # read-only preview: window, deadlines, task preconditions, first batch size
+npm run noturno -- --persist         # run the current window (scheduled tasks call run-noturno.ps1 -Persist)
+npm run noturno -- --agora=2026-12-05T02:05:00-04:00   # preview as if it were that instant (never with --persist)
+```
+
+### What the existing timeouts really bound (and what was added)
+
+`pipeline --max-minutos` is **not** a bound on the whole pipeline: it is lote's `--max-minutos`, the approval loop's
+deadline and the publication's `PUBLICAR_MAX_RUNTIME_MIN`. `lote` checks it only **between blocks**; one block can
+legitimately run long (acquisition up to 25 min per attempt with up to two backed-off retries, then scoring up to
+25 min). Publication closes the browser at its limit, which fails the item in flight. Nothing stopped a block that
+began just before the end of a window, so the worker now has one **absolute admission deadline** that every stage
+inherits (`WORKER_DEADLINE_EPOCH_MS`, epoch ms; an invalid value fails closed):
+
+| Stage                   | After the deadline                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `lote`                  | starts no round or block (`tempo_limite`)                                             |
+| `acquire`               | starts no combination (nothing at all if already past; no audit row, no browser)      |
+| `score`                 | starts no candidate (no database attempt consumed, no paid call); exit 0              |
+| `publish`               | starts no publication (`tempo_limite`); nothing at all if already past                |
+| approval (database RPC) | unchanged: runs until the batch time limit, because it is cheap and feeds publication |
+
+Work already admitted finishes. The orchestrator sets `A = window end − 5 min` as that deadline, so scoring,
+acquisition and publication all stop admitting new work at 01:40 / 08:25, and a batch is only started when at
+least 6 minutes remain before `A`. Each batch also gets `--max-minutos` up to the window end.
+
+### Per-window behaviour
+
+- **Preconditions (fail closed), re-checked before every batch**, through the Task Scheduler (read-only):
+  - both windows: `\Portal Benvisi - Sincronização de Estoque` must have run since the last 22:55, be `Ready` and
+    have `LastTaskResult` 0;
+  - window 2 also: `\Portal Benvisi - Production Backup` must have run since today's 02:00, not be running, and
+    have `LastTaskResult` 0.
+    Running, late, failed (the scheduler may still retry) or unreadable states are waited out and re-checked every
+    minute until no batch could still start; then the window ends as a failure
+    (`precondicao_atrasada` / `precondicao_falhou` / `precondicao_indeterminada`). Timestamps tolerate 2 minutes of skew.
+- **Batch size:** `min(25, 0.8 × time left to A ÷ seconds per candidate)`, starting at 120 s per candidate and
+  refined from observed batches. `--max-chamadas` equals the batch target. Publication stays at **20 per
+  invocation**; more batches are run instead.
+- **Stop rules** (from the structured pipeline summary, not exit codes):
+
+| Pipeline outcome                                 | Orchestrator                                                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run)                                                             |
+| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                           |
+| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`) |
+| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                  |
+| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                  |
+| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                 |
+
+The approval cap (500/day) and the AI budget ledger are enforced exactly as before (database RPC and
+`orcamento-ia.mjs`); this orchestrator adds no limit of its own beyond the batch size.
+
+- **Overlap:** a second orchestrator (lock file `%LOCALAPPDATA%\PortalBenvisi\state\noturno.lock`) is ignored with
+  exit 0. The pipeline keeps its own worker locks, leases and notification deduplication.
+
+### Hung-process recovery (never routine)
+
+Normal operation never terminates anything. A batch still running at **window end + 10 min** (01:55 / 08:40; the
+backup starts at 02:00) is treated as hung: its process tree is terminated (`taskkill /T /F`), the window ends as
+`pipeline_encerrado_a_forca` (exit 1) and the log says so. Consequences are the ones already handled: the dead
+worker's lock is recovered by the next run, scoring leases expire, the AI budget keeps the full reservation of any
+unreconciled request, and publication items are idempotent. The Task Scheduler limit (window + 30 min) is only a
+backstop beyond that. Residual: the admission reserve (5 min) covers a normal unit of work (one acquisition,
+one scored candidate, one publication of at most 180 s); an unusually slow unit that does not finish in 15 min after
+`A` is cut by this watchdog.
+
+### Output (UTF-8)
+
+In `%LOCALAPPDATA%\PortalBenvisi\logs`: `noturno-<window>.log` (orchestrator and pipeline output),
+`noturno-<window>.json` (summary, rewritten after every batch: window and deadlines, preconditions and waiting time,
+per-batch arguments/outcome/counters/decision, totals, AI budget state, `motivoFim`, `precisaAtencao`),
+`noturno-estado.json` (latest state, with `ultimaConcluida`, `proximaJanela` and `atualizadoEm`, atomically
+replaced) and `noturno-wrapper.log` (launcher problems). `<window>` is `YYYY-MM-DD-j1|j2` (the date the window
+started). An external missed-run watchdog only needs `noturno-estado.json`: `atualizadoEm` and
+`ultimaConcluida.janela` older than the last scheduled window means a window did not run. Exit code 0 = nothing to
+fix (ignored triggers included), 1 = needs attention, 3 = invalid arguments or launcher problem. The orchestrator
+sends no e-mail itself; the pipeline's own exception e-mails (deduplicated) are unchanged.
+
+### Installation on APLSERVER (PowerShell 5.1, account BENVISI\joshua)
+
+Nothing below touches existing scheduled tasks, the encrypted configuration's secrets, or the AI budget ledger.
+
+1. Install the new worker ZIP with `Prepare-ProdutoImagensWorker` (creates a new `snapshot-...` folder).
+2. Point the configuration at it (preview first; keeps secrets/settings, backs the file up):
+   `.\Set-ProdutoImagensWorkerDirectory.ps1 -WorkerDirectory <new snapshot>\scripts\sync-produto-imagens` then add `-Apply`.
+3. Preview: `.\run-noturno.ps1` (read-only; shows the window, deadlines and the real inventory/backup task states).
+4. Optional: `npm run orcamento` and `npm run pipeline` (read-only) to confirm the budget and queue.
+5. Register the tasks: `.\Register-NoturnoTasks.ps1` (preview), then `-Apply`. Creates
+   `\Portal Benvisi - Imagens Noturno Janela 1` (daily 23:30) and `... Janela 2` (daily 02:05) as the interactive
+   user, `MultipleInstances = IgnoreNew`, `StartWhenAvailable` off. Re-run with `-Apply` after each snapshot
+   upgrade (it updates the script path); `-Remove -Apply` deletes only these two tasks.
+6. Rollback: `Register-NoturnoTasks.ps1 -Remove -Apply`; the previous configuration is kept as
+   `produto-imagens-worker.xml.bak-<timestamp>`.
+
+**Reboot and logoff:** the tasks use the interactive token (headed Chromium). They run with the RDP session
+disconnected, but **not** after a reboot or a logoff until the account is logged on to the desktop again; a window
+missed that way is skipped, not caught up. After any reboot, sign in over RDP and disconnect (do not log off).

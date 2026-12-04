@@ -34,6 +34,7 @@ import {
   scoringModel,
 } from "./scoring.mjs";
 import { avaliarPolitica } from "./politica-imagens.mjs";
+import { readAdmissionDeadline } from "./runtime.mjs";
 import {
   BudgetError,
   EXIT_BUDGET_FAILURE,
@@ -157,6 +158,7 @@ async function main() {
       : "MODE: dry-run (no writes)",
   );
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set in .env");
+  const deadline = readAdmissionDeadline(); // window deadline: no new candidate after it
   const supabase = createWorkerClient();
   const budget = createBudget();
   let minReserveMicro;
@@ -168,11 +170,19 @@ async function main() {
     if (e instanceof BudgetError) return stopForBudget(e);
     throw e;
   }
+  if (Date.now() >= deadline) {
+    console.log(JSON.stringify({ stop: "prazo_da_janela" }));
+    return;
+  }
   const anthropic = new Anthropic({ maxRetries: 0 });
   await anthropic.models.retrieve(MODEL); // free validity check before any billable request
   const session = await launchSession();
   try {
     for (const { produto, cor } of items) {
+      if (Date.now() >= deadline) {
+        console.log(JSON.stringify({ stop: "prazo_da_janela" }));
+        break;
+      }
       const { data, error } = await supabase
         .from("produto_imagem_candidatos")
         .select("*")

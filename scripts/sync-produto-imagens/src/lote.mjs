@@ -47,6 +47,7 @@ import {
   toProdutosArg,
 } from "./lote-selecao.mjs";
 import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
+import { readAdmissionDeadline } from "./runtime.mjs";
 import {
   EXIT_BUDGET_EXHAUSTED,
   EXIT_BUDGET_FAILURE,
@@ -188,7 +189,7 @@ async function contarSemPontuacao(supabase) {
 
 // Scoring-only recovery: scores pending candidates that have no scoring_notes
 // (e.g. after Anthropic credits ran out). Never acquires, selects stock or publishes.
-async function recuperarPontuacao(supabase, { persist, limit }) {
+async function recuperarPontuacao(supabase, { persist, limit, deadline = Infinity }) {
   const { data, error } = await supabase
     .from("produto_imagem_candidatos")
     .select("produto,cor_codigo")
@@ -211,6 +212,10 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
   for (const bloco of chunk(data)) {
     if (interrupted) {
       motivo = "interrompido";
+      break;
+    }
+    if (Date.now() >= deadline) {
+      motivo = "prazo da janela de processamento atingido";
       break;
     }
     const { code, prontos, tentados } = await pontuar(supabase, bloco);
@@ -250,6 +255,9 @@ async function main() {
   const { persist, limit, round, scoreOnly, maxPontuacoes, maxMinutos, resumoJson } = parseLoteArgs(
     process.argv.slice(2),
   );
+  // Window deadline inherited from the unattended orchestrator (no new round or block after it).
+  // Read before the lock is taken: an invalid value must not leave a lock behind.
+  const prazoJanela = readAdmissionDeadline();
   const supabase = createWorkerClient();
   stamp(
     `Lote de imagens: modo=${persist ? "PERSIST" : "dry-run"}${scoreOnly ? " SOMENTE-PONTUAÇÃO" : ""} meta=${limit} rodada=${round}` +
@@ -307,6 +315,8 @@ async function main() {
     if (parado) return true;
     if (interrupted) parar("interrompido", "interrompido", 130);
     else if (Date.now() >= prazo) parar("tempo_limite", `limite de ${maxMinutos} min atingido`);
+    else if (Date.now() >= prazoJanela)
+      parar("tempo_limite", "prazo da janela de processamento atingido");
     else if (restante() <= 0)
       parar("limite_chamadas", `limite de ${maxPontuacoes} pontuação(ões) atingido`);
     return parado;
@@ -347,7 +357,7 @@ async function main() {
   try {
     if (persist && (await orcamentoBloqueia())) return;
     if (scoreOnly) {
-      await recuperarPontuacao(supabase, { persist, limit });
+      await recuperarPontuacao(supabase, { persist, limit, deadline: prazoJanela });
       return;
     }
     // Resume: candidates acquired earlier but never scored.
