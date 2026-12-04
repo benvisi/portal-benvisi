@@ -123,6 +123,83 @@ No AI/vision calls, no primary/secondary candidate selection, no image
 downloads/Storage, no `produto_imagem_publicadas`, no approval/rejection
 RPCs. Those are later slices.
 
+## Scoring response reliability
+
+- The scoring call asks for the tool result with `tool_choice: auto` (forced `tool_choice` is rejected by claude-sonnet-5-5). `max_tokens` is bounded per gallery: `min(8000, 4000 + 250 x images)`. It also covers the model reasoning and is only a cap; billing is for tokens actually generated.
+- A response that stops at `max_tokens` is **never validated** (its tool input is partial): it fails as `[truncada]`. Other failures are `[malformada]` (schema/contract violation), `[recusada]` or `[sem_ferramenta]`. Each message carries `stop_reason` and `output_tokens/ceiling` and is stored in `pontuacao_ultimo_erro`; the dry-run/persist log adds a `diag` object. Successful results store `stop_reason` in `scoring_notes`.
+- Confidence is never defaulted or promoted: a missing or unknown value fails the attempt (counted like any scoring failure; no automatic paid retry).
+- Optional `ANTHROPIC_SCORING_STRICT=1` sends the tool with `strict: true` (nullable indexes expressed with `anyOf`). Off by default until validated in one supervised canary.
+
+## AI spending budget
+
+Every paid scoring request (`npm run score`, with or without `--persist`, `npm run lote`, `npm run pipeline`
+and `npm run calibrar-amostra`) goes through one call site (`scoreCandidate` in `src/score.mjs`) that requires
+a machine-local ledger (`src/orcamento-ia.mjs`). The ledger is shared by every worker snapshot on the machine.
+
+**Limits (defaults, configurable in `.env`; see `.env.example`):** USD 1 per budget day, USD 20 per calendar
+month, 20 paid attempts per budget day. The budget day runs **noon to noon in America/Manaus** (UTC-04:00), so a night
+run that crosses midnight stays in one day; the month follows the Manaus calendar. A request is charged to the day and
+month in which it was **reserved**, even if it is reconciled later.
+
+**How a request is metered**
+
+1. _Gate:_ before the browser starts and before the candidate's database attempt is consumed, `score.mjs` checks
+   that the smallest possible request still fits. Exhaustion therefore never costs a candidate one of its 3 attempts
+   (if a limit is hit after the attempt was reserved, it is refunded like a credits outage).
+2. _Reserve, durably, before sending:_ estimated input tokens plus the full `max_tokens` (thinking is inside it),
+   at the model's price, appended and `fsync`ed to the ledger under a cross-process lock. The request is refused if the
+   reservation would break the daily USD, monthly USD or daily attempt limit.
+3. _Reconcile:_ the actual `usage` replaces the reservation (also for truncated or invalid responses, which are billed).
+   `output_tokens` already includes thinking tokens; they are not added again.
+4. _Failures:_ the provider documentation does not prove zero billing for any request that fails without usage
+   information, so **every** such failure (any HTTP status, timeout, connection error, abort) keeps the **full
+   reservation**; nothing is ever released. Every dispatched request counts toward the attempt limit. The SDK client keeps `maxRetries: 0`.
+5. _Crashes:_ a reservation that is never reconciled (killed process, restart) stays charged at its full amount. An
+   incomplete last line in the ledger is charged as a worst-case request and recorded as a `fragment` event. It is
+   never discarded. An unreadable line anywhere else stops paid scoring.
+
+**What stops, and how it is reported**
+
+| Situation                                                              | Paid scoring            | Approval and publication | Reported as                                              |
+| ---------------------------------------------------------------------- | ----------------------- | ------------------------ | -------------------------------------------------------- |
+| Limit reached (`orcamento_ia_esgotado`)                                | stops, nothing acquired | continue                 | routine alert, no e-mail; `score.mjs` exit 4             |
+| Ledger/configuration problem, estimate exceeded (`orcamento_ia_falha`) | stops                   | continue                 | operational alert + exception e-mail; `score.mjs` exit 5 |
+
+Fail-closed causes: ledger never initialized, ledger file missing after initialization (it is **never recreated**),
+corrupted or foreign ledger, ledger locked by a live process, invalid `AI_BUDGET_*` value, model without a price, and an
+actual cost above its reservation (the real cost is recorded; paid scoring stays stopped until
+`npm run orcamento -- --reconhecer-excesso` after review). The pipeline summary carries `orcamentoIa` (before and after).
+
+### Server initialization (once)
+
+```powershell
+# 1. Folder (the worker user needs write access; nothing else should)
+New-Item -ItemType Directory -Force C:PortalBenvisistateorcamento-ia
+# 2. Read what was already spent today (budget day) and this month in the Anthropic console, then:
+npm run orcamento -- --inicializar --gasto-dia=0.18 --gasto-mes=0.43 --avaliacoes-dia=9
+# 3. Check
+npm run orcamento
+```
+
+Initialization writes the opening balance for the _current_ budget day and month and refuses to run again. To start a
+new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistateorcamento-ia` with the other server state.
+
+### Residual limitations
+
+- The input-token figure is an **empirical estimate** (documented 28 px patch rule per image, prompt bytes/2, +15%
+  margin; 20-30% above every Production call so far), not a proven upper bound. Output is bounded by `max_tokens`.
+  If a response ever costs more than reserved, scoring stops and an alert is raised. The USD limit is a strong local
+  control, **not an unconditional guarantee**.
+- It only sees this machine and this ledger: other hosts, other Windows users (the default path is machine-wide, but an
+  explicit `AI_BUDGET_DIR` can diverge), older worker snapshots (before this change) and anything using the same
+  `ANTHROPIC_API_KEY` elsewhere are not metered. Keep a single snapshot wired to the scheduled task. Provider-side
+  spending limits remain a useful complement.
+- The ledger is a plain file: anyone with write access can edit or delete it (deletion is detected, editing is not).
+  The clock of the machine decides the budget day.
+- Whether failed requests are billed is not stated in the provider documentation, so no failure releases money. A
+  burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
+  reservation each, and can exhaust the day early; this errs on the side of spending less.
+
 ## Slice 4B — human approval and publication
 
 Approval and publication are separate stages with separate actors:
@@ -656,3 +733,180 @@ failure. Detecting a missed run needs an outside watcher, for example:
 - or a check in Supabase on the latest `pipeline` run time.
 
 This is not implemented yet.
+
+## Overnight orchestration (`npm run noturno`)
+
+Runs the pipeline unattended in two processing windows, **server local time (Manaus)**: **23:30–01:45** and
+**02:05–08:30**. The gap protects the 02:00 production backup. One invocation handles the window the clock is in:
+sequential `pipeline --persist` batches until the window closes, the work runs out, the AI budget is spent and
+the publication backlog is drained, or something systemic fails. It never runs outside a window (no catch-up).
+
+```powershell
+npm run noturno                      # read-only preview: window, deadlines, task preconditions, first batch size
+npm run noturno -- --persist         # run the current window (scheduled tasks call run-noturno.ps1 -Persist)
+npm run noturno -- --agora=2026-12-05T02:05:00-04:00   # preview as if it were that instant (never with --persist)
+```
+
+### What the existing timeouts really bound (and what was added)
+
+`pipeline --max-minutos` is **not** a bound on the whole pipeline: it is lote's `--max-minutos`, the approval loop's
+deadline and the publication's `PUBLICAR_MAX_RUNTIME_MIN`. `lote` checks it only **between blocks**; one block can
+legitimately run long (acquisition up to 25 min per attempt with up to two backed-off retries, then scoring up to
+25 min). Publication closes the browser at its limit, which fails the item in flight. Nothing stopped a block that
+began just before the end of a window, so the worker now has one **absolute admission deadline** that every stage
+inherits (`WORKER_DEADLINE_EPOCH_MS`, epoch ms; an invalid value fails closed):
+
+| Stage                   | After the deadline                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `lote`                  | starts no round or block (`tempo_limite`)                                             |
+| `acquire`               | starts no combination (nothing at all if already past; no audit row, no browser)      |
+| `score`                 | starts no candidate (no database attempt consumed, no paid call); exit 0              |
+| `publish`               | starts no publication (`tempo_limite`); nothing at all if already past                |
+| approval (database RPC) | unchanged: runs until the batch time limit, because it is cheap and feeds publication |
+
+Work already admitted finishes. The orchestrator sets `A = window end − 5 min` as that deadline, so scoring,
+acquisition and publication all stop admitting new work at 01:40 / 08:25, and a batch is only started when at
+least 6 minutes remain before `A`. Each batch also gets `--max-minutos` up to the window end.
+
+### Per-window behaviour
+
+- **Preconditions (fail closed), re-checked before every batch**, through the Task Scheduler (read-only):
+  - both windows: `\Portal Benvisi - Sincronização de Estoque` must have run since the last 22:55, be `Ready` and
+    have `LastTaskResult` 0;
+  - window 2 also: `\Portal Benvisi - Production Backup` must have run since today's 02:00, not be running, and
+    have `LastTaskResult` 0.
+    Running, late, failed (the scheduler may still retry) or unreadable states are waited out and re-checked every
+    minute until no batch could still start; then the window ends as a failure
+    (`precondicao_atrasada` / `precondicao_falhou` / `precondicao_indeterminada`). Timestamps tolerate 2 minutes of skew.
+- **Batch size:** `min(25, 0.8 × time left to A ÷ seconds per candidate)`, starting at 120 s per candidate and
+  refined from observed batches. `--max-chamadas` equals the batch target. Publication stays at **20 per
+  invocation**; more batches are run instead.
+- **Stop rules** (from the structured pipeline summary, not exit codes):
+
+| Pipeline outcome                                 | Orchestrator                                                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run)                                                             |
+| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                           |
+| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`) |
+| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                  |
+| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                  |
+| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                 |
+
+The approval cap (500/day) and the AI budget ledger are enforced exactly as before (database RPC and
+`orcamento-ia.mjs`); this orchestrator adds no limit of its own beyond the batch size.
+
+- **Overlap:** a second orchestrator (lock file `%LOCALAPPDATA%\PortalBenvisi\state\noturno.lock`) is ignored with
+  exit 0. The pipeline keeps its own worker locks, leases and notification deduplication.
+
+### Hung-process recovery (never routine)
+
+Normal operation never terminates anything. A batch still running at **window end + 10 min** (01:55 / 08:40; the
+backup starts at 02:00) is treated as hung: its process tree is terminated (`taskkill /T /F`), the window ends as
+`pipeline_encerrado_a_forca` (exit 1) and the log says so. Consequences are the ones already handled: the dead
+worker's lock is recovered by the next run, scoring leases expire, the AI budget keeps the full reservation of any
+unreconciled request, and publication items are idempotent. The Task Scheduler execution limits (148 min for window 1, 400 min for window 2, i.e. the window plus a short margin) are only a
+backstop beyond that. Residual: the admission reserve (5 min) covers a normal unit of work (one acquisition,
+one scored candidate, one publication of at most 180 s); an unusually slow unit that does not finish in 15 min after
+`A` is cut by this watchdog.
+
+### Output (UTF-8)
+
+In `%LOCALAPPDATA%\PortalBenvisi\logs`: `noturno-<window>.log` (orchestrator and pipeline output),
+`noturno-<window>.json` (summary, rewritten after every batch: window and deadlines, preconditions and waiting time,
+per-batch arguments/outcome/counters/decision, totals, AI budget state, `motivoFim`, `precisaAtencao`),
+`noturno-estado.json` (latest state, with `ultimaConcluida`, `proximaJanela` and `atualizadoEm`, atomically
+replaced) and `noturno-wrapper.log` (launcher problems). `<window>` is `YYYY-MM-DD-j1|j2` (the date the window
+started). An external missed-run watchdog only needs `noturno-estado.json`: `atualizadoEm` and
+`ultimaConcluida.janela` older than the last scheduled window means a window did not run. Exit code 0 = nothing to
+fix (ignored triggers included), 1 = needs attention, 3 = invalid arguments or launcher problem. The orchestrator
+sends no e-mail itself; the pipeline's own exception e-mails (deduplicated) are unchanged.
+
+### External watchdog (optional): Healthchecks.io
+
+A dead-man's switch that works even when APLSERVER is down. Entirely optional: with no ping URL configured
+nothing is sent. It complements the pipeline's Graph e-mails (unchanged).
+
+**What is sent** (only by the two scheduled tasks, which pass `-Monitor`; `-Monitor` requires `-Persist` and
+`-Janela`). A preview, a test, a manual run without `-Monitor`, an ignored trigger (outside a window, or another
+orchestrator already running) and a trigger whose label does not match the window the clock is in never ping:
+
+| Moment                                                                                        | Signal                                     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| admitted window begins                                                                        | `/start` (fire-and-forget)                 |
+| normal terminal outcome: window concluded, no work, budget exhausted and queue drained        | success ping                               |
+| blocked preconditions, systemic failure, no progress, hung batch terminated, unexpected error | `/fail`                                    |
+| Ctrl+C / SIGTERM / SIGBREAK while running                                                     | `/fail` ("interrompida")                   |
+| killed hard, never started, or never finished                                                 | nothing: Healthchecks reports it by itself |
+
+The signal comes from the structured window summary (`resultado` / `motivoFim`), not from the exit code. The POST
+body is a concise sanitized pt-BR note (window, outcome, batches and totals, failed preconditions), at most 1500
+characters. Each ping carries the run id as `?rid=`. Network timeout 10 s, up to 3 attempts, about 34 s at most; a
+monitoring failure is logged with a fixed phrase and never interrupts the window, delays it or changes its
+result. The ping URL is a bearer token: it is never logged, never written to a summary and only sent to its own
+https host.
+
+**Setup (nothing secret goes through chat or Git)**
+
+1. In Healthchecks create two checks, one per window:
+   - Window 1: name `Imagens noturno - janela 1`, schedule **cron** `30 23 * * *`, time zone **America/Manaus**,
+     grace period **155 minutes** (window 135 min + 20).
+   - Window 2: name `Imagens noturno - janela 2`, cron `5 2 * * *`, time zone **America/Manaus**, grace period
+     **405 minutes** (window 385 min + 20).
+   - Notifications: your e-mail only. Alerts fire on a state change, so one e-mail per incident; enable daily
+     reminders for a check that stays down and turn off "up" (recovery) notices where the account offers those
+     options. A started run that never finishes goes down at the end of its grace period.
+2. On APLSERVER, in an interactive PowerShell of the same Windows user: `.\Set-ProdutoImagensPingUrls.ps1`
+   (masked prompts for the two ping URLs, stored as DPAPI secrets `HEALTHCHECKS_PING_URL_JANELA_1/_2`; the old file
+   is kept as `.bak-<timestamp>`; nothing is displayed). `-Remove` turns monitoring off.
+3. Re-register the tasks so they pass `-Monitor`: `.\Register-NoturnoTasks.ps1` (preview shows "replace"), then
+   `-Apply`.
+4. Verify without waiting for the night: the next window's log shows `monitoramento: ping start enviado`, and the
+   check turns green at the end. A missing or invalid URL is reported as `URL de ping desta janela ausente ou
+inválida` (the value is never printed).
+
+### Installation on APLSERVER (PowerShell 5.1, account BENVISI\joshua)
+
+Nothing below touches existing scheduled tasks, the encrypted configuration's secrets, or the AI budget ledger.
+
+1. Install the new worker ZIP with `Prepare-ProdutoImagensWorker` (creates a new `snapshot-...` folder).
+2. Point the configuration at it (preview first; keeps secrets/settings, backs the file up):
+   `.\Set-ProdutoImagensWorkerDirectory.ps1 -WorkerDirectory <new snapshot>\scripts\sync-produto-imagens` then add `-Apply`.
+3. Preview: `.\run-noturno.ps1` (read-only; shows the window, deadlines and the real inventory/backup task states).
+4. Optional: `npm run orcamento` and `npm run pipeline` (read-only) to confirm the budget and queue.
+5. Register the tasks: `.\Register-NoturnoTasks.ps1` (preview), then `-Apply`. Creates
+   `\Portal Benvisi - Imagens Noturno Janela 1` (daily 23:30) and `... Janela 2` (daily 02:05) as the interactive
+   user, `MultipleInstances = IgnoreNew`, `StartWhenAvailable` off. Re-run with `-Apply` after each snapshot
+   upgrade (it updates the script path); `-Remove -Apply` deletes only these two tasks.
+6. Rollback: `Register-NoturnoTasks.ps1 -Remove -Apply`; the previous configuration is kept as
+   `produto-imagens-worker.xml.bak-<timestamp>`.
+
+**Reboot and logoff:** the tasks use the interactive token (headed Chromium). They run with the RDP session
+disconnected, but **not** after a reboot or a logoff until the account is logged on to the desktop again; a window
+missed that way is skipped, not caught up. After any reboot, sign in over RDP and disconnect (do not log off).
+
+### Production state and runbook notes (2026-12-04)
+
+- **Worker:** APLSERVER runs `snapshot-16CCAC4672D8-575576b7` (commit `36e0f74`, ZIP SHA256 `16CCAC46…B97A6`); account `BENVISI\joshua`, interactive logon (headed Chromium; RDP may stay disconnected, but a reboot or logoff stops the tasks until the session is restored).
+- **Tasks (registered and verified, with `-Monitor`):** `\Portal Benvisi - Imagens Noturno Janela 1` (daily 23:30, window 23:30–01:45, execution limit **148 min**) and `... Janela 2` (daily 02:05, window 02:05–08:30, limit **400 min**). Existing tasks (stock sync, production backup, sales metrics) are untouched; window 2 requires today's backup to have completed.
+- **Configuration:** DPAPI file `%LOCALAPPDATA%\PortalBenvisi\secure\produto-imagens-worker.xml` verified with **5 secrets and 10 settings** (includes the two Healthchecks ping URLs).
+- **Healthchecks.io:** one check per window (America/Manaus; cron `30 23 * * *` / `5 2 * * *`; grace 155 / 405 min). Live connectivity, a controlled failure e-mail and the recovery e-mail were tested; both checks are green.
+- **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
+- **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
+
+**Entering the Healthchecks ping URLs over RDP.** `Read-Host -AsSecureString` (used by
+`Set-ProdutoImagensPingUrls.ps1`) did not accept pasted text reliably through the RDP clipboard. The workaround used in
+Production, which does not change the installed worker, builds the secret from the clipboard and clears it:
+
+```powershell
+$url = (Get-Clipboard -Raw).Trim()
+if ($url -notmatch '^https://\S+$' -or $url -match '[?#@]') { throw 'not a plain https ping URL' }
+$secure = ConvertTo-SecureString $url -AsPlainText -Force
+Set-Clipboard -Value ' '          # clear the clipboard at once
+Remove-Variable url
+# then store $secure as HEALTHCHECKS_PING_URL_JANELA_1 (or _2) in the DPAPI configuration:
+# Import-Clixml the file, set $cfg.Secrets[...] = $secure, copy the file to .bak-<timestamp> first,
+# Export-Clixml -Depth 5 to a .new file, re-import to verify, then replace the original.
+```
+
+Never echo the URL or the variable, and never paste it into chat, tickets or Git. Verify with the launcher preview or the
+next window's log line `monitoramento: ping start enviado`; the value itself is never printed.

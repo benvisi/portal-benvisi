@@ -32,7 +32,13 @@ import { createWorkerClient, createExecucao, completeExecucao } from "./supabase
 import { launchSession, closeSession, fetchImageBytes } from "./lacoste.mjs";
 import { BUCKET, publishPublication, planPublication } from "./publishing.mjs";
 import { acquireOrInheritRunLock } from "./runlock.mjs";
-import { readRuntimeConfig, startRunDeadline, TimeoutError, withTimeout } from "./runtime.mjs";
+import {
+  readAdmissionDeadline,
+  readRuntimeConfig,
+  startRunDeadline,
+  TimeoutError,
+  withTimeout,
+} from "./runtime.mjs";
 
 const stamp = (msg) => `${new Date().toISOString()} ${msg}`;
 
@@ -121,7 +127,13 @@ async function main() {
   });
 
   try {
-    await runPersist({ supabase, limit, config, setSession: (s) => (session = s) });
+    await runPersist({
+      supabase,
+      limit,
+      config,
+      deadline: readAdmissionDeadline(),
+      setSession: (s) => (session = s),
+    });
     if (timedOut) {
       process.exitCode = 124;
       resumo.codigo = "tempo_limite";
@@ -146,11 +158,18 @@ async function listarFila(supabase, limit) {
   return fila;
 }
 
-async function runPersist({ supabase, limit, config, setSession }) {
+async function runPersist({ supabase, limit, config, deadline, setSession }) {
   const fila = await listarFila(supabase, limit);
   resumo.fila = fila.length;
   if (fila.length === 0) {
     resumo.codigo = "fila_vazia";
+    return;
+  }
+  if (Date.now() >= deadline) {
+    // Window deadline: nothing is started (no browser, no execution row).
+    console.log(stamp("prazo da janela atingido; nenhuma publicação iniciada"));
+    resumo.codigo = "tempo_limite";
+    process.exitCode = 124;
     return;
   }
 
@@ -180,11 +199,20 @@ async function runPersist({ supabase, limit, config, setSession }) {
   let session;
   const reports = [];
   let fatal = null;
+  let stoppedByDeadline = false;
   try {
     session = await launchSession();
     setSession(session);
     deps.fetchSource = (url) => fetchImageBytes(session, url);
     for (const pub of fila) {
+      if (Date.now() >= deadline) {
+        // Window deadline: the item in flight (if any) already finished; start no other.
+        stoppedByDeadline = true;
+        console.log(
+          stamp("prazo da janela atingido; publicações restantes ficam para a próxima execução"),
+        );
+        break;
+      }
       let report;
       try {
         report = await withTimeout(
@@ -237,6 +265,9 @@ async function runPersist({ supabase, limit, config, setSession }) {
     if (falhas > 0) {
       resumo.codigo = "falhas";
       process.exitCode = 2;
+    } else if (stoppedByDeadline) {
+      resumo.codigo = "tempo_limite";
+      process.exitCode = 124;
     }
   }
 }

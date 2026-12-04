@@ -96,6 +96,7 @@ test("args: preview by default, bounded limits, unknown options refused", () => 
     maxChamadas: 20,
     maxMinutos: 120,
     maxPublicacoes: 5,
+    resumoJson: null,
   });
   const p = parsePipelineArgs([
     "--persist",

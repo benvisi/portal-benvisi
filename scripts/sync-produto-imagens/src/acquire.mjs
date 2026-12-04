@@ -20,6 +20,7 @@ import {
   SessionInitError,
 } from "./lacoste.mjs";
 import { EXIT_SESSION_INIT } from "./processos.mjs";
+import { readAdmissionDeadline } from "./runtime.mjs";
 import {
   createWorkerClient,
   createExecucao,
@@ -93,6 +94,11 @@ async function processItem(session, supabase, execucaoId, { produto, cor }, { dr
 
 async function main() {
   const { items, dryRun, limit, truncated, requestedCount } = parseArgs();
+  const deadline = readAdmissionDeadline(); // window deadline: no new item after it
+  if (Date.now() >= deadline) {
+    console.log("Window deadline reached: nothing started.");
+    return;
+  }
 
   console.log(
     `Acquisition run: ${items.length} item(s) (limit=${limit}${truncated ? `, truncated from ${requestedCount} requested` : ""}), dryRun=${dryRun}`,
@@ -117,6 +123,10 @@ async function main() {
     console.log(`Headed browser session established. Origin: ${session.origin}`);
 
     for (const item of items) {
+      if (Date.now() >= deadline) {
+        console.log("Window deadline reached: remaining items not started.");
+        break;
+      }
       try {
         const itemResult = await processItem(session, supabase, execucaoId, item, { dryRun });
         results.push(itemResult);

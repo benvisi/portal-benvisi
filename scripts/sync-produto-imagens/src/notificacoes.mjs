@@ -37,6 +37,18 @@ const TIPOS = {
       }. Os candidatos adquiridos ficam pendentes e são retomados na próxima execução (a tentativa não é descontada).`,
     acao: "Confira o saldo e a chave da API no console da Anthropic e, se necessário, recarregue os créditos ou atualize ANTHROPIC_API_KEY no .env do servidor.",
   },
+  orcamento_ia: {
+    titulo: "controle de gasto com IA indisponível",
+    problema: (r) => {
+      const a = (r.alertas ?? []).find((x) => x.codigo === "orcamento_ia_falha");
+      return `A avaliação das imagens pela IA foi parada porque o controle de gasto não pôde ser usado com segurança (${a?.mensagem ?? "sem detalhe"}).`;
+    },
+    afetado: (r) =>
+      `Nenhuma nova avaliação por IA foi feita nesta execução. A aprovação dos candidatos já pontuados e a publicação das imagens já aprovadas continuaram normalmente. Avaliações feitas antes da parada: ${
+        r.etapas?.pontuacao?.pontuados ?? 0
+      }.`,
+    acao: "No servidor, rode `npm run orcamento` para ver o estado. Se o controle ainda não foi inicializado, siga o README (seção do orçamento de IA); se o ledger estiver ausente ou corrompido, restaure o backup da pasta C:\PortalBenvisi\state\orcamento-ia (ele nunca é recriado sozinho). Se o custo real passou da estimativa, revise e rode `npm run orcamento -- --reconhecer-excesso`.",
+  },
   configuracao: {
     titulo: "configuração ou migração incompatível",
     problema: (r) => `O pipeline não pode rodar com a configuração atual (${motivo(r)}).`,
@@ -90,8 +102,14 @@ export function classificarIncidentes(resumo) {
     out.push({ tipo: "aquisicao", chave: "aquisicao:lacoste" });
   else if (parada === "creditos_anthropic")
     out.push({ tipo: "anthropic", chave: "anthropic:creditos_ou_autenticacao" });
-  else if (resumo.resultado === "erro" || resumo.resultado === "falha_sistemica")
+  else if (parada === "orcamento_ia_falha") {
+    // Reported below with the other budget alerts, whatever stopped the run last.
+  } else if (resumo.resultado === "erro" || resumo.resultado === "falha_sistemica")
     out.push({ tipo: "erro", chave: `erro:${parada ?? "desconhecido"}` });
+
+  // A ledger/configuration problem with the AI budget is operational (exhausting the budget is not).
+  if ((resumo.alertas ?? []).some((a) => a.codigo === "orcamento_ia_falha"))
+    out.push({ tipo: "orcamento_ia", chave: "orcamento_ia:falha" });
 
   const esgotadas = resumo.etapas?.publicacao?.esgotadas ?? [];
   if (esgotadas.length > 0)

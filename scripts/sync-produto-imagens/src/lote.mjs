@@ -47,6 +47,13 @@ import {
   toProdutosArg,
 } from "./lote-selecao.mjs";
 import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
+import { readAdmissionDeadline } from "./runtime.mjs";
+import {
+  EXIT_BUDGET_EXHAUSTED,
+  EXIT_BUDGET_FAILURE,
+  createBudget,
+  inspectScoringBudget,
+} from "./orcamento-ia.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(here, "..", ".env") });
@@ -57,6 +64,17 @@ const RPC_MAX_ROWS = 200;
 
 let currentChild = null;
 let interrupted = false;
+
+// AI spending limit (orcamento-ia.mjs). Reaching it is normal; a ledger/configuration
+// problem is operational. Either way no paid scoring happens and no browser is started.
+const MOTIVO_ORCAMENTO = Object.freeze({
+  esgotado: "limite de gasto com IA atingido (parado; veja npm run orcamento)",
+  falha: "controle de gasto com IA indisponível (parado; veja o log e npm run orcamento)",
+});
+const bloqueioDeOrcamento = async () => {
+  const o = await inspectScoringBudget(createBudget());
+  return o.estado === "ok" ? null : o;
+};
 
 /**
  * Runs a worker script and resolves its exit code. On timeout the worker's whole
@@ -171,7 +189,7 @@ async function contarSemPontuacao(supabase) {
 
 // Scoring-only recovery: scores pending candidates that have no scoring_notes
 // (e.g. after Anthropic credits ran out). Never acquires, selects stock or publishes.
-async function recuperarPontuacao(supabase, { persist, limit }) {
+async function recuperarPontuacao(supabase, { persist, limit, deadline = Infinity }) {
   const { data, error } = await supabase
     .from("produto_imagem_candidatos")
     .select("produto,cor_codigo")
@@ -196,6 +214,10 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
       motivo = "interrompido";
       break;
     }
+    if (Date.now() >= deadline) {
+      motivo = "prazo da janela de processamento atingido";
+      break;
+    }
     const { code, prontos, tentados } = await pontuar(supabase, bloco);
     r.tentados += tentados;
     r.sucesso += prontos;
@@ -204,6 +226,15 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
     if (code === 2) {
       motivo = "créditos ou autenticação da Anthropic (parado; recarregue e rode de novo)";
       process.exitCode = 2;
+      break;
+    }
+    if (code === EXIT_BUDGET_EXHAUSTED) {
+      motivo = MOTIVO_ORCAMENTO.esgotado;
+      break;
+    }
+    if (code === EXIT_BUDGET_FAILURE) {
+      motivo = MOTIVO_ORCAMENTO.falha;
+      process.exitCode = 1;
       break;
     }
     if (tentados === 0) continue;
@@ -224,6 +255,9 @@ async function main() {
   const { persist, limit, round, scoreOnly, maxPontuacoes, maxMinutos, resumoJson } = parseLoteArgs(
     process.argv.slice(2),
   );
+  // Window deadline inherited from the unattended orchestrator (no new round or block after it).
+  // Read before the lock is taken: an invalid value must not leave a lock behind.
+  const prazoJanela = readAdmissionDeadline();
   const supabase = createWorkerClient();
   stamp(
     `Lote de imagens: modo=${persist ? "PERSIST" : "dry-run"}${scoreOnly ? " SOMENTE-PONTUAÇÃO" : ""} meta=${limit} rodada=${round}` +
@@ -281,9 +315,21 @@ async function main() {
     if (parado) return true;
     if (interrupted) parar("interrompido", "interrompido", 130);
     else if (Date.now() >= prazo) parar("tempo_limite", `limite de ${maxMinutos} min atingido`);
+    else if (Date.now() >= prazoJanela)
+      parar("tempo_limite", "prazo da janela de processamento atingido");
     else if (restante() <= 0)
       parar("limite_chamadas", `limite de ${maxPontuacoes} pontuação(ões) atingido`);
     return parado;
+  };
+  // Checked before acquiring from Lacoste and before scoring: nothing is acquired that could not be scored.
+  const orcamentoBloqueia = async () => {
+    if (parado) return true;
+    const o = await bloqueioDeOrcamento();
+    if (!o) return false;
+    stamp(`orçamento de IA: ${o.motivo}`);
+    if (o.estado === "esgotado") parar("orcamento_ia_esgotado", MOTIVO_ORCAMENTO.esgotado);
+    else parar("orcamento_ia_falha", MOTIVO_ORCAMENTO.falha, 1);
+    return true;
   };
   // Scores at most the remaining budget; the rest stays acquired and is resumed later.
   const pontuarDentroDoLimite = async (items) => {
@@ -299,6 +345,9 @@ async function main() {
         "créditos ou autenticação da Anthropic (parado; recarregue e rode de novo)",
         2,
       );
+    else if (r.code === EXIT_BUDGET_EXHAUSTED)
+      parar("orcamento_ia_esgotado", MOTIVO_ORCAMENTO.esgotado);
+    else if (r.code === EXIT_BUDGET_FAILURE) parar("orcamento_ia_falha", MOTIVO_ORCAMENTO.falha, 1);
     return r;
   };
 
@@ -306,8 +355,9 @@ async function main() {
   let vazios = 0;
 
   try {
+    if (persist && (await orcamentoBloqueia())) return;
     if (scoreOnly) {
-      await recuperarPontuacao(supabase, { persist, limit });
+      await recuperarPontuacao(supabase, { persist, limit, deadline: prazoJanela });
       return;
     }
     // Resume: candidates acquired earlier but never scored.
@@ -355,7 +405,7 @@ async function main() {
       }
 
       for (const bloco of chunk(sel.chosen)) {
-        if (deveParar()) break;
+        if (deveParar() || (await orcamentoBloqueia())) break;
         for (const b of bloco) tentados.add(keyOf(b.produto, b.cor_codigo));
         const lista = toProdutosArg(bloco);
         stamp(`adquirindo: ${lista}`);
