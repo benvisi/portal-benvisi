@@ -207,6 +207,10 @@ Card #10 (product images, migrations `20261201_001..004`) reached Production and
 
 Rollout plan: `docs/api/rene-producao-runbook.md` (draft, not executed).
 
+## Production rollout (2026-12-04)
+
+The ten migrations were applied in Production, the API was configured and activated, and the Production acceptance passed with all 19 endpoints and 11 scopes (`rene-producao-runbook.md` §10, `rene-producao-aceitacao.md`). The operational credential has 90-day validity and expires 2027-03-04; renew by 2027-02-18.
+
 ## Next action
 
-QA technical milestone is closed. Pending: the privacy and LGPD approval, the explicit risk acceptance for recipient control, and review and merge. Nothing further without instruction. The Production rollout starts only after the release gates above, with explicit authorization at each step.
+Day-1 and day-7 reviews (runbook §10), local key-file cleanup, merge of the preflight correction (`8cdd26e`). The kill switches in the runbook §3 remain the emergency controls.

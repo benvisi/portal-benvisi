@@ -1,6 +1,6 @@
-# René API: Production rollout runbook (draft, not executed)
+# René API: Production rollout runbook (executed 2026-12-04; see §10)
 
-Status: updated 2026-12-03 after the QA technical milestone closed (consolidated package passed) and the owner chose a **full-scope release without phasing**. Privacy/LGPD approval and recipient-control risk acceptance are still pending. **Nothing in this file has been run against Production.** Every Production step needs your explicit authorization at the time. Related: `rene-privacidade-checklist.md`, `rene-fases-e-autorizacao.md`, `rene-producao-aceitacao.md`, `rene-setup-producao-ptbr.md`.
+Status: updated 2026-12-03 after the QA technical milestone closed (consolidated package passed) and the owner chose a **full-scope release without phasing**. Privacy/LGPD approval and recipient-control risk acceptance are still pending. **Executed against Production on 2026-12-04 (record in §10); the steps below remain the reference for rotation and re-install.** Every Production step needs your explicit authorization at the time. Related: `rene-privacidade-checklist.md`, `rene-fases-e-autorizacao.md`, `rene-producao-aceitacao.md`, `rene-setup-producao-ptbr.md`.
 
 ## 1. Mandatory release gates (all must be true before step P1)
 
@@ -163,3 +163,29 @@ Phasing is no longer part of the plan. The endpoint switch (`api_endpoints.ativo
 **Why not re-run migrations for a version that looks missing.** Migration 20261127_101 creates tables; 20261130_401 and 20261130_501 add columns; several migrations insert endpoint and scope rows without `on conflict`. Applying a committed migration again fails or duplicates rows. Only 20261202_101 (a function replacement) is naturally idempotent.
 
 **Not built, by decision.** An automated "resume from version X" runner is deferred (supervised deployment).
+
+## 10. Production rollout record (2026-12-04)
+
+Run by the owner in the Production SQL editor, with read-only verification by the assistant after each step. Deliberately no business data, employee data or credential identifiers here; the credential register is the database (`api_credenciais`).
+
+| Step | Outcome |
+|---|---|
+| P1 preflight, recovery baseline | All PASS; ledger exactly the pinned baseline; ten migrations MISSING. Preflight row 6 probed a function that only this release creates and would have errored on Production; fixed (probe `get_escala_periodo`, commit `8cdd26e`, separate PR) |
+| P2 runner | One paste, no error; recovery report `ALL_APPLIED` (10/10); ledger 108 rows (`20261204000001..10`); 19 functions, 19 endpoints, 11 scopes |
+| P3, P4 | Configured and activated (`prod`) |
+| P5, P6 | Status-only credential, smoke test 7/7 (once); revoked after the full-scope credential's first use |
+| P7 | Post-check rows all PASS (including 22 to 24); audit exactly the two expected status-only calls; the edge-log attributes visible through the connector hold no custom request header (provider logs themselves were not visible) |
+| P8 | Full-scope credential (11 scopes, 3 days), smoke test 7/7 (once); revoked after the 90-day credential passed its smoke test |
+| P9 | Accepted (`rene-producao-aceitacao.md`, "Production result") |
+| Closeout | Operational credential: 11 scopes, **90-day validity**, provisioned 2026-12-04, **expires 2027-03-04 (about 13:04 Manaus)**, smoke test 7/7 (once). Exactly one active credential; the two earlier ones revoked; no non-Production credential |
+
+**Credential renewal.** Rotate by **2027-02-18** (two weeks of margin before the 2027-03-04 expiry); reminder in the owner's calendar. Sequence (no downtime): `gerar_credencial.py --ambiente prod --confirmo-producao --ampliada --validade-dias 90 --escopos <all 11> --saida <file outside Git>`; paste the printed `select`; René enters the key in the masked input; one smoke test with `--etapa aprovada --escopos <all 11>`; revoke the previous credential; delete the old key files.
+
+**Local cleanup after verification.** Delete every local key file created for the rollout (the status-only, the 3-day full-scope and any other file written with `--saida`), keeping only the file for the 90-day credential if the owner chooses to keep a protected copy (or none, if the password manager holds it). René's secret store holds only the current credential.
+
+**Day-1 and day-7 reviews** (read-only, `prod_04_postcheck.sql` plus the checks below):
+- Post-check rows all PASS; exactly one active credential; its last-use time is recent.
+- Failed authentications: a handful at most, no new reasons; no endpoint outside the 19; no `erro` results.
+- Search-term suggestions stay within the daily limit; the pending suggestion is moderated by a manager.
+- The overnight image worker's first cycles finish normally (observation only; the worker is not part of this release).
+- Day 7: audit volume, retention counters and a re-check of the kill-switch commands in §3.
