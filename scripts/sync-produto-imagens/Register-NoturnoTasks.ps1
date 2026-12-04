@@ -10,7 +10,7 @@
   only while that user has a logon session, RDP disconnected is fine, logged off is not).
   MultipleInstances = IgnoreNew (an overlapping trigger is ignored), StartWhenAvailable = off
   (a missed start is NOT caught up outside its window), and an execution-time limit of the
-  window length plus 30 minutes as a last-resort backstop; the orchestrator ends each window
+  window length plus a short margin (148 and 400 minutes) as a last-resort backstop; the orchestrator ends each window
   by itself long before that.
 
   Without -Apply it only prints what it would do ("create", "replace" or "already up to date").
@@ -37,12 +37,12 @@ $ErrorActionPreference = 'Stop'
 if (-not $WrapperPath) { $WrapperPath = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'run-noturno.ps1' }
 
 $definitions = @(
-  @{ Name = 'Portal Benvisi - Imagens Noturno Janela 1'; At = '23:30'; Janela = 1; LimitMinutes = 165 },
-  @{ Name = 'Portal Benvisi - Imagens Noturno Janela 2'; At = '02:05'; Janela = 2; LimitMinutes = 415 }
+  @{ Name = 'Portal Benvisi - Imagens Noturno Janela 1'; At = '23:30'; Janela = 1; LimitMinutes = 148 },
+  @{ Name = 'Portal Benvisi - Imagens Noturno Janela 2'; At = '02:05'; Janela = 2; LimitMinutes = 400 }
 )
 
 function New-DesiredTask($def) {
-  $arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Persist -Janela {1} -ConfigPath "{2}"' -f $WrapperPath, $def.Janela, $ConfigPath
+  $arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Persist -Janela {1} -Monitor -ConfigPath "{2}"' -f $WrapperPath, $def.Janela, $ConfigPath
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments -WorkingDirectory (Split-Path -Parent $WrapperPath)
   $trigger = New-ScheduledTaskTrigger -Daily -At $def.At
   $principal = New-ScheduledTaskPrincipal -UserId $RunAs -LogonType Interactive -RunLevel Limited

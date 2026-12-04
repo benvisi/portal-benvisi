@@ -804,7 +804,7 @@ Normal operation never terminates anything. A batch still running at **window en
 backup starts at 02:00) is treated as hung: its process tree is terminated (`taskkill /T /F`), the window ends as
 `pipeline_encerrado_a_forca` (exit 1) and the log says so. Consequences are the ones already handled: the dead
 worker's lock is recovered by the next run, scoring leases expire, the AI budget keeps the full reservation of any
-unreconciled request, and publication items are idempotent. The Task Scheduler limit (window + 30 min) is only a
+unreconciled request, and publication items are idempotent. The Task Scheduler execution limits (148 min for window 1, 400 min for window 2, i.e. the window plus a short margin) are only a
 backstop beyond that. Residual: the admission reserve (5 min) covers a normal unit of work (one acquisition,
 one scored candidate, one publication of at most 180 s); an unusually slow unit that does not finish in 15 min after
 `A` is cut by this watchdog.
@@ -820,6 +820,49 @@ started). An external missed-run watchdog only needs `noturno-estado.json`: `atu
 `ultimaConcluida.janela` older than the last scheduled window means a window did not run. Exit code 0 = nothing to
 fix (ignored triggers included), 1 = needs attention, 3 = invalid arguments or launcher problem. The orchestrator
 sends no e-mail itself; the pipeline's own exception e-mails (deduplicated) are unchanged.
+
+### External watchdog (optional): Healthchecks.io
+
+A dead-man's switch that works even when APLSERVER is down. Entirely optional: with no ping URL configured
+nothing is sent. It complements the pipeline's Graph e-mails (unchanged).
+
+**What is sent** (only by the two scheduled tasks, which pass `-Monitor`; `-Monitor` requires `-Persist` and
+`-Janela`). A preview, a test, a manual run without `-Monitor`, an ignored trigger (outside a window, or another
+orchestrator already running) and a trigger whose label does not match the window the clock is in never ping:
+
+| Moment                                                                                        | Signal                                     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| admitted window begins                                                                        | `/start` (fire-and-forget)                 |
+| normal terminal outcome: window concluded, no work, budget exhausted and queue drained        | success ping                               |
+| blocked preconditions, systemic failure, no progress, hung batch terminated, unexpected error | `/fail`                                    |
+| Ctrl+C / SIGTERM / SIGBREAK while running                                                     | `/fail` ("interrompida")                   |
+| killed hard, never started, or never finished                                                 | nothing: Healthchecks reports it by itself |
+
+The signal comes from the structured window summary (`resultado` / `motivoFim`), not from the exit code. The POST
+body is a concise sanitized pt-BR note (window, outcome, batches and totals, failed preconditions), at most 1500
+characters. Each ping carries the run id as `?rid=`. Network timeout 10 s, up to 3 attempts, about 34 s at most; a
+monitoring failure is logged with a fixed phrase and never interrupts the window, delays it or changes its
+result. The ping URL is a bearer token: it is never logged, never written to a summary and only sent to its own
+https host.
+
+**Setup (nothing secret goes through chat or Git)**
+
+1. In Healthchecks create two checks, one per window:
+   - Window 1: name `Imagens noturno - janela 1`, schedule **cron** `30 23 * * *`, time zone **America/Manaus**,
+     grace period **155 minutes** (window 135 min + 20).
+   - Window 2: name `Imagens noturno - janela 2`, cron `5 2 * * *`, time zone **America/Manaus**, grace period
+     **405 minutes** (window 385 min + 20).
+   - Notifications: your e-mail only. Alerts fire on a state change, so one e-mail per incident; enable daily
+     reminders for a check that stays down and turn off "up" (recovery) notices where the account offers those
+     options. A started run that never finishes goes down at the end of its grace period.
+2. On APLSERVER, in an interactive PowerShell of the same Windows user: `.\Set-ProdutoImagensPingUrls.ps1`
+   (masked prompts for the two ping URLs, stored as DPAPI secrets `HEALTHCHECKS_PING_URL_JANELA_1/_2`; the old file
+   is kept as `.bak-<timestamp>`; nothing is displayed). `-Remove` turns monitoring off.
+3. Re-register the tasks so they pass `-Monitor`: `.\Register-NoturnoTasks.ps1` (preview shows "replace"), then
+   `-Apply`.
+4. Verify without waiting for the night: the next window's log shows `monitoramento: ping start enviado`, and the
+   check turns green at the end. A missing or invalid URL is reported as `URL de ping desta janela ausente ou
+inválida` (the value is never printed).
 
 ### Installation on APLSERVER (PowerShell 5.1, account BENVISI\joshua)
 

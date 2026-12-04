@@ -262,6 +262,15 @@ export async function executarJanela(cfgEntrada, deps) {
     };
   }
 
+  // Heartbeat pings only for an admitted run started by its own scheduled task: the trigger label
+  // must match the window the clock is actually in (a late or duplicated trigger never pings).
+  const monitorar = Boolean(cfg.monitorar === true && deps.monitor && cfg.rotulo === vig.janela.id);
+  if (cfg.monitorar === true && !monitorar)
+    deps.log(
+      `monitoramento desativado: gatilho da janela ${cfg.rotulo ?? "?"} fora da janela ${vig.janela.id}`,
+    );
+  let iniciando = null;
+
   const D = vig.fimMs;
   const A = D - cfg.reservaMin * MIN;
   const H = D + cfg.travadoMin * MIN;
@@ -282,6 +291,7 @@ export async function executarJanela(cfgEntrada, deps) {
     resultado: null,
     motivoFim: null,
     precisaAtencao: false,
+    monitorado: monitorar,
     precondicoes: { esperaS: 0, ultimo: {} },
     estimativaSegPorCandidato: cfg.segPorCandidato,
     lotes: [],
@@ -389,6 +399,7 @@ export async function executarJanela(cfgEntrada, deps) {
       `janela ${vig.chave}: ${iso(vig.inicioMs)} → ${iso(D)}; admissão até ${iso(A)}; watchdog ${iso(H)}`,
     );
     gravar();
+    if (monitorar) iniciando = deps.monitor.iniciar(resumo); // fire-and-forget; never throws
     for (;;) {
       if (deps.now() >= ultimoLoteAdmitidoMs) return encerrar("sucesso", "janela_encerrada");
       const pre = await garantirPrecondicoes();
@@ -465,6 +476,15 @@ export async function executarJanela(cfgEntrada, deps) {
     return encerrar("falha", "erro_inesperado");
   } finally {
     lock.release();
+    if (monitorar) {
+      // After the window has ended and the lock is free: bounded, and never changes the outcome.
+      try {
+        await iniciando;
+        await deps.monitor.concluir(resumo);
+      } catch {
+        deps.log("monitoramento: erro ignorado");
+      }
+    }
   }
 }
 

@@ -24,6 +24,7 @@ import { acquireRunLock } from "./runlock.mjs";
 import { killTree } from "./processos.mjs";
 import { ADMISSION_DEADLINE_ENV } from "./runtime.mjs";
 import { ocultarSegredos } from "./notificacoes.mjs";
+import { criarMonitor } from "./monitoramento.mjs";
 import {
   JANELAS_PADRAO,
   PADROES,
@@ -52,6 +53,7 @@ export function parseNoturnoArgs(argv) {
   const conhecidos = [
     "persist",
     "janela",
+    "monitorar",
     "agora",
     "log-dir",
     "lock-file",
@@ -86,11 +88,16 @@ export function parseNoturnoArgs(argv) {
     if (!Number.isFinite(agora) || !/[zZ]|[+-]\d{2}:?\d{2}$/.test(String(flags.agora)))
       throw new Error("--agora exige data ISO com fuso (ex.: 2026-12-05T02:05:00-04:00)");
   }
+  if (flags.monitorar !== undefined && flags.monitorar !== true)
+    throw new Error("--monitorar não aceita valor");
+  if (flags.monitorar === true && (flags.persist !== true || flags.janela === undefined))
+    throw new Error("--monitorar exige --persist e --janela (somente tarefas agendadas)");
   const janela = flags.janela === undefined ? null : Number(flags.janela);
   if (janela !== null && !JANELAS_PADRAO.some((j) => j.id === janela))
     throw new Error(`--janela deve ser ${JANELAS_PADRAO.map((j) => j.id).join(" ou ")}`);
   return {
     persist: flags.persist === true,
+    monitorar: flags.monitorar === true,
     janela,
     agora,
     logDir: texto("log-dir") ?? path.join(baseDir(), "logs"),
@@ -385,10 +392,24 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "noturno-"));
   const estadoFile = path.join(opts.logDir, "noturno-estado.json");
 
+  const monitor = opts.monitorar ? criarMonitor({ log }) : null;
+  if (monitor && opts.janela && !monitor.ativoPara(opts.janela))
+    log("monitoramento: URL de ping desta janela ausente ou inválida; nenhum ping será enviado");
+  let ultimo = null;
+  const aoInterromper = (sinal) => async () => {
+    // Detectable termination (Ctrl+C, service stop): report it, then leave. A hard kill cannot
+    // report; Healthchecks notices the missing completion by itself.
+    if (monitor && ultimo?.monitorado && ultimo.estado === "em_execucao")
+      await monitor.interromper(ultimo, sinal);
+    process.exit(130);
+  };
+  for (const s of ["SIGINT", "SIGTERM", "SIGBREAK"]) process.on(s, aoInterromper(s));
+
   const resumo = await executarJanela(
     {
       persist: true,
       rotulo: opts.janela,
+      monitorar: opts.monitorar,
       offsetMin: off,
       reservaMin: opts.reservaMin,
       minLoteMin: opts.minLoteMin,
@@ -402,6 +423,7 @@ async function main() {
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       uuid: () => crypto.randomUUID(),
       log,
+      monitor,
       statusTarefa: statusTarefaWindows,
       adquirirLock: () => {
         fs.mkdirSync(path.dirname(opts.lockFile), { recursive: true });
@@ -416,6 +438,7 @@ async function main() {
         tmpDir,
       }),
       gravar: (r) => {
+        ultimo = r;
         escreverAtomico(
           path.join(opts.logDir, `noturno-${r.janela.chave}.json`),
           ocultarSegredos(JSON.stringify(r, null, 2)),

@@ -7,7 +7,9 @@
   SAFE BY DEFAULT: without -Persist it prints a read-only preview (current/next window,
   deadlines, scheduled-task preconditions, first batch size) and changes nothing.
   With -Persist it runs the processing window the clock is in (never outside one); the
-  scheduled tasks created by Register-NoturnoTasks.ps1 call it that way.
+  scheduled tasks created by Register-NoturnoTasks.ps1 call it that way. -Monitor (scheduled
+  tasks only; needs -Persist and -Janela) enables the optional Healthchecks.io pings; never
+  use it for manual runs.
 
   The configuration file (Export-Clixml hashtable, encrypted by DPAPI for THIS Windows user
   on THIS machine) holds WorkerDirectory, NodeDirectory, Secrets (SecureString values) and
@@ -27,6 +29,7 @@
 [CmdletBinding()]
 param(
   [switch]$Persist,
+  [switch]$Monitor,
   [ValidateRange(0, 2)][int]$Janela = 0,
   [string]$ConfigPath = $(Join-Path $env:LOCALAPPDATA 'PortalBenvisi\secure\produto-imagens-worker.xml'),
   [string]$LogDir = $(Join-Path $env:LOCALAPPDATA 'PortalBenvisi\logs')
@@ -71,9 +74,11 @@ try {
   }
   $env:PATH = '{0};{1}' -f $cfg.NodeDirectory, $env:PATH
 
+  if ($Monitor -and (-not $Persist -or $Janela -eq 0)) { throw '-Monitor requires -Persist and -Janela (scheduled tasks only)' }
   $nodeArgs = @('src\noturno.mjs')
   if ($Persist) { $nodeArgs += '--persist' }
   if ($Janela -gt 0) { $nodeArgs += "--janela=$Janela" }
+  if ($Monitor) { $nodeArgs += '--monitorar' }
   $nodeArgs += "--log-dir=$LogDir"
 
   Push-Location -LiteralPath $worker
