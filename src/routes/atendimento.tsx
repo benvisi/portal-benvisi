@@ -1,11 +1,12 @@
 import { createFileRoute, useBlocker } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Loader2, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 
 import { AtendimentoAtivoCard } from "@/components/atendimento/AtendimentoAtivoCard";
 import { AtendimentoResumoHojeCard } from "@/components/atendimento/AtendimentoResumoHojeCard";
 import { EmAtendimentoRow } from "@/components/atendimento/EmAtendimentoRow";
 import { FechamentoAtendimento } from "@/components/atendimento/FechamentoAtendimento";
+import { ListaVezRowActions } from "@/components/atendimento/ListaVezRowActions";
 import { UnsavedDataConfirmDialog } from "@/components/atendimento/UnsavedDataConfirmDialog";
 import { AuthUtilityBar } from "@/components/layout/AuthUtilityBar";
 import {
@@ -40,7 +41,6 @@ import {
   LISTA_DA_VEZ_FORA_TITLE,
   LISTA_DA_VEZ_TITLE,
   LISTA_DA_VEZ_VOCE_LABEL,
-  MANAGER_CARGO,
   REMOVER_LISTA_DA_VEZ_ACCEPT_LABEL,
   SAIR_LISTA_DA_VEZ_LABEL,
   VOLTAR_AO_PAINEL_LABEL,
@@ -50,11 +50,10 @@ import {
   getDelegateForaDeOrdemConfirmTitle,
   getDelegateInOrderConfirmDescription,
   getDelegateInOrderConfirmTitle,
-  getIniciarParaAriaLabel,
-  getRemoverAriaLabel,
   getRemoverConfirmTitle,
 } from "@/config/constants";
 import { ROUTES } from "@/config/routes";
+import { getAtendimentoCapabilities } from "@/lib/atendimento-permissions";
 import { formatDiaCurto } from "@/lib/datetime";
 import { showAtendimentoReinforcement } from "@/config/atendimento-feedback";
 import type { MotivoCategoria } from "@/integrations/supabase/contracts";
@@ -192,7 +191,7 @@ function AtendimentoPage() {
   // member", independent of disponivel. This is the correct signal for
   // "estou fora da Lista da Vez", distinct from souNaFila above.
   const estouNaLista = lista.some((entry) => entry.id_funcionario === funcionarioId);
-  const isManagerOrAdmin = session.cargo === ADMINISTRATOR_CARGO || session.cargo === MANAGER_CARGO;
+  const { podeOperar, podeGerenciar: isManagerOrAdmin } = getAtendimentoCapabilities(session.cargo);
   // Stabilization fix: Administrador does not personally participate in the
   // selling rotation — they observe/manage Lista da Vez and can delegate-
   // start for others, but are never expected to personally do Iniciar
@@ -203,6 +202,10 @@ function AtendimentoPage() {
   // genuinely holding an active Atendimento (however that happened) should
   // still see its real state, not have it hidden.
   const isAdmin = session.cargo === ADMINISTRATOR_CARGO;
+  // Observador is read-only: it never starts an Atendimento (its own or
+  // anyone else's), joins/leaves the Lista da Vez or sees those controls.
+  // Enforced server-side by assert_not_observador on the acting session;
+  // podeOperar only hides controls the server would reject.
 
   // Milestone 2E, section 17: captured synchronously from the draft BEFORE
   // awaiting the RPC, never after — the draft-reset effect above can fire as
@@ -538,7 +541,7 @@ function AtendimentoPage() {
             onCancelarProvisorio={() => void actions.cancelar(ativo.id)}
             onIniciarFechamento={() => void actions.iniciarFechamento()}
           />
-        ) : isAdmin ? null : !shift.isLoading &&
+        ) : isAdmin || !podeOperar ? null : !shift.isLoading &&
           shift.startedToday &&
           !listaQuery.isLoading &&
           !estouNaLista ? (
@@ -676,49 +679,19 @@ function AtendimentoPage() {
                             {LISTA_DA_VEZ_VOCE_LABEL}
                           </Badge>
                         ) : (
-                          <div className="ml-auto flex items-center gap-1">
-                            {isManagerOrAdmin && (
-                              // Manager/admin exception action (Milestone 2A.2,
-                              // section 15) — UserMinus is deliberately a
-                              // different silhouette from Iniciar atendimento's
-                              // UserPlus below (they looked too similar at
-                              // mobile icon sizes with a shared UserX/UserPlus
-                              // pairing), and destructive-red by default (not
-                              // just on hover) so this reads as the cautionary
-                              // action at a glance. Never shown on the
-                              // employee's own row (that's what Sair da Lista
-                              // da Vez, above, is for) or on Em
-                              // atendimento/Finalizando rows (those render via
-                              // EmAtendimentoRow instead, not this branch).
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="min-touch h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                onClick={() =>
-                                  handleRemoverClick({ id: entry.id_funcionario, nome: entry.nome })
-                                }
-                                aria-label={getRemoverAriaLabel(entry.nome)}
-                              >
-                                <UserMinus className="h-4 w-4" aria-hidden />
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="min-touch h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
-                              onClick={() =>
-                                handleIniciarParaClick({
-                                  id: entry.id_funcionario,
-                                  nome: entry.nome,
-                                })
-                              }
-                              aria-label={getIniciarParaAriaLabel(entry.nome)}
-                            >
-                              <UserPlus className="h-4 w-4" aria-hidden />
-                            </Button>
-                          </div>
+                          <ListaVezRowActions
+                            nome={entry.nome}
+                            cargo={session.cargo}
+                            onRemover={() =>
+                              handleRemoverClick({ id: entry.id_funcionario, nome: entry.nome })
+                            }
+                            onIniciarPara={() =>
+                              handleIniciarParaClick({
+                                id: entry.id_funcionario,
+                                nome: entry.nome,
+                              })
+                            }
+                          />
                         )}
                       </li>
                     );
