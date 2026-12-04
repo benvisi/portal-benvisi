@@ -3,7 +3,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { scoreCandidate } from "../src/score.mjs";
+import { scoreCandidate as scoreMetered } from "../src/score.mjs";
+import { initializedBudget } from "./helpers/budget.mjs";
+
+const { budget } = await initializedBudget({ env: { AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "500" } });
+const scoreCandidate = (anthropic, session, cand) => scoreMetered(anthropic, session, cand, budget);
 import {
   ScoringResponseError,
   buildPersistParams,
@@ -41,7 +45,7 @@ const full = () => ({
 });
 const resp = (input, extra = {}) => ({
   content: [{ type: "tool_use", input }],
-  usage: { input_tokens: 5000, output_tokens: 900 },
+  usage: { input_tokens: 2500, output_tokens: 900 },
   stop_reason: "tool_use",
   ...extra,
 });
@@ -109,7 +113,7 @@ test("without max_tokens, missing limitations is malformed (usage still recorded
       e.causa === "malformada" &&
       /limitations must be string\[\]/.test(e.message) &&
       e.usage.output_tokens === 900 &&
-      e.usage.input_tokens === 5000,
+      e.usage.input_tokens === 2500,
   );
 });
 
@@ -189,7 +193,7 @@ test("scoreCandidate sends the bounded ceiling, makes exactly one request, and d
   const a = recorder(
     resp(partial, {
       stop_reason: "max_tokens",
-      usage: { input_tokens: 5000, output_tokens: 4500 },
+      usage: { input_tokens: 2500, output_tokens: 4500 },
     }),
   );
   await assert.rejects(
@@ -215,6 +219,6 @@ test("scoreCandidate returns stop_reason with a valid result and it is persisted
     stopReason: out.stopReason,
   });
   assert.equal(p.p_scoring_notes.stop_reason, "tool_use");
-  assert.deepEqual(p.p_scoring_notes.usage, { input_tokens: 5000, output_tokens: 900 });
+  assert.deepEqual(p.p_scoring_notes.usage, { input_tokens: 2500, output_tokens: 900 });
   assert.equal(p.p_scoring_notes.confidence, "high");
 });

@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { assertLacosteImageUrl } from "../src/scoring.mjs";
-import { scoreCandidate } from "../src/score.mjs";
+import { scoreCandidate as scoreMetered } from "../src/score.mjs";
+import { initializedBudget } from "./helpers/budget.mjs";
+
+// Every paid request is metered: these tests run against a fresh temporary ledger.
+const { budget } = await initializedBudget({ env: { AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "500" } });
+const scoreCandidate = (anthropic, session, cand) => scoreMetered(anthropic, session, cand, budget);
 
 test("host allowlist accepts lacoste.com and subdomains over https", () => {
   assertLacosteImageUrl("https://imagesa1.lacoste.com/a.jpg");
@@ -55,7 +60,9 @@ const ev = (index) => ({
   product_only_still: true,
   notes: "",
 });
-const fakeAnthropic = (content) => ({ messages: { create: async () => ({ content, usage: {} }) } });
+const fakeAnthropic = (content) => ({
+  messages: { create: async () => ({ content, usage: { input_tokens: 100, output_tokens: 50 } }) },
+});
 
 test("model response without tool call is an explicit error", async () => {
   await assert.rejects(

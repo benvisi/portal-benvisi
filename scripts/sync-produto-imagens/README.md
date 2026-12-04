@@ -130,6 +130,75 @@ RPCs. Those are later slices.
 - Confidence is never defaulted or promoted: a missing or unknown value fails the attempt (counted like any scoring failure; no automatic paid retry).
 - Optional `ANTHROPIC_SCORING_STRICT=1` sends the tool with `strict: true` (nullable indexes expressed with `anyOf`). Off by default until validated in one supervised canary.
 
+## AI spending budget
+
+Every paid scoring request (`npm run score`, with or without `--persist`, `npm run lote`, `npm run pipeline`
+and `npm run calibrar-amostra`) goes through one call site (`scoreCandidate` in `src/score.mjs`) that requires
+a machine-local ledger (`src/orcamento-ia.mjs`). The ledger is shared by every worker snapshot on the machine.
+
+**Limits (defaults, configurable in `.env`; see `.env.example`):** USD 1 per budget day, USD 20 per calendar
+month, 20 paid attempts per budget day. The budget day runs **noon to noon in America/Manaus** (UTC-04:00), so a night
+run that crosses midnight stays in one day; the month follows the Manaus calendar. A request is charged to the day and
+month in which it was **reserved**, even if it is reconciled later.
+
+**How a request is metered**
+
+1. _Gate:_ before the browser starts and before the candidate's database attempt is consumed, `score.mjs` checks
+   that the smallest possible request still fits. Exhaustion therefore never costs a candidate one of its 3 attempts
+   (if a limit is hit after the attempt was reserved, it is refunded like a credits outage).
+2. _Reserve, durably, before sending:_ estimated input tokens plus the full `max_tokens` (thinking is inside it),
+   at the model's price, appended and `fsync`ed to the ledger under a cross-process lock. The request is refused if the
+   reservation would break the daily USD, monthly USD or daily attempt limit.
+3. _Reconcile:_ the actual `usage` replaces the reservation (also for truncated or invalid responses, which are billed).
+   `output_tokens` already includes thinking tokens; they are not added again.
+4. _Failures:_ the money is released only for responses that prove zero billing (HTTP 400, 401, 403, 404, 413, 429). A
+   timeout, connection error, 5xx/529 or unknown error keeps the **full reservation**. Every dispatched request counts
+   toward the attempt limit. The SDK client keeps `maxRetries: 0`.
+5. _Crashes:_ a reservation that is never reconciled (killed process, restart) stays charged at its full amount. An
+   incomplete last line in the ledger is charged as a worst-case request and recorded as a `fragment` event. It is
+   never discarded. An unreadable line anywhere else stops paid scoring.
+
+**What stops, and how it is reported**
+
+| Situation                                                              | Paid scoring            | Approval and publication | Reported as                                              |
+| ---------------------------------------------------------------------- | ----------------------- | ------------------------ | -------------------------------------------------------- |
+| Limit reached (`orcamento_ia_esgotado`)                                | stops, nothing acquired | continue                 | routine alert, no e-mail; `score.mjs` exit 4             |
+| Ledger/configuration problem, estimate exceeded (`orcamento_ia_falha`) | stops                   | continue                 | operational alert + exception e-mail; `score.mjs` exit 5 |
+
+Fail-closed causes: ledger never initialized, ledger file missing after initialization (it is **never recreated**),
+corrupted or foreign ledger, ledger locked by a live process, invalid `AI_BUDGET_*` value, model without a price, and an
+actual cost above its reservation (the real cost is recorded; paid scoring stays stopped until
+`npm run orcamento -- --reconhecer-excesso` after review). The pipeline summary carries `orcamentoIa` (before and after).
+
+### Server initialization (once)
+
+```powershell
+# 1. Folder (the worker user needs write access; nothing else should)
+New-Item -ItemType Directory -Force C:PortalBenvisistateorcamento-ia
+# 2. Read what was already spent today (budget day) and this month in the Anthropic console, then:
+npm run orcamento -- --inicializar --gasto-dia=0.18 --gasto-mes=0.43 --avaliacoes-dia=9
+# 3. Check
+npm run orcamento
+```
+
+Initialization writes the opening balance for the _current_ budget day and month and refuses to run again. To start a
+new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistateorcamento-ia` with the other server state.
+
+### Residual limitations
+
+- The input-token figure is an **empirical estimate** (documented 28 px patch rule per image, prompt bytes/2, +15%
+  margin; 20-30% above every Production call so far), not a proven upper bound. Output is bounded by `max_tokens`.
+  If a response ever costs more than reserved, scoring stops and an alert is raised. The USD limit is a strong local
+  control, **not an unconditional guarantee**.
+- It only sees this machine and this ledger: other hosts, other Windows users (the default path is machine-wide, but an
+  explicit `AI_BUDGET_DIR` can diverge), older worker snapshots (before this change) and anything using the same
+  `ANTHROPIC_API_KEY` elsewhere are not metered. Keep a single snapshot wired to the scheduled task. Provider-side
+  spending limits remain a useful complement.
+- The ledger is a plain file: anyone with write access can edit or delete it (deletion is detected, editing is not).
+  The clock of the machine decides the budget day.
+- Whether failed requests are billed is not stated in the provider documentation, so only client-error responses
+  release money. The 429 rate-limit storm case therefore costs attempts, not dollars.
+
 ## Slice 4B — human approval and publication
 
 Approval and publication are separate stages with separate actors:

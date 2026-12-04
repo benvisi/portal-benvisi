@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { createWorkerClient } from "./supabase-client.mjs";
 import { launchSession, closeSession } from "./lacoste.mjs";
 import { scoreCandidate } from "./score.mjs";
+import { BudgetError, createBudget, exitCodeFor } from "./orcamento-ia.mjs";
 import { isFatalApiError } from "./scoring.mjs";
 import {
   MAX_SAMPLE,
@@ -209,6 +210,8 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
   const file = path.join(outDir, `amostra-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
 
+  // Calibration is paid too: it goes through the same AI spending ledger as the worker.
+  const budget = createBudget();
   const anthropic = new Anthropic({ maxRetries: 0 });
   const session = await launchSession();
   const items = [];
@@ -221,7 +224,7 @@ async function main() {
         break;
       }
       try {
-        const out = await scoreCandidate(anthropic, session, e.row);
+        const out = await scoreCandidate(anthropic, session, e.row, budget);
         items.push({
           key: e.key,
           category: e.category,
@@ -246,6 +249,12 @@ async function main() {
         );
       } catch (err) {
         console.log(`${e.key}: ERROR ${String(err.message).slice(0, 200)}`);
+        if (err instanceof BudgetError) {
+          // Nothing was sent: stop without counting a paid call.
+          console.log(`stopping: AI spending budget (${err.causa})`);
+          process.exitCode = exitCodeFor(err);
+          break;
+        }
         // Image download failures happen before the API call; anything else may be billed.
         if (!/page\.goto|image http|image too large|not an allowed/i.test(String(err.message)))
           apiCalls += 1;

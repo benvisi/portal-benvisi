@@ -47,6 +47,12 @@ import {
   toProdutosArg,
 } from "./lote-selecao.mjs";
 import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
+import {
+  EXIT_BUDGET_EXHAUSTED,
+  EXIT_BUDGET_FAILURE,
+  createBudget,
+  inspectScoringBudget,
+} from "./orcamento-ia.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(here, "..", ".env") });
@@ -57,6 +63,17 @@ const RPC_MAX_ROWS = 200;
 
 let currentChild = null;
 let interrupted = false;
+
+// AI spending limit (orcamento-ia.mjs). Reaching it is normal; a ledger/configuration
+// problem is operational. Either way no paid scoring happens and no browser is started.
+const MOTIVO_ORCAMENTO = Object.freeze({
+  esgotado: "limite de gasto com IA atingido (parado; veja npm run orcamento)",
+  falha: "controle de gasto com IA indisponível (parado; veja o log e npm run orcamento)",
+});
+const bloqueioDeOrcamento = async () => {
+  const o = await inspectScoringBudget(createBudget());
+  return o.estado === "ok" ? null : o;
+};
 
 /**
  * Runs a worker script and resolves its exit code. On timeout the worker's whole
@@ -206,6 +223,15 @@ async function recuperarPontuacao(supabase, { persist, limit }) {
       process.exitCode = 2;
       break;
     }
+    if (code === EXIT_BUDGET_EXHAUSTED) {
+      motivo = MOTIVO_ORCAMENTO.esgotado;
+      break;
+    }
+    if (code === EXIT_BUDGET_FAILURE) {
+      motivo = MOTIVO_ORCAMENTO.falha;
+      process.exitCode = 1;
+      break;
+    }
     if (tentados === 0) continue;
     semProgresso = prontos === 0 ? semProgresso + 1 : 0;
     if (semProgresso >= 2) {
@@ -285,6 +311,16 @@ async function main() {
       parar("limite_chamadas", `limite de ${maxPontuacoes} pontuação(ões) atingido`);
     return parado;
   };
+  // Checked before acquiring from Lacoste and before scoring: nothing is acquired that could not be scored.
+  const orcamentoBloqueia = async () => {
+    if (parado) return true;
+    const o = await bloqueioDeOrcamento();
+    if (!o) return false;
+    stamp(`orçamento de IA: ${o.motivo}`);
+    if (o.estado === "esgotado") parar("orcamento_ia_esgotado", MOTIVO_ORCAMENTO.esgotado);
+    else parar("orcamento_ia_falha", MOTIVO_ORCAMENTO.falha, 1);
+    return true;
+  };
   // Scores at most the remaining budget; the rest stays acquired and is resumed later.
   const pontuarDentroDoLimite = async (items) => {
     const lista = items.slice(0, Math.max(0, Math.min(items.length, restante())));
@@ -299,6 +335,9 @@ async function main() {
         "créditos ou autenticação da Anthropic (parado; recarregue e rode de novo)",
         2,
       );
+    else if (r.code === EXIT_BUDGET_EXHAUSTED)
+      parar("orcamento_ia_esgotado", MOTIVO_ORCAMENTO.esgotado);
+    else if (r.code === EXIT_BUDGET_FAILURE) parar("orcamento_ia_falha", MOTIVO_ORCAMENTO.falha, 1);
     return r;
   };
 
@@ -306,6 +345,7 @@ async function main() {
   let vazios = 0;
 
   try {
+    if (persist && (await orcamentoBloqueia())) return;
     if (scoreOnly) {
       await recuperarPontuacao(supabase, { persist, limit });
       return;
@@ -355,7 +395,7 @@ async function main() {
       }
 
       for (const bloco of chunk(sel.chosen)) {
-        if (deveParar()) break;
+        if (deveParar() || (await orcamentoBloqueia())) break;
         for (const b of bloco) tentados.add(keyOf(b.produto, b.cor_codigo));
         const lista = toProdutosArg(bloco);
         stamp(`adquirindo: ${lista}`);

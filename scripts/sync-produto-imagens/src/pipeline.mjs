@@ -23,6 +23,7 @@ import { createWorkerClient } from "./supabase-client.mjs";
 import { LOCKS_HERDADOS_ENV, acquireRunLock, descreverLocksHerdados } from "./runlock.mjs";
 import { defaultLoteLockFile, keyOf } from "./lote-selecao.mjs";
 import { readRuntimeConfig } from "./runtime.mjs";
+import { createBudget, inspectScoringBudget } from "./orcamento-ia.mjs";
 import { runWorker } from "./lote.mjs";
 import {
   codigoSaida,
@@ -83,6 +84,8 @@ function criarDeps(supabase) {
     now: () => Date.now(),
     uuid: () => crypto.randomUUID(),
     verificarCompatibilidade: () => verificarCompatibilidade(supabase),
+    // Read-only: where the AI spending budget stands (ledger, limits).
+    verificarOrcamento: () => inspectScoringBudget(createBudget()),
 
     // Pipeline holds both worker locks; its children inherit them (see runlock.mjs).
     // Non-blocking: a held lock is a refusal, never a wait, so nothing can deadlock.

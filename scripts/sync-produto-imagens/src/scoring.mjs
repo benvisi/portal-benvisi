@@ -3,6 +3,12 @@
 // validation of the model's selections against the ORIGINAL gallery. No I/O.
 
 export const MAX_IMAGES = 10;
+// Longest edge, in pixels, of every image sent to the model (score.mjs resizes to it).
+export const MAX_EDGE_PX = 768;
+
+/** Scoring model: ANTHROPIC_SCORING_MODEL or the default. Priced in orcamento-ia.mjs. */
+export const scoringModel = (env = process.env) =>
+  env.ANTHROPIC_SCORING_MODEL || "claude-sonnet-5-5";
 
 // Strict allowlist: https only, host is lacoste.com or a true subdomain.
 export function assertLacosteImageUrl(url) {

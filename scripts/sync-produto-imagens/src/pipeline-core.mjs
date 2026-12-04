@@ -28,7 +28,13 @@ export const LOTE_SISTEMICO = Object.freeze([
   "creditos_anthropic",
   "erro",
 ]);
-const LOTE_LIMITE = ["limite_chamadas", "tempo_limite"];
+// Reaching the AI spending limit is normal operation, like the paid-call cap: scoring stops,
+// but approval of this run's candidates and publication of approved images still run.
+export const ORCAMENTO_ESGOTADO = "orcamento_ia_esgotado";
+// Ledger/configuration/estimate problem: paid scoring is stopped and an operational alert is
+// raised, but approval and publication (no AI spend) still run.
+export const ORCAMENTO_FALHA = "orcamento_ia_falha";
+const LOTE_LIMITE = ["limite_chamadas", "tempo_limite", ORCAMENTO_ESGOTADO];
 
 // Alerts that describe normal operation (limits doing their job, failures that
 // retry on their own, a deliberate stop); everything else marks the run as
@@ -38,6 +44,7 @@ export const ALERTAS_ROTINA = Object.freeze([
   "aprovacao_desligada_durante_execucao", // kill switch turned off on purpose
   "tempo_limite",
   "limite_chamadas",
+  ORCAMENTO_ESGOTADO, // AI spending limit reached: the limit doing its job
   "limite_diario",
   "publicacao_falhas", // retried automatically with backoff (20261103_001)
   "interrompido", // operator stop; the next run resumes
@@ -142,6 +149,7 @@ function etapasVazias() {
  *   verificarCompatibilidade(): {ok, faltando: string[]},
  *   adquirirLocks(): {ok, holder?, release()},
  *   statusAprovacao(): config row,
+ *   verificarOrcamento?(): {estado: "ok"|"esgotado"|"falha", causa?, motivo?, status?} (read-only),
  *   previaLote(opts): lote summary, previaPublicacao(): {fila},
  *   executarLote({limit, maxChamadas, maxMinutos}): lote summary,
  *   lerCandidatos(keys): rows, aprovar(id): {ok, publicacaoId?, codigo?},
@@ -171,8 +179,18 @@ export async function executarPipeline(opts, deps) {
     },
     compatibilidade: null,
     aprovacaoConfig: null,
+    orcamentoIa: null,
     etapas: etapasVazias(),
     alertas: [],
+  };
+  // Best effort and read-only: the summary reports where the AI budget stands.
+  const lerOrcamento = async () => {
+    if (!deps.verificarOrcamento) return null;
+    try {
+      return await deps.verificarOrcamento();
+    } catch (e) {
+      return { estado: "falha", causa: "erro", motivo: String(e?.message ?? e).slice(0, 300) };
+    }
   };
   const alerta = (codigo, mensagem) => resumo.alertas.push({ codigo, mensagem });
   const finalizar = (resultado, codigoParada) => {
@@ -198,6 +216,8 @@ export async function executarPipeline(opts, deps) {
     return finalizar(RESULTADO.FALHA_CONFIGURACAO, "migracao_ausente");
   }
   resumo.aprovacaoConfig = await deps.statusAprovacao();
+  const orcamentoAntes = await lerOrcamento();
+  resumo.orcamentoIa = orcamentoAntes ? { antes: orcamentoAntes, depois: null } : null;
 
   // Read-only preview: what the next run would look at. No locks, no writes.
   if (!opts.persist) {
@@ -224,12 +244,26 @@ export async function executarPipeline(opts, deps) {
   }
 
   try {
-    // 3. Acquisition + scoring.
-    const lote = await deps.executarLote({
-      limit: opts.maxCandidatos,
-      maxChamadas: opts.maxChamadas,
-      maxMinutos: Math.max(1, minutosRestantes()),
-    });
+    // 3. Acquisition + scoring. Nothing is acquired when the AI budget is already spent or
+    // unusable: it could not be scored, and publication does not need it.
+    const orcamentoBloqueado = orcamentoAntes && orcamentoAntes.estado !== "ok";
+    const lote = orcamentoBloqueado
+      ? {
+          codigo: orcamentoAntes.estado === "esgotado" ? ORCAMENTO_ESGOTADO : ORCAMENTO_FALHA,
+          motivo: orcamentoAntes.motivo,
+          selecionadas: 0,
+          adquiridos: 0,
+          naoEncontrados: 0,
+          prontos: 0,
+          semPontuacao: 0,
+          chamadas: 0,
+          pontuados: [],
+        }
+      : await deps.executarLote({
+          limit: opts.maxCandidatos,
+          maxChamadas: opts.maxChamadas,
+          maxMinutos: Math.max(1, minutosRestantes()),
+        });
     resumo.etapas.aquisicao = {
       estado: "executada",
       codigo: lote.codigo,
@@ -261,6 +295,11 @@ export async function executarPipeline(opts, deps) {
     }
     let codigoParada = LOTE_LIMITE.includes(lote.codigo) ? lote.codigo : null;
     if (codigoParada) alerta(codigoParada, lote.motivo ?? codigoParada);
+    const falhaOrcamento = lote.codigo === ORCAMENTO_FALHA;
+    if (falhaOrcamento) {
+      codigoParada = ORCAMENTO_FALHA;
+      alerta(ORCAMENTO_FALHA, lote.motivo ?? ORCAMENTO_FALHA);
+    }
 
     // 4. Automatic approval: only this run's candidates; disabled is normal.
     const aprov = resumo.etapas.aprovacao;
@@ -356,6 +395,9 @@ export async function executarPipeline(opts, deps) {
         `${pubEtapa.esgotadas.length} publicação(ões) com tentativas esgotadas aguardando intervenção`,
       );
 
+    // Paid scoring was stopped by a ledger/configuration problem: a person must look at it.
+    if (falhaOrcamento) return finalizar(RESULTADO.FALHA_SISTEMICA, ORCAMENTO_FALHA);
+
     const nadaAFazer =
       lote.codigo === "sem_elegiveis" &&
       (lote.prontos ?? 0) === 0 &&
@@ -370,6 +412,8 @@ export async function executarPipeline(opts, deps) {
     alerta("erro", String(e?.message ?? e).slice(0, 500));
     return finalizar(RESULTADO.ERRO, "erro");
   } finally {
+    const depois = await lerOrcamento();
+    if (depois && resumo.orcamentoIa) resumo.orcamentoIa.depois = depois;
     locks.release();
   }
 }
@@ -400,6 +444,7 @@ export function resumoDeFalhaInicial(erro, { persist, agora, execucaoId }) {
     limites: null,
     compatibilidade: null,
     aprovacaoConfig: null,
+    orcamentoIa: null,
     etapas: etapasVazias(),
     alertas: [{ codigo, mensagem }],
   };
