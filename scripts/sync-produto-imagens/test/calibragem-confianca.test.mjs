@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISADO } from "../src/scoring.mjs";
+import { SYSTEM_PROMPT, SYSTEM_PROMPT_ANTERIOR } from "../src/scoring.mjs";
 import { parseArgs } from "../src/calibrar-confianca.mjs";
 import { BudgetExhaustedError, reservationFor } from "../src/orcamento-ia.mjs";
 import { initializedBudget } from "./helpers/budget.mjs";
@@ -24,9 +24,9 @@ const NL = String.fromCharCode(10);
 const raiz = new URL("../", import.meta.url);
 const ler = (rel) => fs.readFileSync(new URL(rel, raiz), "utf8");
 
-test("revised prompt changes only the two confidence/secondary instructions", () => {
-  const a = SYSTEM_PROMPT.split(NL);
-  const b = SYSTEM_PROMPT_REVISADO.split(NL);
+test("the adopted prompt changes only the two confidence/secondary instructions", () => {
+  const a = SYSTEM_PROMPT_ANTERIOR.split(NL);
+  const b = SYSTEM_PROMPT.split(NL);
   assert.equal(a.length, b.length);
   const diferentes = a.map((l, i) => (l === b[i] ? null : i)).filter((i) => i !== null);
   assert.equal(diferentes.length, 2);
@@ -36,23 +36,24 @@ test("revised prompt changes only the two confidence/secondary instructions", ()
     "Secondary = optional, at most one, also with no person",
     "If no image qualifies as primary, set primary.index null and explain.",
   ])
-    assert.ok(SYSTEM_PROMPT_REVISADO.includes(regra), regra);
+    assert.ok(SYSTEM_PROMPT.includes(regra), regra);
   // The new text defines confidence and moves secondary doubt out of it.
-  assert.match(SYSTEM_PROMPT_REVISADO, /Confidence describes ONLY/);
-  assert.match(SYSTEM_PROMPT_REVISADO, /never changes confidence/);
-  assert.match(SYSTEM_PROMPT_REVISADO, /rule "none"/);
-  assert.match(SYSTEM_PROMPT_REVISADO, /another product or another colour/);
-  assert.doesNotMatch(SYSTEM_PROMPT_REVISADO, /lower confidence when images are ambiguous/);
+  assert.match(SYSTEM_PROMPT, /Confidence describes ONLY/);
+  assert.match(SYSTEM_PROMPT, /never changes confidence/);
+  assert.match(SYSTEM_PROMPT, /rule "none"/);
+  assert.match(SYSTEM_PROMPT, /another product or another colour/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /lower confidence when images are ambiguous/);
 });
 
-test("the production prompt and the worker's scoring path are unchanged", () => {
-  assert.match(SYSTEM_PROMPT, /lower confidence when images are ambiguous/);
-  assert.doesNotMatch(SYSTEM_PROMPT, /Confidence describes ONLY/);
+test("the worker scores with the adopted prompt; the previous text is only the control arm", () => {
+  assert.match(SYSTEM_PROMPT, /Confidence describes ONLY/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /lower confidence when images are ambiguous/);
+  assert.match(SYSTEM_PROMPT_ANTERIOR, /lower confidence when images are ambiguous/);
   const score = ler("src/score.mjs");
   assert.match(score, /systemPrompt = SYSTEM_PROMPT/);
   assert.match(score, /system: systemPrompt/);
-  for (const f of ["src/pipeline.mjs", "src/lote.mjs", "src/noturno.mjs"])
-    assert.doesNotMatch(ler(f), /SYSTEM_PROMPT_REVISADO|calibragem-confianca/, f);
+  for (const f of ["src/pipeline.mjs", "src/lote.mjs", "src/noturno.mjs", "src/score.mjs"])
+    assert.doesNotMatch(ler(f), /SYSTEM_PROMPT_ANTERIOR|calibragem-confianca/, f);
 });
 
 test("the experiment tool cannot write to the database", () => {

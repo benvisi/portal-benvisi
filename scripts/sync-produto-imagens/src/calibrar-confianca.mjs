@@ -25,7 +25,7 @@ import { scoreCandidate } from "./score.mjs";
 import { BudgetError, createBudget, exitCodeFor, readBudgetConfig } from "./orcamento-ia.mjs";
 import { acquireOrInheritRunLock } from "./runlock.mjs";
 import { defaultLoteLockFile } from "./lote-selecao.mjs";
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISADO, isFatalApiError } from "./scoring.mjs";
+import { SYSTEM_PROMPT, SYSTEM_PROMPT_ANTERIOR, isFatalApiError } from "./scoring.mjs";
 import { custoEstimado } from "./calibragem.mjs";
 import {
   MAX_CHAMADAS,
@@ -203,13 +203,13 @@ async function executarPago({ args, linhas, itens }) {
       };
       try {
         if (args.comControle) {
-          const c = await braco(SYSTEM_PROMPT);
+          const c = await braco(SYSTEM_PROMPT_ANTERIOR);
           item.controle = avaliacaoDoResultado(c.result, l.row.lacoste_product_name);
           item.usoControle = c.usage
             ? { input_tokens: c.usage.input_tokens, output_tokens: c.usage.output_tokens }
             : null;
         }
-        const r = await braco(SYSTEM_PROMPT_REVISADO);
+        const r = await braco(SYSTEM_PROMPT);
         item.revisada = avaliacaoDoResultado(r.result, l.row.lacoste_product_name);
         item.usoRevisada = r.usage
           ? { input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens }

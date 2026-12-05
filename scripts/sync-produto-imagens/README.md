@@ -200,47 +200,55 @@ new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistate
   burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
   reservation each, and can exhaust the day early; this errs on the side of spending less.
 
-## Confidence calibration experiment (`run-calibrar-confianca.ps1`) — NOT part of the worker run
+## Confidence calibration (2026-12-05) and historical recovery
 
-**Status: prepared, not executed.** Question: how many pending candidates stopped at `confidence-not-high` only
-because the model doubted the _optional secondary_ image, not the product/colour identity or the primary? Production
-read-only findings (2026-12-05): 110 pending candidates had that single reason; 88% used a discretionary secondary
-rule (`fabric_texture` 76%, `alternative_view` 12%), and their stored `limitacoes` (the `limitacoes text[]` column, filled
-from the model's `limitations` on every score) almost always say the secondary "is a judgement call". The original prompt
-never defines confidence and tells the model to lower it "when images are ambiguous".
+**Status: the revised scoring prompt is ADOPTED** (`SYSTEM_PROMPT` in `src/scoring.mjs`; the previous text is kept as
+`SYSTEM_PROMPT_ANTERIOR`, only as the control of `calibrar-confianca.mjs`). Production read-only findings: 110 pending
+candidates stopped only at `confidence-not-high`; 88% used a discretionary secondary rule (`fabric_texture` 76%,
+`alternative_view` 12%), and their stored `limitacoes` (the `limitacoes text[]` column, filled from the model's
+`limitations` on every score) almost always say the secondary "is a judgement call". The old prompt never defined
+confidence and told the model to lower it "when images are ambiguous".
 
-What exists in the code:
+**What changed in the prompt** (exactly two sentences; every hard eligibility rule is untouched, and so is the approval
+policy): confidence is certainty about (1) product/colour identity and (2) primary-image suitability only. An uncertain
+optional secondary becomes `secondary.index = null`, rule `none`, plus a `secondary:` limitation, and never lowers
+confidence. Dropping the secondary can still send a candidate to review through the unchanged policy
+(`informative-secondary-missing`), which stays a separate decision.
 
-- `SYSTEM_PROMPT_REVISADO` (`src/scoring.mjs`): the original prompt with exactly two sentences replaced. Confidence is
-  defined as certainty about (1) product/colour identity and (2) primary suitability; an uncertain secondary becomes
-  `secondary.index = null`, rule `none`, plus a `secondary:` limitation, and never lowers confidence. Every hard
-  eligibility rule is untouched. The worker (`score.mjs`, lote, pipeline, noturno) still uses the original prompt;
-  `scoreCandidate` only takes a different prompt when a caller passes one, and only the experiment does.
-- `src/calibrar-confianca.mjs`: for the 20 candidates in `calibracao-confianca-amostra.json` it compares the **stored**
-  evaluation (free), a **control** re-score with the original prompt (to separate prompt effect from model noise) and a
-  re-score with the revised prompt. The CURRENT, unchanged policy is applied to the fresh results, so the report shows
-  what would happen with no policy change (for example `informative-secondary-missing` when the secondary is dropped).
-  Three candidates with genuine identity doubt are marked as **negative controls** (they must stay non-high).
-- **Non-persisting:** reads candidates with SELECT, writes one local JSON file
-  (`%LOCALAPPDATA%\PortalBenvisi\calibration\confianca-*.json`). No RPC, no insert/update, no approval, no change to stored
-  evaluations or policy (a test fails if the tool source contains a write call).
-- **Budget:** every paid call goes through the **shared Production ledger** (`AI_BUDGET_DIR`, normally
-  `C:\PortalBenvisi\state\orcamento-ia`) with the same reserve/settle logic, so the spend counts toward the nightly
-  daily/monthly/attempt limits, which still apply. On top of that the experiment has its own ceiling of **US$2 and 40
-  calls**, computed from the ledger itself (reservations made with the key prefix `calibracao-confianca|`, at settled
-  cost, or in full while open or retained), so it holds across repeated runs. The ledger is never edited by hand. Expected
-  cost: about US$1 for 40 calls.
-- **Isolation:** the launcher runs from its own folder, reads the DPAPI configuration without writing it, and never
-  touches `WorkerDirectory` or the scheduled tasks. A paid run is refused from 23:20 to 08:40, while a nightly task is
-  running, and when the batch lock is held.
-- `limitations` are already persisted by the worker (`limitacoes` column); the experiment saves them per arm.
+**Calibration run** (40 paid calls, US$1.012, shared Production ledger, same 20 candidates): original prompt re-run 9/20
+auto-eligible; revised prompt 18/20, including 16/17 non-negative controls. Three results were flagged and inspected
+against the real galleries: NF1887PM:000 (the "grey" shell is lighting on an interior close-up; every image is the same
+black bag), RK8727-23:001 (every image is the same white visor; a different primary is a reasonable alternative) and
+49SMA0095BR:042 (images 0-4 are the same white/navy sneaker; only image 5 is a different shoe, and the primary and the
+sneaker secondary rule - back or side views - never select it). No wrong-product or wrong-colour selection was found, so
+minor secondary-image imperfections are accepted as a trade-off. A gallery that contains a foreign image remains a
+known, pre-existing hazard that the prompt tells the model to exclude and report in `limitacoes`.
 
-Install (once, on APLSERVER; creates a separate folder, nothing else changes). `Prepare-ProdutoImagensWorker` can be used
-instead of steps 2-3, since it also only creates a new folder:
+**Historical recovery** (database RPC + worker command; nothing runs by itself):
+
+- Migration `20261205_001_add_reabrir_pontuacao_candidato_imagem.sql` (NOT applied yet): `reabrir_pontuacao_candidato_imagem`
+  (service_role only, security definer) reopens the scoring of ONE candidate and archives the previous evaluation in
+  `produto_imagem_pontuacoes_arquivadas` (RLS on, no grants to any API role, unique per candidate = at most one reopening).
+  It accepts only a pending candidate, without human review, with verified identity, whose stored verdict is
+  `human_review` with the single reason `confidence-not-high` and confidence `medium`; anything else is refused
+  (`NAO_ELEGIVEL_REAVALIACAO`, `APROVACAO_HUMANA_EXIGIDA`, `IDENTIDADE_NAO_VERIFICADA`, `JA_REABERTO`, ...). It approves,
+  rejects, publishes and deletes nothing. It was exercised on the QA database inside a rolled-back transaction (all
+  branches above, grants verified). Rollback: `supabase/rollback/20261205_001_..._ROLLBACK.sql`.
+- `src/recuperar-confianca.mjs` (`run-recuperar-confianca.ps1`): preview by default. With `--persist` it reopens up to
+  `--limite` (default 40, at most 120) candidates, oldest first, skipping the ones the RPC refuses without using a slot.
+  It also skips candidates whose stored `limitacoes` point at an identity or primary-image concern (a different
+  product or colour, a name/image mismatch, a cropped or partly hidden primary): on the 109 eligible Production
+  candidates that excludes 10 (including the three flagged ones) and leaves 99. It makes no Anthropic call.
+- The nightly pipeline then scores the reopened candidates (it already scores pending candidates without a score,
+  within the shared AI budget, with the new prompt, about US$0.03 each) and the unchanged automatic-approval RPC decides
+  each one (kill switch, daily cap, policy version, categories, concurrency, idempotency). Candidates that come out
+  non-high again simply stay in human review; they cannot be reopened a second time.
+
+Install on APLSERVER (a new folder; the scheduled worker and its configuration are not touched):
 
 ```powershell
-$zip  = 'C:\PortalBenvisi\incoming\produto-imagens-calibracao-<sha7>.zip'
-$dest = 'C:\PortalBenvisi\workers\produto-imagens\experimento-calibracao-<sha7>'
+$zip  = 'C:\PortalBenvisi\incoming\produto-imagens-confianca-<sha7>.zip'
+$dest = 'C:\PortalBenvisi\workers\produto-imagens\confianca-<sha7>'
 (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash        # must equal the published SHA-256
 Expand-Archive -LiteralPath $zip -DestinationPath $dest
 $worker  = Join-Path $dest 'scripts\sync-produto-imagens'
@@ -250,19 +258,21 @@ Set-Location $worker
 npm ci
 ```
 
-Preview (read-only: database SELECT only, no Anthropic call, no browser, no ledger entry), then the paid run:
+Recovery, after the migration has been applied to Production by the owner (the RPC does not exist before that):
 
 ```powershell
 Set-Location $worker
-powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1                # preview
-powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1 -Execute       # PAID, daytime only
-powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1 -Report "$env:LOCALAPPDATA\PortalBenvisi\calibration\<saved file>.json"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-recuperar-confianca.ps1                    # preview, read-only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-recuperar-confianca.ps1 -Persist -Limite 40  # reopen 40
 ```
 
-Reading the result: recovered (`medium` → `high` without negative controls) and negative controls that leaked; flags
-`primary_changed` and `high_with_primary_issue` must be zero before any policy change is considered. Dropping the
-secondary may still send a candidate to review under the current policy (`informative-secondary-missing`); that is a
-separate, explicit policy decision.
+Repeat with another `-Limite` until the preview lists nothing. To make the nightly worker use the adopted prompt, point
+`WorkerDirectory` at the new snapshot with `Set-ProdutoImagensWorkerDirectory.ps1` (preview, then `-Apply`), as for any
+worker update.
+
+The experiment tooling remains available for later validation (`run-calibrar-confianca.ps1`: preview by default, then
+`-Execute`; shared Production ledger plus its own US$2 / 40-call ceiling derived from that ledger; refused from 23:20 to
+08:40 and while a nightly task runs; the original prompt is the control arm).
 
 ## Slice 4B — human approval and publication
 
