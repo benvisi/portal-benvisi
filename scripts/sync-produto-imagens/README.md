@@ -200,6 +200,54 @@ new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistate
   burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
   reservation each, and can exhaust the day early; this errs on the side of spending less.
 
+## Confidence calibration experiment (`npm run calibrar-confianca`) — NOT part of the worker run
+
+**Status: prepared, not executed.** Question: how many pending candidates stopped at `confidence-not-high` only
+because the model doubted the _optional secondary_ image, not the product/colour identity or the primary? Production
+read-only findings (2026-12-05): 110 pending candidates had that single reason; 88% used a discretionary secondary
+rule (`fabric_texture` 76%, `alternative_view` 12%), and their stored `limitacoes` (the `limitacoes text[]` column, filled
+from the model's `limitations` on every score) almost always say the secondary "is a judgement call". The original prompt
+never defines confidence and tells the model to lower it "when images are ambiguous".
+
+What exists in the code:
+
+- `SYSTEM_PROMPT_REVISADO` (`src/scoring.mjs`): the original prompt with exactly two sentences replaced. Confidence is
+  defined as certainty about (1) product/colour identity and (2) primary suitability; an uncertain secondary becomes
+  `secondary.index = null`, rule `none`, plus a `secondary:` limitation, and never lowers confidence. Every hard
+  eligibility rule is untouched. The worker (`score.mjs`, lote, pipeline, noturno) still uses the original prompt;
+  `scoreCandidate` only takes a different prompt when a caller passes one, and only the experiment does.
+- `src/calibrar-confianca.mjs`: for the 20 candidates in `calibracao-confianca-amostra.json` it compares the **stored**
+  evaluation (free), a **control** re-score with the original prompt (to separate prompt effect from model noise) and a
+  re-score with the revised prompt. The CURRENT, unchanged policy is applied to the fresh results, so the report shows
+  what would happen with no policy change (for example `informative-secondary-missing` when the secondary is dropped).
+  Three candidates with genuine identity doubt are marked as **negative controls** (they must stay non-high).
+- **Non-persisting:** reads candidates with SELECT, writes one local JSON file
+  (`%LOCALAPPDATA%\PortalBenvisi\calibration\confianca-*.json`). No RPC, no insert/update, no approval, no change to stored
+  evaluations or policy (a test fails if the tool source contains a write call).
+- **Budget:** the paid run refuses to start unless it uses a **dedicated ledger** (`AI_BUDGET_DIR` different from the
+  Production one) with explicit limits `AI_BUDGET_MAX_USD_PER_DAY` and `AI_BUDGET_MAX_USD_PER_MONTH` of at most 2 and
+  `AI_BUDGET_MAX_ATTEMPTS_PER_DAY` of at most 40. Every call goes through `scoreCandidate`, so the existing reserve /
+  settle logic applies; the tool also stops at 40 calls or an estimated US$2. Expected cost: about US$1 for 40 calls.
+  This spend is NOT in the Production ledger (reconcile it in the Anthropic console).
+- `limitations` are already persisted by the worker (`limitacoes` column); the experiment saves them per arm.
+
+Run (PowerShell, in the worker directory, outside the overnight window because it uses the Lacoste browser session):
+
+```powershell
+$env:AI_BUDGET_DIR = 'C:\PortalBenvisi\state\orcamento-ia-calibracao'
+$env:AI_BUDGET_MAX_USD_PER_DAY = '2'; $env:AI_BUDGET_MAX_USD_PER_MONTH = '2'; $env:AI_BUDGET_MAX_ATTEMPTS_PER_DAY = '40'
+New-Item -ItemType Directory -Force $env:AI_BUDGET_DIR
+npm run orcamento -- --inicializar --gasto-dia=0 --gasto-mes=0 --avaliacoes-dia=0   # once
+npm run calibrar-confianca                  # plan: free, prints the sample and the stored verdicts
+npm run calibrar-confianca -- --execute     # PAID: control + revised for 20 candidates
+npm run calibrar-confianca -- --report=<saved file>   # re-print, free
+```
+
+Reading the result: recovered (`medium` → `high` without negative controls) and negative controls that leaked; flags
+`primary_changed` and `high_with_primary_issue` must be zero before any policy change is considered. Dropping the
+secondary may still send a candidate to review under the current policy (`informative-secondary-missing`); that is a
+separate, explicit policy decision.
+
 ## Slice 4B — human approval and publication
 
 Approval and publication are separate stages with separate actors:

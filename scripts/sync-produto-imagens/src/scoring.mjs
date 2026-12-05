@@ -239,6 +239,39 @@ For every image set informative_detail: true only for a close-up that reveals on
 Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear).
 If no image qualifies as primary, set primary.index null and explain. Never invent indices. State uncertainty in limitations and lower confidence when images are ambiguous.`;
 
+// EXPERIMENT (calibration only; never used by the worker): the same instructions, except that
+// confidence is defined, and an uncertain optional secondary is expressed as "no secondary" plus a
+// limitation instead of lowering confidence. Every hard eligibility rule above is untouched; the
+// approval policy (politica-imagens.mjs) is not modified either. Compared with the original in
+// calibrar-confianca.mjs.
+const CONFIDENCE_ORIGINAL_LINES = [
+  "Prefer index null over a doubtful or redundant secondary, and say so in limitations.",
+  "State uncertainty in limitations and lower confidence when images are ambiguous.",
+];
+const CONFIDENCE_REVISED_LINES = [
+  `Prefer index null over a doubtful, marginal or redundant secondary. When you choose null for that reason, keep rule "none" and start the limitation with "secondary:" followed by the doubt.`,
+  `Confidence describes ONLY how sure you are of two things: (1) the images show the product and colour named in the request, and (2) the primary is valid (no person, whole product, uncropped, product-only still, representative view). high = certain of both. medium = real doubt about either one: the gallery may show another product or another colour, the name does not match what is visible, or the primary is cropped, partly hidden or possibly not a product-only still. low = no valid primary or probably the wrong product. The secondary is optional and never changes confidence: do not lower it because the secondary choice is a judgement call, marginal or ambiguous, or because no secondary qualifies. When only the secondary is uncertain, set secondary.index null, rule "none", record the doubt in limitations and keep confidence high if (1) and (2) hold. Never invent indices. State every other uncertainty in limitations.`,
+];
+const NL = String.fromCharCode(10);
+export const SYSTEM_PROMPT_REVISADO = (() => {
+  const original = SYSTEM_PROMPT.split(NL);
+  const swap = (text) => {
+    const i = original.findIndex((l) => l.includes(text));
+    if (i === -1) throw new Error("revised prompt: expected instruction not found");
+    return i;
+  };
+  const first = swap(CONFIDENCE_ORIGINAL_LINES[0]);
+  const last = swap(CONFIDENCE_ORIGINAL_LINES[1]);
+  const out = [...original];
+  // The first instruction shares its line with the informative_detail rule: replace only the sentence.
+  out[first] = out[first].replace(CONFIDENCE_ORIGINAL_LINES[0], CONFIDENCE_REVISED_LINES[0]);
+  // The last line also carries the "no primary" rule: keep it, replace only the confidence sentence.
+  out[last] = out[last]
+    .replace("Never invent indices. ", "")
+    .replace(CONFIDENCE_ORIGINAL_LINES[1], CONFIDENCE_REVISED_LINES[1]);
+  return out.join(NL);
+})();
+
 export function buildPromptText(candidate) {
   return `Product: ${candidate.lacoste_product_name} (ref ${candidate.produto}, color ${candidate.lacoste_color_label} / ${candidate.cor_codigo}). Evaluate the gallery as a set and respond ONLY by calling the report_gallery_scoring tool.`;
 }

@@ -1,0 +1,68 @@
+[
+  {
+    "key": "NF1887PM:000",
+    "controleNegativo": true,
+    "motivo": "limitations mention a shell colour that looks grey rather than black (colour doubt)"
+  },
+  {
+    "key": "NF1888PM:B43"
+  },
+  {
+    "key": "RA1095-23:522"
+  },
+  {
+    "key": "RK8727-23:001"
+  },
+  {
+    "key": "BH1349-23:02S"
+  },
+  {
+    "key": "IF3803-23:49Y"
+  },
+  {
+    "key": "FH3347-23:70V"
+  },
+  {
+    "key": "MH9088-23:6AI"
+  },
+  {
+    "key": "HH5753-23:166"
+  },
+  {
+    "key": "L1212-21:107"
+  },
+  {
+    "key": "PF8023-23:HBP"
+  },
+  {
+    "key": "PJ2680:001"
+  },
+  {
+    "key": "L1264-23:KC9"
+  },
+  {
+    "key": "CF0054-23:166",
+    "controleNegativo": true,
+    "motivo": "product name says striped but the images show a nearly solid navy (identity doubt)"
+  },
+  {
+    "key": "CH3568-23:031"
+  },
+  {
+    "key": "49SMA0095BR:042",
+    "controleNegativo": true,
+    "motivo": "gallery contains an image of a different product (identity doubt)"
+  },
+  {
+    "key": "TH0217-23:9N5"
+  },
+  {
+    "key": "TH6709-23:3LA"
+  },
+  {
+    "key": "TH7618-23:SIW"
+  },
+  {
+    "key": "TJ0966:TN2"
+  }
+]

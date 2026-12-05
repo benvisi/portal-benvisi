@@ -63,7 +63,13 @@ async function fetchResized(session, url) {
  * worst-case cost is reserved durably BEFORE the request and reconciled with the actual
  * usage afterwards, so every entrypoint (scoring, dry-run, calibration) is metered.
  */
-export async function scoreCandidate(anthropic, session, candidate, budget) {
+export async function scoreCandidate(
+  anthropic,
+  session,
+  candidate,
+  budget,
+  { systemPrompt = SYSTEM_PROMPT } = {},
+) {
   if (!budget || typeof budget.reserve !== "function")
     throw new TypeError("scoreCandidate: a budget is required (every paid request is metered)");
   const gallery = normalizeGallery(candidate.gallery_json);
@@ -87,7 +93,7 @@ export async function scoreCandidate(anthropic, session, candidate, budget) {
   const reservation = await budget.reserve({
     model: MODEL,
     textBytes:
-      Buffer.byteLength(SYSTEM_PROMPT) +
+      Buffer.byteLength(systemPrompt) +
       Buffer.byteLength(JSON.stringify(tool)) +
       Buffer.byteLength(promptText),
     images: dimensions,
@@ -100,7 +106,7 @@ export async function scoreCandidate(anthropic, session, candidate, budget) {
     resp = await anthropic.messages.create({
       model: MODEL,
       max_tokens: maxTokens,
-      system: SYSTEM_PROMPT,
+      system: systemPrompt,
       tools: [tool],
       tool_choice: { type: "auto" }, // forced tool_choice unsupported by this model; the prompt requires the tool call
       messages: [{ role: "user", content }],

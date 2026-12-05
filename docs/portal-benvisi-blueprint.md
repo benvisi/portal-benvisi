@@ -3225,6 +3225,11 @@ Operational record of the Lacoste product-image worker (`scripts/sync-produto-im
 - **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
 - **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
 
+#### Product images — confidence calibration experiment (prepared, not executed, 2026-12-05)
+
+- **Finding:** of 110 pending candidates stopped only by `confidence-not-high`, 88% used a discretionary secondary rule and their stored `limitacoes` mostly call the secondary a judgement call; the scoring prompt never defines confidence. `limitations` are already persisted (`limitacoes` column).
+- **Experiment:** `npm run calibrar-confianca` compares the stored evaluation, a control re-score and a revised-prompt re-score (confidence = identity + primary only; an uncertain secondary becomes none + a `secondary:` limitation) on a 20-candidate sample with 3 negative controls. Non-persisting, dedicated ledger capped at US$2, current policy unchanged. The worker still uses the original prompt. No paid run has happened and no approval policy has changed.
+
 ### Card #48 — Observador Read-Only Role
 
 **Status: COMPLETE — released to Production 2026-11-30.** PR #33 merged into `main` (merge commit `9ac89c5`); Vercel deployment READY; all seven production database verification checks and all five product-owner production smoke tests passed; Trello Card #48 Done. Architecture decision: ADR-025.
