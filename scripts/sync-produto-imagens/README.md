@@ -200,7 +200,7 @@ new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistate
   burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
   reservation each, and can exhaust the day early; this errs on the side of spending less.
 
-## Confidence calibration experiment (`npm run calibrar-confianca`) — NOT part of the worker run
+## Confidence calibration experiment (`run-calibrar-confianca.ps1`) — NOT part of the worker run
 
 **Status: prepared, not executed.** Question: how many pending candidates stopped at `confidence-not-high` only
 because the model doubted the _optional secondary_ image, not the product/colour identity or the primary? Production
@@ -224,23 +224,39 @@ What exists in the code:
 - **Non-persisting:** reads candidates with SELECT, writes one local JSON file
   (`%LOCALAPPDATA%\PortalBenvisi\calibration\confianca-*.json`). No RPC, no insert/update, no approval, no change to stored
   evaluations or policy (a test fails if the tool source contains a write call).
-- **Budget:** the paid run refuses to start unless it uses a **dedicated ledger** (`AI_BUDGET_DIR` different from the
-  Production one) with explicit limits `AI_BUDGET_MAX_USD_PER_DAY` and `AI_BUDGET_MAX_USD_PER_MONTH` of at most 2 and
-  `AI_BUDGET_MAX_ATTEMPTS_PER_DAY` of at most 40. Every call goes through `scoreCandidate`, so the existing reserve /
-  settle logic applies; the tool also stops at 40 calls or an estimated US$2. Expected cost: about US$1 for 40 calls.
-  This spend is NOT in the Production ledger (reconcile it in the Anthropic console).
+- **Budget:** every paid call goes through the **shared Production ledger** (`AI_BUDGET_DIR`, normally
+  `C:\PortalBenvisi\state\orcamento-ia`) with the same reserve/settle logic, so the spend counts toward the nightly
+  daily/monthly/attempt limits, which still apply. On top of that the experiment has its own ceiling of **US$2 and 40
+  calls**, computed from the ledger itself (reservations made with the key prefix `calibracao-confianca|`, at settled
+  cost, or in full while open or retained), so it holds across repeated runs. The ledger is never edited by hand. Expected
+  cost: about US$1 for 40 calls.
+- **Isolation:** the launcher runs from its own folder, reads the DPAPI configuration without writing it, and never
+  touches `WorkerDirectory` or the scheduled tasks. A paid run is refused from 23:20 to 08:40, while a nightly task is
+  running, and when the batch lock is held.
 - `limitations` are already persisted by the worker (`limitacoes` column); the experiment saves them per arm.
 
-Run (PowerShell, in the worker directory, outside the overnight window because it uses the Lacoste browser session):
+Install (once, on APLSERVER; creates a separate folder, nothing else changes). `Prepare-ProdutoImagensWorker` can be used
+instead of steps 2-3, since it also only creates a new folder:
 
 ```powershell
-$env:AI_BUDGET_DIR = 'C:\PortalBenvisi\state\orcamento-ia-calibracao'
-$env:AI_BUDGET_MAX_USD_PER_DAY = '2'; $env:AI_BUDGET_MAX_USD_PER_MONTH = '2'; $env:AI_BUDGET_MAX_ATTEMPTS_PER_DAY = '40'
-New-Item -ItemType Directory -Force $env:AI_BUDGET_DIR
-npm run orcamento -- --inicializar --gasto-dia=0 --gasto-mes=0 --avaliacoes-dia=0   # once
-npm run calibrar-confianca                  # plan: free, prints the sample and the stored verdicts
-npm run calibrar-confianca -- --execute     # PAID: control + revised for 20 candidates
-npm run calibrar-confianca -- --report=<saved file>   # re-print, free
+$zip  = 'C:\PortalBenvisi\incoming\produto-imagens-calibracao-<sha7>.zip'
+$dest = 'C:\PortalBenvisi\workers\produto-imagens\experimento-calibracao-<sha7>'
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash        # must equal the published SHA-256
+Expand-Archive -LiteralPath $zip -DestinationPath $dest
+$worker  = Join-Path $dest 'scripts\sync-produto-imagens'
+$nodeDir = [string](Import-Clixml "$env:LOCALAPPDATA\PortalBenvisi\secure\produto-imagens-worker.xml").NodeDirectory
+$env:PATH = "$nodeDir;$env:PATH"
+Set-Location $worker
+npm ci
+```
+
+Preview (read-only: database SELECT only, no Anthropic call, no browser, no ledger entry), then the paid run:
+
+```powershell
+Set-Location $worker
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1                # preview
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1 -Execute       # PAID, daytime only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-calibrar-confianca.ps1 -Report "$env:LOCALAPPDATA\PortalBenvisi\calibration\<saved file>.json"
 ```
 
 Reading the result: recovered (`medium` → `high` without negative controls) and negative controls that leaked; flags

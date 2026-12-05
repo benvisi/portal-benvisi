@@ -8,8 +8,9 @@
 // NON-PERSISTING: reads candidates (SELECT only) and writes ONE local JSON file. It never calls any
 // RPC, never writes to Supabase, never touches stored evaluations, approvals or publications, and
 // does not change the approval policy (decisions shown are the CURRENT policy applied to the fresh
-// results). Every paid call goes through the existing AI-spending ledger, which must be a dedicated
-// ledger capped at US$2 (see validarOrcamentoExperimento).
+// results). Every paid call goes through the SHARED Production AI-spending ledger (it also counts
+// toward the nightly daily/monthly limits) and is further capped by the experiment's own US$2 /
+// 40-call ceiling, derived from that same ledger (see orcamentoDoExperimento).
 
 import fs from "node:fs";
 import os from "node:os";
@@ -21,7 +22,9 @@ import { fileURLToPath } from "node:url";
 import { createWorkerClient } from "./supabase-client.mjs";
 import { launchSession, closeSession } from "./lacoste.mjs";
 import { scoreCandidate } from "./score.mjs";
-import { BudgetError, createBudget, exitCodeFor } from "./orcamento-ia.mjs";
+import { BudgetError, createBudget, exitCodeFor, readBudgetConfig } from "./orcamento-ia.mjs";
+import { acquireOrInheritRunLock } from "./runlock.mjs";
+import { defaultLoteLockFile } from "./lote-selecao.mjs";
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISADO, isFatalApiError } from "./scoring.mjs";
 import { custoEstimado } from "./calibragem.mjs";
 import {
@@ -33,7 +36,8 @@ import {
   marcarRevisao,
   resumirExperimento,
   validarAmostra,
-  validarOrcamentoExperimento,
+  gastoDoExperimento,
+  orcamentoDoExperimento,
 } from "./calibragem-confianca.mjs";
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
@@ -144,10 +148,30 @@ async function main() {
     return;
   }
 
-  validarOrcamentoExperimento(); // dedicated ledger, <= US$2, throws otherwise
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY não definida no .env");
-  const budget = createBudget();
-  console.log(`Ledger do experimento: ${JSON.stringify(await budget.status())}`);
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY não definida");
+  // Same lock as the batch/pipeline: never overlaps a scheduled window or another batch.
+  const lock = acquireOrInheritRunLock(defaultLoteLockFile());
+  if (!lock.acquired)
+    throw new Error(
+      `outra execução em andamento (pid ${lock.holder?.pid ?? "?"}); lock: ${lock.file}`,
+    );
+  try {
+    await executarPago({ args, linhas, itens });
+  } finally {
+    lock.release();
+  }
+}
+
+async function executarPago({ args, linhas, itens }) {
+  const compartilhado = createBudget(); // the Production ledger (AI_BUDGET_DIR / default)
+  const ledgerFile = path.join(readBudgetConfig().dir, "ledger.jsonl");
+  const budget = orcamentoDoExperimento(compartilhado, { ledgerFile });
+  // status() first: it fails with a clear message when the ledger is not initialized.
+  console.log(`Ledger compartilhado: ${JSON.stringify(await compartilhado.status())}`);
+  const previo = gastoDoExperimento(fs.readFileSync(ledgerFile, "utf8"));
+  console.log(
+    `Experimento já gastou US$${(previo.micro / 1e6).toFixed(3)} em ${previo.chamadas} chamada(s) (teto US$${TETO_USD} / ${MAX_CHAMADAS})`,
+  );
   const dir =
     args.out ||
     process.env.CALIBRACAO_DIR ||

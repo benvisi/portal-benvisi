@@ -3228,7 +3228,7 @@ Operational record of the Lacoste product-image worker (`scripts/sync-produto-im
 #### Product images — confidence calibration experiment (prepared, not executed, 2026-12-05)
 
 - **Finding:** of 110 pending candidates stopped only by `confidence-not-high`, 88% used a discretionary secondary rule and their stored `limitacoes` mostly call the secondary a judgement call; the scoring prompt never defines confidence. `limitations` are already persisted (`limitacoes` column).
-- **Experiment:** `npm run calibrar-confianca` compares the stored evaluation, a control re-score and a revised-prompt re-score (confidence = identity + primary only; an uncertain secondary becomes none + a `secondary:` limitation) on a 20-candidate sample with 3 negative controls. Non-persisting, dedicated ledger capped at US$2, current policy unchanged. The worker still uses the original prompt. No paid run has happened and no approval policy has changed.
+- **Experiment:** `run-calibrar-confianca.ps1` (DPAPI configuration, own folder, scheduled worker untouched) compares the stored evaluation, a control re-score and a revised-prompt re-score (confidence = identity + primary only; an uncertain secondary becomes none + a `secondary:` limitation) on a 20-candidate sample with 3 negative controls. Non-persisting; its spend goes through the shared Production AI ledger with its own US$2 / 40-call ceiling derived from that ledger; current policy unchanged. The worker still uses the original prompt. No paid run has happened and no approval policy has changed.
 
 ### Card #48 — Observador Read-Only Role
 

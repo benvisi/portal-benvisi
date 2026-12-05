@@ -5,38 +5,69 @@
 // candidate, the stored (original) evaluation, a control re-score with the original prompt and a
 // re-score with the revised prompt. Nothing here approves, persists or changes any policy.
 
-import path from "node:path";
+import fs from "node:fs";
 
-import { DEFAULT_LEDGER_DIR_WINDOWS, readBudgetConfig, MICRO } from "./orcamento-ia.mjs";
+import { BudgetExhaustedError, MICRO, reservationFor } from "./orcamento-ia.mjs";
 import { avaliarPolitica, classifyCategory } from "./politica-imagens.mjs";
 
 export const MAX_AMOSTRA = 20;
 export const TETO_USD = 2; // hard ceiling for the WHOLE experiment (both arms)
 export const MAX_CHAMADAS = 2 * MAX_AMOSTRA; // control + revised for every candidate
 
+export const CHAVE_EXPERIMENTO = "calibracao-confianca|";
+
 /**
- * The experiment must run on its own, small ledger so the hard cap is enforced by the existing budget
- * safeguards and cannot consume (or be confused with) the nightly production budget.
- * @throws {Error} when the environment does not describe such a ledger
+ * Spend of the experiment, derived from the shared ledger itself (read-only): every reservation made
+ * with the experiment's key prefix counts at its settled cost, or at its full reservation while it is
+ * open or retained (the ledger never releases money). Persistent across runs; edits nothing.
+ * @returns {{micro: number, chamadas: number}}
  */
-export function validarOrcamentoExperimento(env = process.env, platform = process.platform) {
-  const dir = typeof env.AI_BUDGET_DIR === "string" ? env.AI_BUDGET_DIR.trim() : "";
-  if (!dir) throw new Error("defina AI_BUDGET_DIR para um ledger exclusivo do experimento");
-  const norm = (p) => path.resolve(p).toLowerCase();
-  if (norm(dir) === norm(DEFAULT_LEDGER_DIR_WINDOWS))
-    throw new Error("AI_BUDGET_DIR aponta para o ledger de Production; use uma pasta exclusiva");
-  for (const name of [
-    "AI_BUDGET_MAX_USD_PER_DAY",
-    "AI_BUDGET_MAX_USD_PER_MONTH",
-    "AI_BUDGET_MAX_ATTEMPTS_PER_DAY",
-  ])
-    if (!String(env[name] ?? "").trim()) throw new Error(`defina ${name} explicitamente`);
-  const cfg = readBudgetConfig(env, platform);
-  if (cfg.maxDayMicro > TETO_USD * MICRO || cfg.maxMonthMicro > TETO_USD * MICRO)
-    throw new Error(`os limites de gasto do experimento não podem passar de US$${TETO_USD}`);
-  if (cfg.maxAttemptsPerDay > MAX_CHAMADAS)
-    throw new Error(`AI_BUDGET_MAX_ATTEMPTS_PER_DAY não pode passar de ${MAX_CHAMADAS}`);
-  return cfg;
+export function gastoDoExperimento(ledgerText) {
+  const reservas = new Map();
+  for (const line of String(ledgerText).split("\n")) {
+    if (!line) continue;
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue; // an incomplete tail line: the ledger repairs it, the experiment ignores it
+    }
+    if (ev?.t === "reserve" && typeof ev.key === "string" && ev.key.startsWith(CHAVE_EXPERIMENTO))
+      reservas.set(ev.id, ev.micro);
+    else if (ev?.t === "settle" && reservas.has(ev.id) && Number.isSafeInteger(ev.micro))
+      reservas.set(ev.id, ev.micro);
+  }
+  return { micro: [...reservas.values()].reduce((n, m) => n + m, 0), chamadas: reservas.size };
+}
+
+/**
+ * Wraps the SHARED budget (the same ledger as the nightly worker) with the experiment's own ceiling.
+ * Every call still goes through the shared reserve/settle, so it also counts toward the Production
+ * daily/monthly/attempt limits; this wrapper only adds a stricter limit and never relaxes one.
+ */
+export function orcamentoDoExperimento(
+  budget,
+  { ledgerFile, tetoMicro = TETO_USD * MICRO, maxChamadas = MAX_CHAMADAS, lerLedger } = {},
+) {
+  const ler = lerLedger ?? (() => fs.readFileSync(ledgerFile, "utf8"));
+  return {
+    ...budget,
+    reserve: async (req) => {
+      const gasto = gastoDoExperimento(ler());
+      if (gasto.chamadas >= maxChamadas)
+        throw new BudgetExhaustedError(
+          "chamadas_experimento",
+          `limite de ${maxChamadas} chamadas do experimento atingido`,
+        );
+      const pior = reservationFor(req).micro;
+      if (gasto.micro + pior > tetoMicro)
+        throw new BudgetExhaustedError(
+          "usd_experimento",
+          `limite de US$${tetoMicro / MICRO} do experimento (usado ${(gasto.micro / MICRO).toFixed(3)}; esta chamada reservaria ${(pior / MICRO).toFixed(3)})`,
+        );
+      return budget.reserve({ ...req, key: `${CHAVE_EXPERIMENTO}${req.key ?? ""}` });
+    },
+  };
 }
 
 /** Validates the sample file: [{ key, controleNegativo?, motivo? }], at most MAX_AMOSTRA, no duplicates. */

@@ -5,15 +5,19 @@ import path from "node:path";
 
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISADO } from "../src/scoring.mjs";
 import { parseArgs } from "../src/calibrar-confianca.mjs";
-import { DEFAULT_LEDGER_DIR_WINDOWS } from "../src/orcamento-ia.mjs";
+import { BudgetExhaustedError, reservationFor } from "../src/orcamento-ia.mjs";
+import { initializedBudget } from "./helpers/budget.mjs";
 import {
   MAX_AMOSTRA,
+  MAX_CHAMADAS,
+  TETO_USD,
+  gastoDoExperimento,
+  orcamentoDoExperimento,
   avaliacaoArmazenada,
   avaliacaoDoResultado,
   marcarRevisao,
   resumirExperimento,
   validarAmostra,
-  validarOrcamentoExperimento,
 } from "../src/calibragem-confianca.mjs";
 
 const NL = String.fromCharCode(10);
@@ -58,24 +62,97 @@ test("the experiment tool cannot write to the database", () => {
   assert.match(src, /\.select\(/);
 });
 
-test("the experiment requires a dedicated ledger capped at US$2", () => {
-  const ok = {
-    AI_BUDGET_DIR: "C:\\PortalBenvisi\\state\\orcamento-ia-calibracao",
-    AI_BUDGET_MAX_USD_PER_DAY: "2",
-    AI_BUDGET_MAX_USD_PER_MONTH: "2",
-    AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "40",
-  };
-  const cfg = validarOrcamentoExperimento(ok, "win32");
-  assert.equal(cfg.maxDayMicro, 2_000_000);
-  const falha = (over, re) =>
-    assert.throws(() => validarOrcamentoExperimento({ ...ok, ...over }, "win32"), re);
-  falha({ AI_BUDGET_DIR: undefined }, /AI_BUDGET_DIR/);
-  falha({ AI_BUDGET_DIR: DEFAULT_LEDGER_DIR_WINDOWS }, /Production/);
-  falha({ AI_BUDGET_DIR: DEFAULT_LEDGER_DIR_WINDOWS.toLowerCase() }, /Production/);
-  falha({ AI_BUDGET_MAX_USD_PER_DAY: "3" }, /US\$2/);
-  falha({ AI_BUDGET_MAX_USD_PER_MONTH: "20" }, /US\$2/);
-  falha({ AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "41" }, /40/);
-  falha({ AI_BUDGET_MAX_USD_PER_DAY: undefined }, /AI_BUDGET_MAX_USD_PER_DAY/);
+const REQ = {
+  model: "claude-sonnet-5-5",
+  textBytes: 4500,
+  images: [{ width: 768, height: 768 }],
+  maxTokens: 4250,
+};
+const PIOR = reservationFor(REQ).micro;
+const USO = { input_tokens: 3500, output_tokens: 1000 }; // 17,000 micro-USD
+
+test("experiment spend is read from the shared ledger by key prefix, at settled cost", async () => {
+  const { budget, ledgerFile } = await initializedBudget();
+  const exp = orcamentoDoExperimento(budget, { ledgerFile });
+  const r1 = await exp.reserve({ ...REQ, key: "A:1" });
+  const r2 = await exp.reserve({ ...REQ, key: "B:1" });
+  await budget.reserve({ ...REQ, key: "nightly-A:1" }); // production call: not the experiment's
+  let g = gastoDoExperimento(fs.readFileSync(ledgerFile, "utf8"));
+  assert.equal(g.chamadas, 2);
+  assert.equal(g.micro, 2 * PIOR); // open reservations count in full
+  await budget.settle(r1, USO);
+  await budget.fail(r2, new Error("boom")); // failure: the full reservation is retained
+  g = gastoDoExperimento(fs.readFileSync(ledgerFile, "utf8"));
+  assert.equal(g.micro, 17_000 + PIOR);
+});
+
+test("experiment calls go through the shared ledger: they count toward the Production limits", async () => {
+  const { budget, ledgerFile } = await initializedBudget();
+  const exp = orcamentoDoExperimento(budget, { ledgerFile });
+  const antes = await budget.status();
+  await exp.reserve({ ...REQ, key: "A:1" });
+  const depois = await budget.status();
+  assert.equal(depois.avaliacoesDia, antes.avaliacoesDia + 1);
+  assert.ok(depois.usadoDiaUsd > antes.usadoDiaUsd);
+  assert.match(fs.readFileSync(ledgerFile, "utf8"), /"key":"calibracao-confianca\|A:1"/);
+});
+
+test("the shared Production limits still apply on top of the experiment's own", async () => {
+  const { budget, ledgerFile } = await initializedBudget({
+    env: { AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "1" },
+  });
+  const exp = orcamentoDoExperimento(budget, { ledgerFile });
+  await exp.reserve({ ...REQ, key: "A:1" });
+  await assert.rejects(
+    exp.reserve({ ...REQ, key: "B:1" }),
+    (e) => e instanceof BudgetExhaustedError && e.causa === "avaliacoes_dia",
+  );
+});
+
+test("the experiment's own USD ceiling refuses a call that could exceed it, across runs", async () => {
+  const { budget, ledgerFile } = await initializedBudget();
+  const teto = Math.floor(PIOR * 2.5);
+  const run1 = orcamentoDoExperimento(budget, { ledgerFile, tetoMicro: teto });
+  await run1.reserve({ ...REQ, key: "A:1" });
+  await run1.reserve({ ...REQ, key: "B:1" });
+  // A later run (new wrapper, same ledger) sees the spend and stops.
+  const run2 = orcamentoDoExperimento(budget, { ledgerFile, tetoMicro: teto });
+  await assert.rejects(
+    run2.reserve({ ...REQ, key: "C:1" }),
+    (e) => e instanceof BudgetExhaustedError && e.causa === "usd_experimento",
+  );
+  // Nothing was reserved for the refused call.
+  assert.equal(gastoDoExperimento(fs.readFileSync(ledgerFile, "utf8")).chamadas, 2);
+});
+
+test("the experiment's own call ceiling refuses the next call", async () => {
+  const { budget, ledgerFile } = await initializedBudget();
+  const exp = orcamentoDoExperimento(budget, { ledgerFile, maxChamadas: 2 });
+  for (const k of ["A:1", "B:1"]) await exp.reserve({ ...REQ, key: k });
+  await assert.rejects(
+    exp.reserve({ ...REQ, key: "C:1" }),
+    (e) => e instanceof BudgetExhaustedError && e.causa === "chamadas_experimento",
+  );
+  assert.equal(MAX_CHAMADAS, 40);
+  assert.equal(TETO_USD, 2);
+});
+
+test("default ceilings admit the planned 40 calls at their expected cost", async () => {
+  const { budget, ledgerFile } = await initializedBudget({
+    env: { AI_BUDGET_MAX_USD_PER_DAY: "50", AI_BUDGET_MAX_ATTEMPTS_PER_DAY: "500" },
+  });
+  const exp = orcamentoDoExperimento(budget, { ledgerFile });
+  for (let i = 0; i < 40; i += 1) {
+    const r = await exp.reserve({ ...REQ, key: `K${i}:1` });
+    await budget.settle(r, USO);
+  }
+  assert.equal(gastoDoExperimento(fs.readFileSync(ledgerFile, "utf8")).micro, 40 * 17_000);
+  await assert.rejects(exp.reserve({ ...REQ, key: "extra:1" }), /40 chamadas/);
+});
+
+test("the experiment never edits the ledger itself", () => {
+  const src = ler("src/calibragem-confianca.mjs");
+  assert.doesNotMatch(src, /writeFile|appendFile|appendDurably|rmSync|unlink|rename/);
 });
 
 test("sample file: 20 unique candidates, with the negative controls marked", () => {
