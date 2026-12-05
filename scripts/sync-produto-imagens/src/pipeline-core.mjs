@@ -1,7 +1,10 @@
 // Product-image pipeline orchestration (pure: every effect is an injected dependency).
 //
 // Order: compatibility check -> locks -> acquisition + scoring (lote.mjs) ->
-// automatic approval (database RPC) -> publication (publish.mjs) -> summary.
+// automatic approval sweep (database RPC) -> publication (publish.mjs) -> summary.
+// The three stages are independent: approval and publication work on what is already in the
+// database, so an acquisition failure (site, credits, unexpected error) is still reported as the
+// run's outcome but never strands approval or publication work.
 // Business rules stay where they already live: selection/acquisition/scoring in
 // lote.mjs and score.mjs, approval eligibility in aprovar_candidato_imagem_automatico,
 // publication in publish.mjs. This module only sequences them, enforces the
@@ -21,12 +24,19 @@ export const RESULTADO = Object.freeze({
   PREVIA: "previa", // read-only preview
 });
 
-// lote.mjs stop codes that mean "the environment is broken", not "work ran out".
+// lote.mjs stop codes that mean "the environment is broken", not "work ran out". They fail the
+// run (monitoring, exception e-mail) but approval and publication still run first.
 export const LOTE_SISTEMICO = Object.freeze([
   "falha_sistemica_aquisicao",
   "site_bloqueado",
   "creditos_anthropic",
   "erro",
+]);
+// Subset that is about reaching the storefront: the orchestrator may keep draining the
+// approval/publication backlog (no acquisition) after one of these.
+export const LOTE_AQUISICAO_SISTEMICA = Object.freeze([
+  "falha_sistemica_aquisicao",
+  "site_bloqueado",
 ]);
 // Reaching the AI spending limit is normal operation, like the paid-call cap: scoring stops,
 // but approval of this run's candidates and publication of approved images still run.
@@ -52,12 +62,18 @@ export const ALERTAS_ROTINA = Object.freeze([
 
 // Refusals from the approval RPC that end the approval step for this run.
 const APROVACAO_PARAR = ["LIMITE_DIARIO_ATINGIDO", "APROVACAO_AUTOMATICA_DESATIVADA"];
+// Every other refusal is about that candidate only (policy version, category, ineligible image,
+// existing publication...): it is remembered so the sweep does not retry it on every run.
+export const APROVACAO_RECUSA_DEFINITIVA_HORAS = 6;
+
+const keyDe = (c) => `${c.produto}:${c.cor_codigo}`;
 
 export const LIMITES_PADRAO = Object.freeze({
   maxCandidatos: 10,
   maxChamadas: 20,
   maxMinutos: 120,
   maxPublicacoes: 5,
+  maxAprovacoes: 100,
 });
 
 export function parsePipelineArgs(argv) {
@@ -74,12 +90,16 @@ export function parsePipelineArgs(argv) {
     "max-chamadas",
     "max-minutos",
     "max-publicacoes",
+    "max-aprovacoes",
+    "sem-aquisicao",
     "resumo-json",
   ];
   for (const k of Object.keys(flags))
     if (!conhecidos.includes(k)) throw new Error(`opção desconhecida: --${k}`);
   if (flags.persist !== undefined && flags.persist !== true)
     throw new Error("--persist não aceita valor");
+  if (flags["sem-aquisicao"] !== undefined && flags["sem-aquisicao"] !== true)
+    throw new Error("--sem-aquisicao não aceita valor");
   const inteiro = (name, min, max, padrao) => {
     if (flags[name] === undefined) return padrao;
     const n = Number(flags[name]);
@@ -95,22 +115,32 @@ export function parsePipelineArgs(argv) {
     maxChamadas: inteiro("max-chamadas", 0, 500, LIMITES_PADRAO.maxChamadas),
     maxMinutos: inteiro("max-minutos", 5, 600, LIMITES_PADRAO.maxMinutos),
     maxPublicacoes: inteiro("max-publicacoes", 0, 20, LIMITES_PADRAO.maxPublicacoes),
+    // Approval sweep bound per run (candidates offered to the approval RPC).
+    maxAprovacoes: inteiro("max-aprovacoes", 0, 500, LIMITES_PADRAO.maxAprovacoes),
+    // Drain mode: no acquisition and no paid scoring; only approval and publication.
+    semAquisicao: flags["sem-aquisicao"] === true,
     // Optional machine-readable copy of the final summary (used by noturno.mjs).
     resumoJson: typeof flags["resumo-json"] === "string" ? flags["resumo-json"] : null,
   };
 }
 
-/** Only candidates scored by THIS run, with a stored auto_approve verdict, are offered. */
-export function elegiveisParaAprovacao(rows, inicioIso) {
-  const inicio = Date.parse(inicioIso);
+/**
+ * Candidates worth offering to the approval RPC: pending, with a STORED automatic verdict
+ * (scored by this or any earlier run), high confidence, no policy objections, and no human-review
+ * requirement. This is only a cheap pre-filter that keeps hopeless candidates out of the sweep
+ * (they would be refused one by one); aprovar_candidato_imagem_automatico stays the authoritative
+ * gate and re-checks everything, including the kill switch, policy version, category and daily cap.
+ */
+export function elegiveisParaAprovacao(rows) {
   return rows.filter((r) => {
     const n = r.scoring_notes;
-    const scoredAt = Date.parse(n?.scored_at ?? "");
     return (
       r.status === "pendente" &&
+      r.exige_aprovacao_humana !== true &&
       n?.policy?.decision === "auto_approve" &&
-      Number.isFinite(scoredAt) &&
-      scoredAt >= inicio
+      n?.confidence === "high" &&
+      Array.isArray(n?.policy?.reasons) &&
+      n.policy.reasons.length === 0
     );
   });
 }
@@ -129,6 +159,7 @@ function etapasVazias() {
       estado: "nao_executada",
       oferecidos: 0,
       aprovadas: 0,
+      recuperadas: 0, // approved from earlier executions (not scored by this run)
       recusas: {},
       revisaoHumana: 0,
       publicacoes: [],
@@ -155,7 +186,10 @@ function etapasVazias() {
  *   verificarOrcamento?(): {estado: "ok"|"esgotado"|"falha", causa?, motivo?, status?} (read-only),
  *   previaLote(opts): lote summary, previaPublicacao(): {fila},
  *   executarLote({limit, maxChamadas, maxMinutos}): lote summary,
- *   lerCandidatos(keys): rows, aprovar(id): {ok, publicacaoId?, codigo?},
+ *   listarAprovaveis({limite}): pending candidate rows with a stored verdict (any execution),
+ *   registrarRecusa?(candidato, codigo): remembers a refusal about that candidate only,
+ *   prazoAdmissao?: epoch ms after which no new work starts (window deadline),
+ *   aprovar(id): {ok, publicacaoId?, codigo?},
  *   executarPublicacao({limit, maxMinutos}): publish summary,
  *   listarPublicacoesEsgotadas(): [{publicacaoId, produto, corCodigo, tentativas,
  *     ultimoErro, falhaPermanenteEm}] }
@@ -179,6 +213,8 @@ export async function executarPipeline(opts, deps) {
       maxChamadas: opts.maxChamadas,
       maxMinutos: opts.maxMinutos,
       maxPublicacoes: opts.maxPublicacoes,
+      maxAprovacoes: opts.maxAprovacoes,
+      semAquisicao: opts.semAquisicao === true,
     },
     compatibilidade: null,
     aprovacaoConfig: null,
@@ -250,10 +286,11 @@ export async function executarPipeline(opts, deps) {
     // 3. Acquisition + scoring. Nothing is acquired when the AI budget is already spent or
     // unusable: it could not be scored, and publication does not need it.
     const orcamentoBloqueado = orcamentoAntes && orcamentoAntes.estado !== "ok";
-    const lote = orcamentoBloqueado
+    const lote = opts.semAquisicao
       ? {
-          codigo: orcamentoAntes.estado === "esgotado" ? ORCAMENTO_ESGOTADO : ORCAMENTO_FALHA,
-          motivo: orcamentoAntes.motivo,
+          // Drain mode: approval and publication only (used after an acquisition failure).
+          codigo: "aquisicao_desativada",
+          motivo: "somente aprovação e publicação",
           selecionadas: 0,
           adquiridos: 0,
           naoEncontrados: 0,
@@ -262,20 +299,32 @@ export async function executarPipeline(opts, deps) {
           chamadas: 0,
           pontuados: [],
         }
-      : await deps.executarLote({
-          limit: opts.maxCandidatos,
-          maxChamadas: opts.maxChamadas,
-          maxMinutos: Math.max(1, minutosRestantes()),
-        });
+      : orcamentoBloqueado
+        ? {
+            codigo: orcamentoAntes.estado === "esgotado" ? ORCAMENTO_ESGOTADO : ORCAMENTO_FALHA,
+            motivo: orcamentoAntes.motivo,
+            selecionadas: 0,
+            adquiridos: 0,
+            naoEncontrados: 0,
+            prontos: 0,
+            semPontuacao: 0,
+            chamadas: 0,
+            pontuados: [],
+          }
+        : await deps.executarLote({
+            limit: opts.maxCandidatos,
+            maxChamadas: opts.maxChamadas,
+            maxMinutos: Math.max(1, minutosRestantes()),
+          });
     resumo.etapas.aquisicao = {
-      estado: "executada",
+      estado: opts.semAquisicao ? "desativada" : "executada",
       codigo: lote.codigo,
       selecionadas: lote.selecionadas ?? 0,
       adquiridos: lote.adquiridos ?? 0,
       naoEncontrados: lote.naoEncontrados ?? 0,
     };
     resumo.etapas.pontuacao = {
-      estado: "executada",
+      estado: opts.semAquisicao ? "desativada" : "executada",
       chamadas: lote.chamadas ?? 0,
       pontuados: lote.prontos ?? 0,
       semPontuacao: lote.semPontuacao ?? 0,
@@ -284,13 +333,15 @@ export async function executarPipeline(opts, deps) {
       alerta("execucao_sobreposta", "lote.mjs recusou o lock herdado");
       return finalizar(RESULTADO.BLOQUEADO, "execucao_sobreposta");
     }
+    // Acquisition/scoring failed for a systemic reason: the run still ends as a failure (alert,
+    // monitoring, exit code), but only after approval and publication, which do not depend on it.
+    let falhaAquisicao = null;
     if (LOTE_SISTEMICO.includes(lote.codigo)) {
-      // Stop cleanly: already-scored candidates stay pending for human review.
       alerta(lote.codigo, lote.motivo ?? lote.codigo);
-      return finalizar(
-        lote.codigo === "erro" ? RESULTADO.ERRO : RESULTADO.FALHA_SISTEMICA,
-        lote.codigo,
-      );
+      falhaAquisicao = {
+        resultado: lote.codigo === "erro" ? RESULTADO.ERRO : RESULTADO.FALHA_SISTEMICA,
+        codigo: lote.codigo,
+      };
     }
     if (lote.codigo === "interrompido") {
       alerta("interrompido", "execução interrompida; nada mais foi iniciado");
@@ -304,36 +355,46 @@ export async function executarPipeline(opts, deps) {
       alerta(ORCAMENTO_FALHA, lote.motivo ?? ORCAMENTO_FALHA);
     }
 
-    // 4. Automatic approval: only this run's candidates; disabled is normal.
+    // 4. Automatic approval sweep: every pending candidate with a stored automatic verdict, scored by
+    // this run or by an earlier one (an interrupted execution, a failed acquisition stage...).
+    // Disabled is normal. The RPC is idempotent and is the authoritative eligibility gate.
     const aprov = resumo.etapas.aprovacao;
     const config = await deps.statusAprovacao();
     resumo.aprovacaoConfig = config;
+    const pontuadosAgora = new Set(lote.pontuados ?? []);
+    let aprovadasDestaExecucao = 0;
     if (!config.habilitada) {
       aprov.estado = "desativada";
-      aprov.revisaoHumana = (lote.pontuados ?? []).length;
+      aprov.revisaoHumana = pontuadosAgora.size;
     } else {
       aprov.estado = "executada";
-      const rows = await deps.lerCandidatos(lote.pontuados ?? []);
-      const oferecidos = elegiveisParaAprovacao(rows, resumo.inicio);
+      const prazoAprovacao = Math.min(prazo, deps.prazoAdmissao ?? Infinity);
+      const rows =
+        opts.maxAprovacoes > 0
+          ? elegiveisParaAprovacao(await deps.listarAprovaveis({ limite: opts.maxAprovacoes }))
+          : [];
+      // One offer per candidate, even if a page boundary returned it twice.
+      const oferecidos = [...new Map(rows.map((r) => [r.id, r])).values()].slice(
+        0,
+        opts.maxAprovacoes,
+      );
       aprov.oferecidos = oferecidos.length;
-      aprov.revisaoHumana = rows.length - oferecidos.length;
-      for (const [i, c] of oferecidos.entries()) {
-        if (deps.now() >= prazo) {
-          codigoParada = "tempo_limite";
+      for (const c of oferecidos) {
+        if (deps.now() >= prazoAprovacao) {
+          codigoParada = codigoParada ?? "tempo_limite";
           alerta("tempo_limite", "tempo esgotado durante a aprovação automática");
-          aprov.revisaoHumana += oferecidos.length - i;
           break;
         }
         const r = await deps.aprovar(c.id);
         if (r.ok) {
           aprov.aprovadas += 1;
           aprov.publicacoes.push(r.publicacaoId);
+          if (pontuadosAgora.has(keyDe(c))) aprovadasDestaExecucao += 1;
+          else aprov.recuperadas += 1;
           continue;
         }
         aprov.recusas[r.codigo] = (aprov.recusas[r.codigo] ?? 0) + 1;
-        aprov.revisaoHumana += 1;
         if (APROVACAO_PARAR.includes(r.codigo)) {
-          aprov.revisaoHumana += oferecidos.length - i - 1;
           if (r.codigo === "LIMITE_DIARIO_ATINGIDO") {
             codigoParada = codigoParada ?? "limite_diario";
             alerta("limite_diario", "limite diário de aprovações automáticas atingido");
@@ -345,7 +406,9 @@ export async function executarPipeline(opts, deps) {
           }
           break;
         }
+        await deps.registrarRecusa?.(c, r.codigo);
       }
+      aprov.revisaoHumana = pontuadosAgora.size - aprovadasDestaExecucao;
     }
 
     // 5. Publication (existing worker; also drains human approvals).
@@ -398,11 +461,15 @@ export async function executarPipeline(opts, deps) {
         `${pubEtapa.esgotadas.length} publicação(ões) com tentativas esgotadas aguardando intervenção`,
       );
 
+    // The acquisition stage failed systemically earlier: report it now that the independent
+    // stages have had their turn.
+    if (falhaAquisicao) return finalizar(falhaAquisicao.resultado, falhaAquisicao.codigo);
+
     // Paid scoring was stopped by a ledger/configuration problem: a person must look at it.
     if (falhaOrcamento) return finalizar(RESULTADO.FALHA_SISTEMICA, ORCAMENTO_FALHA);
 
     const nadaAFazer =
-      lote.codigo === "sem_elegiveis" &&
+      (lote.codigo === "sem_elegiveis" || lote.codigo === "aquisicao_desativada") &&
       (lote.prontos ?? 0) === 0 &&
       (lote.adquiridos ?? 0) === 0 &&
       aprov.aprovadas === 0 &&

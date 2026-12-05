@@ -6,6 +6,8 @@
 //            --max-chamadas=N   (0-500, default 20)   candidates sent to scoring (paid-call cap)
 //            --max-minutos=N    (5-600, default 120)  whole-run time limit
 //            --max-publicacoes=N (0-20, default 5)    publications processed; 0 skips the step
+//            --max-aprovacoes=N (0-500, default 100)  approval sweep bound (stored verdicts, any run)
+//            --sem-aquisicao    drain mode: no acquisition or scoring, only approval + publication
 //
 // Reuses lote.mjs (selection, acquisition, scoring), the database RPC
 // aprovar_candidato_imagem_automatico (approval rules, daily cap, kill switch)
@@ -21,8 +23,14 @@ import { fileURLToPath } from "node:url";
 
 import { createWorkerClient } from "./supabase-client.mjs";
 import { LOCKS_HERDADOS_ENV, acquireRunLock, descreverLocksHerdados } from "./runlock.mjs";
-import { defaultLoteLockFile, keyOf } from "./lote-selecao.mjs";
-import { readRuntimeConfig } from "./runtime.mjs";
+import { defaultLoteLockFile } from "./lote-selecao.mjs";
+import { readAdmissionDeadline, readRuntimeConfig } from "./runtime.mjs";
+import {
+  arquivoRecusasPadrao,
+  carregarRecusas,
+  registrarRecusa,
+  varrerAprovaveis,
+} from "./aprovacao-varredura.mjs";
 import { createBudget, inspectScoringBudget } from "./orcamento-ia.mjs";
 import { runWorker } from "./lote.mjs";
 import {
@@ -79,10 +87,13 @@ function criarDeps(supabase) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-"));
   const lockFiles = [defaultLoteLockFile(), readRuntimeConfig().lockFile];
   let envFilhos = process.env;
+  const arquivoRecusas = arquivoRecusasPadrao();
 
   return {
     now: () => Date.now(),
     uuid: () => crypto.randomUUID(),
+    // Window deadline from the unattended orchestrator (Infinity when run by hand).
+    prazoAdmissao: readAdmissionDeadline(),
     verificarCompatibilidade: () => verificarCompatibilidade(supabase),
     // Read-only: where the AI spending budget stands (ledger, limits).
     verificarOrcamento: () => inspectScoringBudget(createBudget()),
@@ -148,22 +159,29 @@ function criarDeps(supabase) {
       );
     },
 
-    lerCandidatos: async (keys) => {
-      const rows = [];
-      for (const key of keys) {
-        const [produto, cor] = key.split(":");
-        const { data, error } = await supabase
-          .from("produto_imagem_candidatos")
-          .select("id,produto,cor_codigo,status,scoring_notes")
-          .eq("produto", produto)
-          .eq("cor_codigo", cor)
-          .eq("status", "pendente")
-          .maybeSingle();
-        if (error) throw new Error(`select candidato ${key}: ${error.message}`);
-        if (data && keyOf(data.produto, data.cor_codigo) === key) rows.push(data);
-      }
-      return rows;
-    },
+    // Sweep: pending candidates with a stored automatic verdict, whenever they were scored.
+    // Read-only; the approval RPC still decides each one.
+    listarAprovaveis: ({ limite }) =>
+      varrerAprovaveis({
+        limite,
+        recusas: carregarRecusas(arquivoRecusas),
+        lerPagina: async (offset, tamanho) => {
+          const { data, error } = await supabase
+            .from("produto_imagem_candidatos")
+            .select("id,produto,cor_codigo,status,exige_aprovacao_humana,scoring_notes")
+            .eq("status", "pendente")
+            .eq("exige_aprovacao_humana", false)
+            .eq("scoring_notes->policy->>decision", "auto_approve")
+            .eq("scoring_notes->>confidence", "high")
+            .order("criado_em", { ascending: true })
+            .order("id", { ascending: true })
+            .range(offset, offset + tamanho - 1);
+          if (error) throw new Error(`select candidatos aprováveis: ${error.message}`);
+          return data ?? [];
+        },
+      }),
+
+    registrarRecusa: (candidato) => registrarRecusa(arquivoRecusas, candidato.id),
 
     // Business refusals (P0001 codes) are results; anything else is systemic.
     aprovar: async (id) => {
@@ -214,7 +232,8 @@ async function executar(argv) {
   const opts = parsePipelineArgs(argv);
   stamp(
     `modo=${opts.persist ? "PERSIST" : "prévia (somente leitura)"} max-candidatos=${opts.maxCandidatos} ` +
-      `max-chamadas=${opts.maxChamadas} max-minutos=${opts.maxMinutos} max-publicacoes=${opts.maxPublicacoes}`,
+      `max-chamadas=${opts.maxChamadas} max-minutos=${opts.maxMinutos} max-publicacoes=${opts.maxPublicacoes} ` +
+      `max-aprovacoes=${opts.maxAprovacoes}${opts.semAquisicao ? " SEM-AQUISIÇÃO" : ""}`,
   );
   return executarPipeline(opts, criarDeps(createWorkerClient()));
 }

@@ -155,6 +155,31 @@ function contadoresDoLote(resumo) {
 }
 
 const SISTEMICOS = ["falha_configuracao", "falha_sistemica", "erro"];
+// Pipeline stop codes about reaching the storefront: the window may keep draining approvals and
+// publications (no acquisition) before it ends as a failure.
+const AQUISICAO_SISTEMICA = ["falha_sistemica_aquisicao", "site_bloqueado"];
+
+/**
+ * Approved images may still be waiting for publication: another batch has work to do.
+ * `fila` is capped by the batch limit, so a full queue (or a batch cut short before processing the
+ * whole queue) means more may remain; a smaller queue was fully listed and processed already.
+ * Individual failures do not abandon the rest of the queue as long as the batch published something
+ * (each publication keeps its own bounded retry counter); a batch that only failed stops the drain.
+ */
+const haFilaDePublicacao = (c, publicacoesPorLote) =>
+  c.publicacoesProcessadas > 0 &&
+  (c.publicadas > 0 || c.falhasPublicacao === 0) &&
+  (c.filaPublicacao >= publicacoesPorLote || c.publicacoesProcessadas < c.filaPublicacao);
+
+/**
+ * After a batch that failed ONLY because the storefront could not be reached, the approval and
+ * publication backlog is still processable without touching the site. Pure.
+ */
+export function deveDrenar({ resumo, publicacoesPorLote }) {
+  if (resumo?.resultado !== "falha_sistemica") return false;
+  if (!AQUISICAO_SISTEMICA.includes(resumo.codigoParada)) return false;
+  return haFilaDePublicacao(contadoresDoLote(resumo), publicacoesPorLote);
+}
 
 /**
  * What to do after a batch. Pure.
@@ -392,6 +417,7 @@ export async function executarJanela(cfgEntrada, deps) {
   }
 
   let estimativa = cfg.segPorCandidato;
+  let drenagem = null; // {motivo}: acquisition failed; only approval + publication continue
   let bloqueios = 0;
   let semProgresso = 0;
   try {
@@ -418,6 +444,7 @@ export async function executarJanela(cfgEntrada, deps) {
         maxChamadas: n,
         maxMinutos,
         maxPublicacoes: cfg.publicacoesPorLote,
+        ...(drenagem ? { semAquisicao: true } : {}),
       };
       deps.log(`lote ${resumo.lotes.length + 1}: ${JSON.stringify(args)}`);
       const r = await deps.executarPipeline({ args, deadlineMs: A, watchdogMs: H });
@@ -459,6 +486,28 @@ export async function executarJanela(cfgEntrada, deps) {
       resumo.estimativaSegPorCandidato = estimativa;
       gravar();
 
+      if (!drenagem && deveDrenar({ resumo: s, publicacoesPorLote: cfg.publicacoesPorLote })) {
+        // The storefront is unreachable but approved images are waiting: keep publishing them, then
+        // end the window as the failure it is (monitoring still alerts).
+        drenagem = { motivo: decisao.fim.motivo };
+        resumo.drenagem = { motivo: drenagem.motivo, lotes: 0 };
+        deps.log(
+          `aquisição falhou (${drenagem.motivo}); drenando aprovação e publicação sem adquirir`,
+        );
+        bloqueios = 0;
+        await deps.sleep(cfg.pausaMs);
+        continue;
+      }
+      if (drenagem) {
+        resumo.drenagem.lotes += 1;
+        // A new failure ends the window with its own reason; otherwise keep draining while it progresses.
+        if (decisao.fim?.resultado === "falha") return encerrar("falha", decisao.fim.motivo);
+        const maisFila = haFilaDePublicacao(contadores, cfg.publicacoesPorLote);
+        if (decisao.fim || decisao.bloqueado || !decisao.progresso || !maisFila)
+          return encerrar("falha", drenagem.motivo);
+        await deps.sleep(cfg.pausaMs);
+        continue;
+      }
       if (decisao.fim) return encerrar(decisao.fim.resultado, decisao.fim.motivo);
       if (decisao.bloqueado) {
         bloqueios += 1;
