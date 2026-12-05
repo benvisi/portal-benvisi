@@ -223,7 +223,29 @@ export function interpretScoringResponse(resp, gallery, maxTokens) {
   }
 }
 
+// Confidence is defined as certainty about product/colour identity and primary-image suitability ONLY.
+// An uncertain optional secondary becomes "no secondary" plus a limitation and never lowers confidence
+// (calibration 2026-12-05: 9/20 -> 18/20 auto-eligible on the same sample, US$1.01; see the README).
+// Every hard eligibility rule is unchanged. SYSTEM_PROMPT_ANTERIOR is the previous text, kept as the
+// control arm of calibrar-confianca.mjs.
 export const SYSTEM_PROMPT = `You evaluate retail product photo galleries. You are advisory only; a human decides.
+Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
+Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
+Secondary = optional, at most one, also with no person; never pick one merely to fill the slot, because another image exists, or because it repeats the primary view or an earlier detail. Otherwise index null, rule "none". Choose it by product category:
+- Caps: prefer a three-quarter view as primary and an informative rear view as secondary (rule "alternate_angle").
+- Sneakers: prefer a three-quarter view as primary and an informative rear or side view as secondary (rule "alternate_angle").
+- For caps and sneakers these are preferences: when the preferred view is missing or clearly inferior (cropped, blurred, poorly lit, partly hidden), use the best other full view (side or front) as primary, or another informative angle as secondary, and say why in the reason.
+- T-shirts with a back print: the back view showing the print, rule "front_and_back".
+- Polos, t-shirts and other garments with a crocodile at the back of the neck: the image showing that placement (back or close-up), rule "back_neck_crocodile".
+- Pants with a crocodile on the back: the rear view or the close-up of that placement, rule "rear_view".
+- Other garments (shirts, polos, t-shirts, pants, shorts, knitwear...): prefer a detail close-up when it reveals crocodile or logo placement, embroidery, texture, construction or another distinctive feature, rule "fabric_texture"; it must add information the primary does not already show.
+- Other accessories: an informative alternative view, rule "alternative_view".
+For every image set informative_detail: true only for a close-up that reveals one of the distinctive features above; false for every other image, including close-ups that repeat what the primary shows or show nothing distinctive. Prefer index null over a doubtful, marginal or redundant secondary. When you choose null for that reason, keep rule "none" and start the limitation with "secondary:" followed by the doubt.
+Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear).
+If no image qualifies as primary, set primary.index null and explain. Confidence describes ONLY how sure you are of two things: (1) the images show the product and colour named in the request, and (2) the primary is valid (no person, whole product, uncropped, product-only still, representative view). high = certain of both. medium = real doubt about either one: the gallery may show another product or another colour, the name does not match what is visible, or the primary is cropped, partly hidden or possibly not a product-only still. low = no valid primary or probably the wrong product. The secondary is optional and never changes confidence: do not lower it because the secondary choice is a judgement call, marginal or ambiguous, or because no secondary qualifies. When only the secondary is uncertain, set secondary.index null, rule "none", record the doubt in limitations and keep confidence high if (1) and (2) hold. Never invent indices. State every other uncertainty in limitations.`;
+
+// Previous scoring instructions (until 2026-12-05). Only used as the control of the calibration experiment.
+export const SYSTEM_PROMPT_ANTERIOR = `You evaluate retail product photo galleries. You are advisory only; a human decides.
 Images are labelled "Image N" (0-based). Judge by actual visual content, never by file name, alt text or type label.
 Primary = the single best product-only still: no person/model, whole product visible, uncropped, clean background, ideally front or most representative view.
 Secondary = optional, at most one, also with no person; never pick one merely to fill the slot, because another image exists, or because it repeats the primary view or an earlier detail. Otherwise index null, rule "none". Choose it by product category:
@@ -238,7 +260,6 @@ Secondary = optional, at most one, also with no person; never pick one merely to
 For every image set informative_detail: true only for a close-up that reveals one of the distinctive features above; false for every other image, including close-ups that repeat what the primary shows or show nothing distinctive. Prefer index null over a doubtful or redundant secondary, and say so in limitations.
 Set the features flags from what the gallery actually shows: back_print, back_neck_crocodile, distinctive_fabric, rear_crocodile (false when absent or unclear).
 If no image qualifies as primary, set primary.index null and explain. Never invent indices. State uncertainty in limitations and lower confidence when images are ambiguous.`;
-
 export function buildPromptText(candidate) {
   return `Product: ${candidate.lacoste_product_name} (ref ${candidate.produto}, color ${candidate.lacoste_color_label} / ${candidate.cor_codigo}). Evaluate the gallery as a set and respond ONLY by calling the report_gallery_scoring tool.`;
 }

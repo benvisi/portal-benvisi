@@ -200,6 +200,80 @@ new ledger on purpose, move the folder away first. Back up `C:PortalBenvisistate
   burst of rejected requests (for example 429 rate limiting) therefore consumes dollars and attempts at the full
   reservation each, and can exhaust the day early; this errs on the side of spending less.
 
+## Confidence calibration (2026-12-05) and historical recovery
+
+**Status: the revised scoring prompt is ADOPTED** (`SYSTEM_PROMPT` in `src/scoring.mjs`; the previous text is kept as
+`SYSTEM_PROMPT_ANTERIOR`, only as the control of `calibrar-confianca.mjs`). Production read-only findings: 110 pending
+candidates stopped only at `confidence-not-high`; 88% used a discretionary secondary rule (`fabric_texture` 76%,
+`alternative_view` 12%), and their stored `limitacoes` (the `limitacoes text[]` column, filled from the model's
+`limitations` on every score) almost always say the secondary "is a judgement call". The old prompt never defined
+confidence and told the model to lower it "when images are ambiguous".
+
+**What changed in the prompt** (exactly two sentences; every hard eligibility rule is untouched, and so is the approval
+policy): confidence is certainty about (1) product/colour identity and (2) primary-image suitability only. An uncertain
+optional secondary becomes `secondary.index = null`, rule `none`, plus a `secondary:` limitation, and never lowers
+confidence. Dropping the secondary can still send a candidate to review through the unchanged policy
+(`informative-secondary-missing`), which stays a separate decision.
+
+**Calibration run** (40 paid calls, US$1.012, shared Production ledger, same 20 candidates): original prompt re-run 9/20
+auto-eligible; revised prompt 18/20, including 16/17 non-negative controls. Three results were flagged and inspected
+against the real galleries: NF1887PM:000 (the "grey" shell is lighting on an interior close-up; every image is the same
+black bag), RK8727-23:001 (every image is the same white visor; a different primary is a reasonable alternative) and
+49SMA0095BR:042 (images 0-4 are the same white/navy sneaker; only image 5 is a different shoe, and the primary and the
+sneaker secondary rule - back or side views - never select it). No wrong-product or wrong-colour selection was found, so
+minor secondary-image imperfections are accepted as a trade-off. A gallery that contains a foreign image remains a
+known, pre-existing hazard that the prompt tells the model to exclude and report in `limitacoes`.
+
+**Historical recovery** (database RPC + worker command; nothing runs by itself):
+
+- Migration `20261205_001_add_reabrir_pontuacao_candidato_imagem.sql` (NOT applied yet): `reabrir_pontuacao_candidato_imagem`
+  (service_role only, security definer) reopens the scoring of ONE candidate and archives the previous evaluation in
+  `produto_imagem_pontuacoes_arquivadas` (RLS on, no grants to any API role, unique per candidate = at most one reopening).
+  It accepts only a pending candidate, without human review, with verified identity, whose stored verdict is
+  `human_review` with the single reason `confidence-not-high` and confidence `medium`; anything else is refused
+  (`NAO_ELEGIVEL_REAVALIACAO`, `APROVACAO_HUMANA_EXIGIDA`, `IDENTIDADE_NAO_VERIFICADA`, `JA_REABERTO`, ...). It approves,
+  rejects, publishes and deletes nothing. It was exercised on the QA database inside a rolled-back transaction (all
+  branches above, grants verified). Rollback: `supabase/rollback/20261205_001_..._ROLLBACK.sql`.
+- `src/recuperar-confianca.mjs` (`run-recuperar-confianca.ps1`): preview by default. With `--persist` it reopens up to
+  `--limite` (default 40, at most 120) candidates, oldest first, skipping the ones the RPC refuses without using a slot.
+  It also skips candidates whose stored `limitacoes` point at an identity or primary-image concern (a different
+  product or colour, a name/image mismatch, a cropped or partly hidden primary): on the 109 eligible Production
+  candidates that excludes 10 (including the three flagged ones) and leaves 99. It makes no Anthropic call.
+- The nightly pipeline then scores the reopened candidates (it already scores pending candidates without a score,
+  within the shared AI budget, with the new prompt, about US$0.03 each) and the unchanged automatic-approval RPC decides
+  each one (kill switch, daily cap, policy version, categories, concurrency, idempotency). Candidates that come out
+  non-high again simply stay in human review; they cannot be reopened a second time.
+
+Install on APLSERVER (a new folder; the scheduled worker and its configuration are not touched):
+
+```powershell
+$zip  = 'C:\PortalBenvisi\incoming\produto-imagens-confianca-<sha7>.zip'
+$dest = 'C:\PortalBenvisi\workers\produto-imagens\confianca-<sha7>'
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash        # must equal the published SHA-256
+Expand-Archive -LiteralPath $zip -DestinationPath $dest
+$worker  = Join-Path $dest 'scripts\sync-produto-imagens'
+$nodeDir = [string](Import-Clixml "$env:LOCALAPPDATA\PortalBenvisi\secure\produto-imagens-worker.xml").NodeDirectory
+$env:PATH = "$nodeDir;$env:PATH"
+Set-Location $worker
+npm ci
+```
+
+Recovery, after the migration has been applied to Production by the owner (the RPC does not exist before that):
+
+```powershell
+Set-Location $worker
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-recuperar-confianca.ps1                    # preview, read-only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run-recuperar-confianca.ps1 -Persist -Limite 40  # reopen 40
+```
+
+Repeat with another `-Limite` until the preview lists nothing. To make the nightly worker use the adopted prompt, point
+`WorkerDirectory` at the new snapshot with `Set-ProdutoImagensWorkerDirectory.ps1` (preview, then `-Apply`), as for any
+worker update.
+
+The experiment tooling remains available for later validation (`run-calibrar-confianca.ps1`: preview by default, then
+`-Execute`; shared Production ledger plus its own US$2 / 40-call ceiling derived from that ledger; refused from 23:20 to
+08:40 and while a nightly task runs; the original prompt is the control arm).
+
 ## Slice 4B — human approval and publication
 
 Approval and publication are separate stages with separate actors:

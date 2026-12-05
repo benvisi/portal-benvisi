@@ -3225,6 +3225,13 @@ Operational record of the Lacoste product-image worker (`scripts/sync-produto-im
 - **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
 - **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
 
+#### Product images — confidence calibration adopted, historical recovery prepared (2026-12-05)
+
+- **Finding:** of 110 pending candidates stopped only by `confidence-not-high`, 88% used a discretionary secondary rule and their stored `limitacoes` mostly call the secondary a judgement call; the old prompt never defined confidence.
+- **Calibration (40 paid calls, US$1.012, shared ledger):** original prompt 9/20 auto-eligible, revised 18/20 (16/17 non-negative controls). The three flagged results were inspected against the real galleries: no wrong-product or wrong-colour selection; minor secondary imperfections are an accepted trade-off.
+- **Adopted:** `SYSTEM_PROMPT` now defines confidence as identity + primary suitability only and turns an uncertain optional secondary into "no secondary" plus a `secondary:` limitation. Eligibility rules and the approval policy are unchanged; the previous text is `SYSTEM_PROMPT_ANTERIOR` (control of `calibrar-confianca.mjs`).
+- **Recovery (prepared, NOT applied):** migration `20261205_001` adds `reabrir_pontuacao_candidato_imagem` (service_role only; archives the previous evaluation, one reopening per candidate; only pending, non-human-review, identity-verified, medium-confidence candidates whose single reason is `confidence-not-high`) plus `produto_imagem_pontuacoes_arquivadas`. `run-recuperar-confianca.ps1` reopens up to N per run (preview by default, identity/primary concerns in the stored limitations excluded: 99 of 109 eligible). The nightly pipeline then re-scores within the shared AI budget and the unchanged approval RPC decides.
+
 #### Product images — overnight reliability hotfix (2026-12-05)
 
 Follow-up to the first overnight run (419 acquired, 286 auto-approved, 400 published, 135 pending). Worker-only change (no migration, no schema or RPC change, no paid call):

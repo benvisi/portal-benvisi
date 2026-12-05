@@ -290,13 +290,22 @@ test("every caller of scoreCandidate passes the budget (scoring, dry-run and cal
     read("calibrar-amostra.mjs"),
     /scoreCandidate\(anthropic, session, e\.row, budget\)/,
   );
-  // The definition and its two callers: no other file may reach the paid call.
+  assert.match(
+    read("calibrar-confianca.mjs"),
+    /scoreCandidate\(anthropic, session, l\.row, budget, \{/,
+  );
+  // The definition and its callers: no other file may reach the paid call.
   const sites = fs
     .readdirSync(SRC)
     .filter((f) => f.endsWith(".mjs"))
     .flatMap((f) => [...read(f).matchAll(/\bscoreCandidate\(/g)].map(() => f))
     .sort();
-  assert.deepEqual(sites, ["calibrar-amostra.mjs", "score.mjs", "score.mjs"]);
+  assert.deepEqual(sites, [
+    "calibrar-amostra.mjs",
+    "calibrar-confianca.mjs",
+    "score.mjs",
+    "score.mjs",
+  ]);
 });
 
 test("score.mjs checks the budget before the browser, and before consuming a database attempt", () => {
