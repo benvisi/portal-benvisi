@@ -632,8 +632,27 @@ test("deveDrenar: only an acquisition failure with approved images waiting", () 
     deveDrenar({ resumo: siteBloqueado({ publicacao: pub(3) }), publicacoesPorLote: n }),
     false,
   );
+  // A queue smaller than the batch limit was listed whole and processed by the failed batch itself.
+  assert.equal(
+    deveDrenar({ resumo: siteBloqueado({ publicacao: pub(19) }), publicacoesPorLote: n }),
+    false,
+  );
+  // ...unless that batch was cut short before reaching the end of the queue.
+  assert.equal(
+    deveDrenar({ resumo: siteBloqueado({ publicacao: pub(15, 8) }), publicacoesPorLote: n }),
+    true,
+  );
+  // A few failed publications do not abandon the rest of the backlog while others are published...
   assert.equal(
     deveDrenar({ resumo: siteBloqueado({ publicacao: pub(n, n, 2) }), publicacoesPorLote: n }),
+    true,
+  );
+  // ...but a batch that published nothing stops the drain (bounded retries).
+  assert.equal(
+    deveDrenar({
+      resumo: siteBloqueado({ publicacao: { ...pub(n, n, n), ativadas: 0 } }),
+      publicacoesPorLote: n,
+    }),
     false,
   );
   const credito = resumoPipe({ resultado: "falha_sistemica", codigoParada: "creditos_anthropic" });
@@ -656,6 +675,18 @@ test("site blocked with a publication backlog: the window drains it, then ends a
   assert.equal(r.motivoFim, "pipeline_site_bloqueado");
   assert.equal(r.precisaAtencao, true);
   assert.equal(r.drenagem.lotes, 2);
+});
+
+test("drain continues past isolated publication failures while others are published", async () => {
+  const w = janela([
+    siteBloqueado({ publicacao: pub(20, 20, 1) }),
+    drenado({ publicacao: pub(20, 20, 2) }),
+    drenado({ publicacao: pub(5) }),
+  ]);
+  const r = await w.run();
+  assert.equal(w.chamadas.length, 3);
+  assert.equal(r.drenagem.lotes, 2);
+  assert.equal(r.motivoFim, "pipeline_site_bloqueado");
 });
 
 test("site blocked with nothing to drain ends the window at once, as before", async () => {

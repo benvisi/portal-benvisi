@@ -159,11 +159,17 @@ const SISTEMICOS = ["falha_configuracao", "falha_sistemica", "erro"];
 // publications (no acquisition) before it ends as a failure.
 const AQUISICAO_SISTEMICA = ["falha_sistemica_aquisicao", "site_bloqueado"];
 
-/** Approved images are still waiting for publication: another batch has work to do. */
+/**
+ * Approved images may still be waiting for publication: another batch has work to do.
+ * `fila` is capped by the batch limit, so a full queue (or a batch cut short before processing the
+ * whole queue) means more may remain; a smaller queue was fully listed and processed already.
+ * Individual failures do not abandon the rest of the queue as long as the batch published something
+ * (each publication keeps its own bounded retry counter); a batch that only failed stops the drain.
+ */
 const haFilaDePublicacao = (c, publicacoesPorLote) =>
-  c.filaPublicacao >= publicacoesPorLote &&
   c.publicacoesProcessadas > 0 &&
-  c.falhasPublicacao === 0;
+  (c.publicadas > 0 || c.falhasPublicacao === 0) &&
+  (c.filaPublicacao >= publicacoesPorLote || c.publicacoesProcessadas < c.filaPublicacao);
 
 /**
  * After a batch that failed ONLY because the storefront could not be reached, the approval and

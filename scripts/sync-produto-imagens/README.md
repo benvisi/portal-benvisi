@@ -620,9 +620,14 @@ approved them through the RPC.
 - **Deadlines.** The sweep stops at the run limit (`--max-minutos`) and at the window admission deadline
   (`WORKER_DEADLINE_EPOCH_MS`); the summary records `etapas.aprovacao.recuperadas` (approved from earlier executions).
 - **Drain mode.** After a batch that failed only because the storefront was unreachable
-  (`site_bloqueado`/`falha_sistemica_aquisicao`) while the publication queue is full, the overnight window runs
-  further batches with `--sem-aquisicao` (no browser, no paid call) while they make progress and the queue stays
-  full, then ends as the original failure (`pipeline_site_bloqueado`), so Healthchecks still receives `/fail`.
+  (`site_bloqueado`/`falha_sistemica_aquisicao`), the failed batch itself already approved and published (stages are
+  independent). If publication may still have work left (the queue hit the batch limit, or the batch was cut short
+  before reaching its end), the overnight window runs further batches with `--sem-aquisicao` while they publish
+  something, then ends as the original failure (`pipeline_site_bloqueado`), so Healthchecks still receives `/fail`.
+  `--sem-aquisicao` skips only the acquisition and scoring stage (no acquisition browser, no paid call); publication
+  still runs as its own `publish.mjs` process with its own browser session. A queue smaller than the batch limit was
+  listed and processed whole, so nothing is left behind; isolated publication failures do not stop the drain while
+  other items are published, and a batch that publishes nothing does (each publication keeps its 5-attempt limit).
 
 ### Acquisition failure classification (hotfix 2026-12-05)
 
@@ -880,14 +885,14 @@ least 6 minutes remain before `A`. Each batch also gets `--max-minutos` up to th
   invocation**; more batches are run instead.
 - **Stop rules** (from the structured pipeline summary, not exit codes):
 
-| Pipeline outcome                                 | Orchestrator                                                                                                                                                                          |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run); after a **storefront** failure with approved images waiting (queue ≥ 20) it first **drains** them (see below) |
-| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                                                                              |
-| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`)                                                    |
-| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                                                                     |
-| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                                                                     |
-| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                                                                    |
+| Pipeline outcome                                 | Orchestrator                                                                                                                                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run); after a **storefront** failure with approved images waiting (queue may not be empty) it first **drains** them (see below) |
+| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                                                                                          |
+| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`)                                                                |
+| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                                                                                 |
+| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                                                                                 |
+| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                                                                                |
 
 The approval cap (500/day) and the AI budget ledger are enforced exactly as before (database RPC and
 `orcamento-ia.mjs`); this orchestrator adds no limit of its own beyond the batch size.
