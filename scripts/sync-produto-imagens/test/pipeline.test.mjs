@@ -43,14 +43,20 @@ const loteOk = (over = {}) => ({
   pontuados: ["P1:01", "P2:02", "P3:03"],
   ...over,
 });
-const cand = (key, decision = "auto_approve", scoredAt = "2026-12-01T10:05:00Z") => {
+const cand = (key, decision = "auto_approve", scoredAt = "2026-12-01T10:05:00Z", over = {}) => {
   const [produto, cor] = key.split(":");
   return {
     id: `id-${key}`,
     produto,
     cor_codigo: cor,
     status: "pendente",
-    scoring_notes: { scored_at: scoredAt, policy: { decision } },
+    exige_aprovacao_humana: false,
+    scoring_notes: {
+      scored_at: scoredAt,
+      confidence: "high",
+      policy: { decision, reasons: [] },
+    },
+    ...over,
   };
 };
 
@@ -73,7 +79,6 @@ function deps(over = {}) {
       calls.lote.push(o);
       return loteOk();
     },
-    lerCandidatos: async (keys) => keys.map((k) => cand(k)),
     aprovar: async (id) => {
       calls.aprovar.push(id);
       return { ok: true, publicacaoId: `pub-${id}` };
@@ -85,6 +90,15 @@ function deps(over = {}) {
     listarPublicacoesEsgotadas: async () => [],
     ...over,
   };
+  // The sweep reads the database: whatever the (possibly overridden) lote step scored is visible there.
+  let banco = [];
+  const executarLoteBase = d.executarLote;
+  d.executarLote = async (o) => {
+    const r = await executarLoteBase(o);
+    banco = (r.pontuados ?? []).map((k) => cand(k));
+    return r;
+  };
+  d.listarAprovaveis ??= async () => banco;
   return d;
 }
 const persist = (over = {}) => ({ ...parsePipelineArgs(["--persist"]), ...over });
@@ -96,6 +110,8 @@ test("args: preview by default, bounded limits, unknown options refused", () => 
     maxChamadas: 20,
     maxMinutos: 120,
     maxPublicacoes: 5,
+    maxAprovacoes: 100,
+    semAquisicao: false,
     resumoJson: null,
   });
   const p = parsePipelineArgs([
@@ -199,7 +215,7 @@ test("limits reach lote and publish; publication can be switched off", async () 
 });
 
 test("disabled automatic approval is normal: no approval calls, candidates left for humans", async () => {
-  const d = deps({ aprovar: nunca("aprovar"), lerCandidatos: nunca("lerCandidatos") });
+  const d = deps({ aprovar: nunca("aprovar"), listarAprovaveis: nunca("listarAprovaveis") });
   const r = await executarPipeline(persist(), d);
   assert.equal(r.etapas.aprovacao.estado, "desativada");
   assert.equal(r.etapas.aprovacao.revisaoHumana, 3);
@@ -208,18 +224,18 @@ test("disabled automatic approval is normal: no approval calls, candidates left 
   assert.equal(r.etapas.publicacao.ativadas, 2); // human approvals still publish
 });
 
-test("only candidates scored by this run with an auto_approve verdict are offered", () => {
-  const inicio = "2026-12-01T10:00:00.000Z";
+test("the sweep offers stored automatic verdicts whenever they were scored, never the rest", () => {
   const rows = [
     cand("A:1"),
     cand("B:2", "human_review"),
-    cand("C:3", "auto_approve", "2026-11-27T16:00:00Z"), // historical shadow candidate
+    cand("C:3", "auto_approve", "2026-11-27T16:00:00Z"), // scored by an earlier execution
     { ...cand("D:4"), status: "aprovado" },
     { ...cand("E:5"), scoring_notes: null },
+    cand("F:6", "auto_approve", undefined, { exige_aprovacao_humana: true }),
   ];
   assert.deepEqual(
-    elegiveisParaAprovacao(rows, inicio).map((r) => r.id),
-    ["id-A:1"],
+    elegiveisParaAprovacao(rows).map((r) => r.id),
+    ["id-A:1", "id-C:3"],
   );
 });
 
@@ -233,8 +249,10 @@ test("enabled approval: refusals go to humans; the daily cap stops the step and 
   const d = deps({
     statusAprovacao: async () => cfg({ habilitada: true, limite_diario: 1 }),
     executarLote: async () => loteOk({ pontuados: ["P1:01", "P2:02", "P3:03", "P4:04", "P5:05"] }),
-    lerCandidatos: async (keys) =>
-      keys.map((k) => (k === "P5:05" ? cand(k, "human_review") : cand(k))),
+    listarAprovaveis: async () =>
+      ["P1:01", "P2:02", "P3:03", "P4:04", "P5:05"].map((k) =>
+        k === "P5:05" ? cand(k, "human_review") : cand(k),
+      ),
   });
   d.aprovar = async (id) => {
     d.calls.aprovar.push(id);
@@ -265,18 +283,17 @@ test("kill switch flipped during the run stops the approval step", async () => {
   assert.equal(r.precisaAtencao, false);
 });
 
-test("systemic acquisition/scoring failure stops cleanly: no approval, no publication", async () => {
+test("systemic acquisition/scoring failure is still the run's outcome (alert, exit code, locks)", async () => {
   for (const codigo of ["site_bloqueado", "falha_sistemica_aquisicao", "creditos_anthropic"]) {
     const d = deps({
       statusAprovacao: async () => cfg({ habilitada: true, limite_diario: 9 }),
       executarLote: async () => loteOk({ codigo, motivo: codigo }),
-      aprovar: nunca("aprovar"),
-      executarPublicacao: nunca("executarPublicacao"),
     });
     const r = await executarPipeline(persist(), d);
     assert.equal(r.resultado, RESULTADO.FALHA_SISTEMICA, codigo);
     assert.equal(r.codigoParada, codigo);
     assert.equal(r.precisaAtencao, true);
+    assert.ok(r.alertas.some((a) => a.codigo === codigo));
     assert.equal(d.calls.released, 1, "locks released");
     assert.equal(codigoSaida(r), 1);
   }

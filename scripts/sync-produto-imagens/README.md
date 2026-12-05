@@ -539,12 +539,14 @@ npm run pipeline -- --persist                      # acquire, score (PAID), auto
 npm run pipeline -- --persist --max-candidatos=40 --max-chamadas=50 --max-minutos=90 --max-publicacoes=10
 ```
 
-| Option              | Range | Default | Meaning                                                               |
-| ------------------- | ----- | ------- | --------------------------------------------------------------------- |
-| `--max-candidatos`  | 1–500 | 10      | scored candidates to aim for (`lote --limit`)                         |
-| `--max-chamadas`    | 0–500 | 20      | candidates sent to scoring in this run; an upper bound on paid calls  |
-| `--max-minutos`     | 5–600 | 120     | whole-run limit; checked between blocks (one block can take ≤ 25 min) |
-| `--max-publicacoes` | 0–20  | 5       | publications processed (`publicar --limit`); 0 skips publication      |
+| Option              | Range | Default | Meaning                                                                 |
+| ------------------- | ----- | ------- | ----------------------------------------------------------------------- |
+| `--max-candidatos`  | 1–500 | 10      | scored candidates to aim for (`lote --limit`)                           |
+| `--max-chamadas`    | 0–500 | 20      | candidates sent to scoring in this run; an upper bound on paid calls    |
+| `--max-minutos`     | 5–600 | 120     | whole-run limit; checked between blocks (one block can take ≤ 25 min)   |
+| `--max-publicacoes` | 0–20  | 5       | publications processed (`publicar --limit`); 0 skips publication        |
+| `--max-aprovacoes`  | 0–500 | 100     | approval sweep bound per run (candidates offered to the RPC)            |
+| `--sem-aquisicao`   | flag  | off     | drain mode: no acquisition or paid scoring, only approval + publication |
 
 The pipeline runs these steps in order:
 
@@ -557,20 +559,21 @@ The pipeline runs these steps in order:
 3. `lote.mjs --persist` acquires and scores, within the paid-call and time
    limits. It resumes unscored candidates first and respects the scoring
    retry limit and leases.
-4. Automatic approval, only when the database has it enabled; disabled is
-   normal. Only candidates scored by this run with a stored `auto_approve`
-   verdict are offered to `aprovar_candidato_imagem_automatico`. Historical
-   shadow candidates are never swept in. Every refusal leaves the candidate
-   pending for human review. The daily cap, or the switch being turned off
-   mid-run, ends this step.
+4. Automatic approval **sweep**, only when the database has it enabled; disabled is
+   normal. Every pending candidate with a stored `auto_approve` verdict, high confidence, no policy objections
+   and no human-review requirement is offered to `aprovar_candidato_imagem_automatico`, whichever run scored it
+   (oldest first, at most `--max-aprovacoes`). See "Approval sweep and independent stages" below. Every refusal
+   leaves the candidate pending for human review. The daily cap, or the switch being turned off mid-run, ends
+   this step.
 5. `publish.mjs --persist` publishes the queue: human and automatic
    approvals, never held ones.
 6. A JSON summary is printed and saved as
    `%LOCALAPPDATA%\PortalBenvisi\logs\pipeline-<start>.json`.
 
-A systemic failure (site blocked, acquisition retries exhausted, Anthropic
-credits or auth, a publication run error) stops the run cleanly. Anything
-already scored stays pending for human review.
+A systemic acquisition/scoring failure (site problem, acquisition retries exhausted, Anthropic credits or auth,
+an unexpected lote error) is still the run's outcome (`falha_sistemica` / `erro`, alert, exit 1, Healthchecks
+`/fail`), but it no longer skips approval and publication, which only need the database. A publication run
+error ends the run as before. Anything not approved stays pending for human review.
 
 **Outcomes** (`resultado`; exit code in brackets):
 
@@ -590,6 +593,105 @@ The summary is meant as the input for future exception e-mails. Its fields
 are `versao`, `execucaoId`, `inicio`/`fim`/`duracaoS`, `resultado`,
 `codigoParada`, `limites`, `compatibilidade`, `aprovacaoConfig`, `etapas`
 (`aquisicao`, `pontuacao`, `aprovacao`, `publicacao`) and `alertas`.
+
+### Approval sweep and independent stages (hotfix 2026-12-05)
+
+Root cause (first overnight run): approval only looked at candidates scored **by the same execution**, and any
+systemic acquisition/scoring failure returned before approval and publication. Window 1 stopped with
+`site_bloqueado`, so 10 candidates scored with a high-confidence `auto_approve` verdict stayed pending until a person
+approved them through the RPC.
+
+- **Sweep.** Stage 4 reads the database, not the run: pending, `scoring_notes.policy.decision = auto_approve`,
+  `confidence = high`, empty `policy.reasons`, `exige_aprovacao_humana = false`, oldest first, paged (200 per page,
+  5 pages max), at most `--max-aprovacoes` (default 100) per run. It is a cheap pre-filter only:
+  `aprovar_candidato_imagem_automatico` remains the authoritative gate (kill switch, daily cap, policy versions,
+  categories, human review, identity, advisory lock, idempotency: an already approved candidate returns its
+  publication and is not pending anymore). No Anthropic call, no schema change.
+- **Resumable, no starvation.** Approved candidates leave the pending set, so an interrupted execution is picked up
+  by the next one. A refusal about the candidate itself (policy version, category, ineligible image, existing
+  publication...) is remembered for 6 h in `%LOCALAPPDATA%\PortalBenvisi\aprovacao-recusadas.json` and skipped by
+  later sweeps, so permanent refusals cannot be retried in a loop or hide newer eligible candidates. Run-level
+  refusals (`LIMITE_DIARIO_ATINGIDO`, `APROVACAO_AUTOMATICA_DESATIVADA`) end the sweep and remember nothing. The file
+  is machine-local and optional: losing it only costs a few harmless refusals.
+- **Independent stages.** Acquisition/scoring, approval and publication no longer gate each other. After a
+  systemic lote failure the run still sweeps and publishes, then ends as `falha_sistemica`/`erro` with the same
+  `codigoParada` and alert as before. Overlap (`bloqueado`) and operator interruption still stop everything.
+  Budget exhaustion keeps working as before (no scoring, approval and publication still run).
+- **Deadlines.** The sweep stops at the run limit (`--max-minutos`) and at the window admission deadline
+  (`WORKER_DEADLINE_EPOCH_MS`); the summary records `etapas.aprovacao.recuperadas` (approved from earlier executions).
+- **Drain mode.** After a batch that failed only because the storefront was unreachable
+  (`site_bloqueado`/`falha_sistemica_aquisicao`), the failed batch itself already approved and published (stages are
+  independent). If publication may still have work left (the queue hit the batch limit, or the batch was cut short
+  before reaching its end), the overnight window runs further batches with `--sem-aquisicao` while they publish
+  something, then ends as the original failure (`pipeline_site_bloqueado`), so Healthchecks still receives `/fail`.
+  `--sem-aquisicao` skips only the acquisition and scoring stage (no acquisition browser, no paid call); publication
+  still runs as its own `publish.mjs` process with its own browser session. A queue smaller than the batch limit was
+  listed and processed whole, so nothing is left behind; isolated publication failures do not stop the drain while
+  other items are published, and a batch that publishes nothing does (each publication keeps its 5-attempt limit).
+
+### Acquisition failure classification (hotfix 2026-12-05)
+
+`site_bloqueado` used to fire after 3 consecutive blocks of 5 combinations that produced no candidate, whatever
+the reason. A block with no candidate is the **ordinary** outcome when colours are not sold on the storefront.
+`acquire.mjs` now writes a per-item summary (`--resumo-json`) and `lote.mjs` classifies each item:
+
+| Type           | Storefront evidence                                                                                          | Effect                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `encontrado`   | exact variant verified                                                                                       | candidate exists                                                     |
+| `indisponivel` | explicit `404`, another product id, or color fallback (product-level answer)                                 | skipped 3 days; **never** counts towards a block                     |
+| `sinal_site`   | fetch/network error, non-JSON (challenge) page, JSON without product and without `404`, or an item exception | not skipped; counts only if the whole block has no definitive answer |
+
+A block is **suspected** only when it produced no candidate and has no `indisponivel` answer, or when the worker
+exited non-zero or left no summary. A definitive answer resets the counter. After 3 suspected blocks in a row the
+run pauses **once** (default 10 min, `LOTE_COOLDOWN_BLOQUEIO_MIN`, `0` disables; only if it fits before the run limit
+and the window deadline, and never after an interruption), resets, and tries again; a second streak stops with
+`site_bloqueado`. No header or fingerprint tweaks, no unlimited retries: the existing session retry (30 s, 2 min) is
+unchanged.
+
+### Confidence calibration — investigation only (2026-12-05)
+
+Nothing here changes scoring, stored verdicts or the approval threshold. Findings from a read-only look at
+Production (candidates scored by `claude-sonnet-5-5` since 2026-12-04; 110 pending candidates whose only policy
+objection is `confidence-not-high`, spread over all eight categories):
+
+- **The primary image is not the problem.** All 110 have a valid primary (no person, product-only still, whole
+  product, not a crop). Identity is verified deterministically before scoring (exact product id and color id).
+- **The uncertainty sits in the secondary slot.** 104 of 110 have a secondary; 88% use a _discretionary_ secondary
+  rule: `fabric_texture` 76% (84) and `alternative_view` 12% (13). Non-high confidence rate by rule: `fabric_texture`
+  25–50% (t-shirts 50%, sneakers 50%, accessories 33%), `alternative_view` (accessories) 59%, versus ~0–5% for
+  objective rules (`rear_view` 5%, sneaker `alternate_angle` 3%, `back_neck_crocodile` and `front_and_back` 0%) and
+  0–6% when no secondary is chosen.
+- **The prompt does not define confidence.** `SYSTEM_PROMPT` only says "State uncertainty in limitations and lower
+  confidence when images are ambiguous" and "Prefer index null over a doubtful or redundant secondary"; with no
+  definition of high/medium/low and no statement that an optional secondary must not drive the overall level,
+  doubt about "is this close-up informative enough?" lowers the single confidence value that gates approval.
+- **The reason is stored.** `limitations` (the model's own explanation) is persisted in the `limitacoes text[]`
+  column on every score, so the reason can be audited per candidate (an earlier version of this note wrongly said it was
+  not stored); in the sample it almost always reads "choosing the secondary is a judgement call".
+- Image count matters little (2–7 images: 19–36% non-high; 1 image: 0%; 8+: 16%).
+
+**Smallest safe improvement (needs your decision, not applied):** (1) define confidence in the prompt as certainty about product identity and the
+primary image only, and make the secondary's doubt show as `secondary.index = null` (rule `none`) plus a
+limitation rather than a lower confidence; (2) validate on the sample below with an explicit, capped paid re-score
+before touching any production behaviour; (3) only then consider a bounded policy change (for example approving a
+valid primary with _no_ secondary instead of a doubtful one). Doubtful secondaries must never be published
+automatically.
+
+**Validation sample (20 of the 110, stratified, deterministic by `md5(id)`)** — product:color (secondary rule):
+
+| Category  | Candidates                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------ |
+| accessory | NF1887PM:000 (alternative_view), NF1888PM:B43 (fabric_texture), RA1095-23:522 (alternative_view) |
+| cap       | RK8727-23:001 (alternate_angle)                                                                  |
+| other     | BH1349-23:02S, IF3803-23:49Y (fabric_texture)                                                    |
+| pants     | FH3347-23:70V, MH9088-23:6AI (fabric_texture), HH5753-23:166 (rear_view)                         |
+| polo      | L1212-21:107, PF8023-23:HBP, PJ2680:001, L1264-23:KC9 (fabric_texture)                           |
+| shirt     | CF0054-23:166, CH3568-23:031 (fabric_texture)                                                    |
+| sneaker   | 49SMA0095BR:042 (alternate_angle) — the only single-reason sneaker                               |
+| t-shirt   | TH0217-23:9N5, TH6709-23:3LA, TH7618-23:SIW, TJ0966:TN2 (fabric_texture)                         |
+
+(Only one sneaker is a confidence-only exception, so its stratum has 1 row and the polo stratum, the second
+largest, has 4.)
 
 ### Exception e-mails
 
@@ -783,14 +885,14 @@ least 6 minutes remain before `A`. Each batch also gets `--max-minutos` up to th
   invocation**; more batches are run instead.
 - **Stop rules** (from the structured pipeline summary, not exit codes):
 
-| Pipeline outcome                                 | Orchestrator                                                                                                                       |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run)                                                             |
-| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                           |
-| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`) |
-| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                  |
-| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                  |
-| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                 |
+| Pipeline outcome                                 | Orchestrator                                                                                                                                                                                      |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `falha_sistemica`, `falha_configuracao`, `erro`  | stop, window = failure (credits, site, budget ledger, publication run); after a **storefront** failure with approved images waiting (queue may not be empty) it first **drains** them (see below) |
+| `sucesso_sem_trabalho` or nothing left to select | stop, window = success (`sem_trabalho`), no polling loop                                                                                                                                          |
+| `orcamento_ia_esgotado`                          | scoring is over; keep running batches **only while the publication queue is full (20)**, then stop, success (`orcamento_esgotado`)                                                                |
+| `bloqueado` (another worker run holds a lock)    | wait 2 min and retry, up to 5 times, then failure                                                                                                                                                 |
+| two batches with no progress                     | stop, `atencao` (`sem_progresso`)                                                                                                                                                                 |
+| window time left < 6 min before `A`              | stop, success (`janela_encerrada`)                                                                                                                                                                |
 
 The approval cap (500/day) and the AI budget ledger are enforced exactly as before (database RPC and
 `orcamento-ia.mjs`); this orchestrator adds no limit of its own beyond the batch size.

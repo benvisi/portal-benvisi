@@ -24,6 +24,7 @@
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import dotenv from "dotenv";
@@ -47,6 +48,13 @@ import {
   toProdutosArg,
 } from "./lote-selecao.mjs";
 import { EXIT_TIMEOUT, comRetentativas, killTree } from "./processos.mjs";
+import {
+  COOLDOWN_PADRAO_MIN,
+  TIPO_BLOCO,
+  classificarBloco,
+  decidirBloqueio,
+  itensIndisponiveis,
+} from "./aquisicao-classificacao.mjs";
 import { readAdmissionDeadline } from "./runtime.mjs";
 import {
   EXIT_BUDGET_EXHAUSTED,
@@ -60,6 +68,20 @@ dotenv.config({ path: path.join(here, "..", ".env") });
 
 const stamp = (msg) => console.log(`${new Date().toISOString()} ${msg}`);
 const CHUNK_TIMEOUT_MS = 25 * 60_000;
+
+// Pause (once per run) after repeated suspected site problems, before giving up. 0 disables it.
+const cooldownBloqueioMs = () => {
+  const bruto = process.env.LOTE_COOLDOWN_BLOQUEIO_MIN;
+  const min = bruto === undefined || bruto === "" ? COOLDOWN_PADRAO_MIN : Number(bruto);
+  return (Number.isFinite(min) && min >= 0 ? min : COOLDOWN_PADRAO_MIN) * 60_000;
+};
+function lerResumoAquisicao(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
 const RPC_MAX_ROWS = 200;
 
 let currentChild = null;
@@ -352,7 +374,14 @@ async function main() {
   };
 
   const tentados = new Set();
-  let vazios = 0;
+  const tmpAquisicao = persist ? fs.mkdtempSync(path.join(os.tmpdir(), "lote-aquisicao-")) : null;
+  let vazios = 0; // consecutive SUSPECTED site problems (see aquisicao-classificacao.mjs)
+  let cooldownsUsados = 0;
+  // Interruptible wait; the signal handler flips `interrupted`.
+  const esperar = async (ms) => {
+    const fim = Date.now() + ms;
+    while (Date.now() < fim && !interrupted) await new Promise((r) => setTimeout(r, 1000));
+  };
 
   try {
     if (persist && (await orcamentoBloqueia())) return;
@@ -411,8 +440,16 @@ async function main() {
         stamp(`adquirindo: ${lista}`);
         // Transient failures (session start, timeout) are retried with backoff;
         // acquire.mjs skips combinations that already have a pending candidate.
+        const arquivoResumo = path.join(tmpAquisicao, "aquisicao.json");
         const tentativa = await comRetentativas(
-          () => runWorker("acquire.mjs", [`--produtos=${lista}`, `--limit=${CHUNK_SIZE}`]),
+          () => {
+            fs.rmSync(arquivoResumo, { force: true });
+            return runWorker("acquire.mjs", [
+              `--produtos=${lista}`,
+              `--limit=${CHUNK_SIZE}`,
+              `--resumo-json=${arquivoResumo}`,
+            ]);
+          },
           {
             shouldStop: () => interrupted,
             onRetry: ({ code: c, attempt, delay }) =>
@@ -434,27 +471,62 @@ async function main() {
         const achados = await candidatosPendentes(supabase, bloco);
         const faltando = bloco.filter((b) => !achados.has(keyOf(b.produto, b.cor_codigo)));
         resumo.adquiridos += achados.size;
+        const resumoBloco = lerResumoAquisicao(arquivoResumo);
+        const classe = classificarBloco({ code, resumo: resumoBloco, achados: achados.size });
         if (code === 0 && faltando.length > 0) {
           resumo.naoEncontrados += faltando.length;
-          addSkip(defaultSkipFile(), faltando);
-          stamp(
-            `sem candidato (não encontrado/verificação falhou), ignorado por 3 dias: ` +
-              faltando.map((f) => `${f.produto}:${f.cor_codigo}`).join(", "),
+          // Only products the storefront reported as unavailable are skipped for 3 days; a combination
+          // that merely got no usable answer (site problem) stays eligible for a later run.
+          const indisponiveis = new Set(
+            itensIndisponiveis(resumoBloco).map((i) => keyOf(i.produto, i.cor)),
           );
+          const ignorar = faltando.filter((f) => indisponiveis.has(keyOf(f.produto, f.cor_codigo)));
+          if (ignorar.length > 0) {
+            addSkip(defaultSkipFile(), ignorar);
+            stamp(
+              `produto indisponível na loja, ignorado por 3 dias: ` +
+                ignorar.map((f) => `${f.produto}:${f.cor_codigo}`).join(", "),
+            );
+          }
+          const semResposta = faltando.length - ignorar.length;
+          if (semResposta > 0)
+            stamp(`${semResposta} combinação(ões) sem resposta utilizável da loja (não ignoradas)`);
         }
-        if (achados.size === 0) {
+        if (classe.tipo === TIPO_BLOCO.SUSPEITO) {
           vazios += 1;
+          resumo.blocosSuspeitos = (resumo.blocosSuspeitos ?? 0) + 1;
+          stamp(
+            `bloco sem candidato e sem resposta da loja (${vazios}/${MAX_EMPTY_CHUNKS}): ${classe.motivo}`,
+          );
           if (vazios >= MAX_EMPTY_CHUNKS) {
+            const passo = decidirBloqueio({
+              cooldownsUsados,
+              agora: Date.now(),
+              prazos: [prazo, prazoJanela],
+              cooldownMs: cooldownBloqueioMs(),
+              interrompido: interrupted,
+            });
+            if (passo === "cooldown") {
+              cooldownsUsados += 1;
+              resumo.cooldowns = cooldownsUsados;
+              stamp(
+                `possível problema no site: pausa de ${cooldownBloqueioMs() / 60_000} min antes de tentar de novo (única)`,
+              );
+              await esperar(cooldownBloqueioMs());
+              vazios = 0;
+              continue;
+            }
             parar(
               "site_bloqueado",
-              `${MAX_EMPTY_CHUNKS} blocos seguidos sem nenhum candidato (bloqueio do site?)`,
+              `${MAX_EMPTY_CHUNKS} blocos seguidos sem resposta utilizável da loja (problema no site?)`,
               1,
             );
             break;
           }
           continue;
         }
-        vazios = 0;
+        vazios = 0; // a definitive answer (candidate or unavailable product) proves the site responds
+        if (achados.size === 0) continue;
         if (deveParar()) break;
         stamp(`pontuando ${achados.size} candidato(s)`);
         await pontuarDentroDoLimite([...achados.values()]);
@@ -475,6 +547,7 @@ async function main() {
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
+    if (tmpAquisicao) fs.rmSync(tmpAquisicao, { recursive: true, force: true });
     escreverResumo();
     lock?.release();
   }

@@ -52,7 +52,12 @@ const cand = (key) => {
     produto,
     cor_codigo: cor,
     status: "pendente",
-    scoring_notes: { scored_at: "2026-12-04T20:05:00Z", policy: { decision: "auto_approve" } },
+    exige_aprovacao_humana: false,
+    scoring_notes: {
+      scored_at: "2026-12-04T20:05:00Z",
+      confidence: "high",
+      policy: { decision: "auto_approve", reasons: [] },
+    },
   };
 };
 const statusOk = {
@@ -66,7 +71,7 @@ const statusOk = {
 function deps(over = {}) {
   let t = T0;
   const calls = { lote: [], aprovar: [], pub: [], released: 0, orcamento: 0 };
-  return {
+  const d = {
     calls,
     now: () => (t += 1000),
     uuid: () => "exec-1",
@@ -83,7 +88,6 @@ function deps(over = {}) {
       calls.lote.push(o);
       return loteOk();
     },
-    lerCandidatos: async (keys) => keys.map(cand),
     aprovar: async (id) => {
       calls.aprovar.push(id);
       return { ok: true, publicacaoId: `pub-${id}` };
@@ -95,6 +99,16 @@ function deps(over = {}) {
     listarPublicacoesEsgotadas: async () => [],
     ...over,
   };
+  // The sweep reads the database: whatever the (possibly overridden) lote step scored is visible there.
+  let banco = [];
+  const executarLoteBase = d.executarLote;
+  d.executarLote = async (o) => {
+    const r = await executarLoteBase(o);
+    banco = (r.pontuados ?? []).map((k) => cand(k));
+    return r;
+  };
+  d.listarAprovaveis ??= async () => banco;
+  return d;
 }
 const persist = () => parsePipelineArgs(["--persist"]);
 const alertCodes = (r) => r.alertas.map((a) => a.codigo);

@@ -81,5 +81,14 @@ export function parseArgs(argv = process.argv.slice(2)) {
     truncated = true;
   }
 
-  return { items, limit, dryRun, persist, truncated, requestedCount: parsedItems.length };
+  const resumoJson = typeof flags["resumo-json"] === "string" ? flags["resumo-json"] : null;
+  return {
+    items,
+    limit,
+    dryRun,
+    persist,
+    truncated,
+    requestedCount: parsedItems.length,
+    resumoJson,
+  };
 }
