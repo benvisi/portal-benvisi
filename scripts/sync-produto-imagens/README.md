@@ -665,15 +665,15 @@ objection is `confidence-not-high`, spread over all eight categories):
   confidence when images are ambiguous" and "Prefer index null over a doubtful or redundant secondary"; with no
   definition of high/medium/low and no statement that an optional secondary must not drive the overall level,
   doubt about "is this close-up informative enough?" lowers the single confidence value that gates approval.
-- **The reason is not stored.** `limitations` (the model's own explanation) is validated but not persisted in
-  `scoring_notes`, so the exact reason cannot be audited per candidate.
+- **The reason is stored.** `limitations` (the model's own explanation) is persisted in the `limitacoes text[]`
+  column on every score, so the reason can be audited per candidate (an earlier version of this note wrongly said it was
+  not stored); in the sample it almost always reads "choosing the secondary is a judgement call".
 - Image count matters little (2–7 images: 19–36% non-high; 1 image: 0%; 8+: 16%).
 
-**Smallest safe improvement (needs your decision, not applied):** (1) persist `limitations` in `scoring_notes`
-(worker-only; audit trail); (2) define confidence in the prompt as certainty about product identity and the
+**Smallest safe improvement (needs your decision, not applied):** (1) define confidence in the prompt as certainty about product identity and the
 primary image only, and make the secondary's doubt show as `secondary.index = null` (rule `none`) plus a
-limitation rather than a lower confidence; (3) validate on the sample below with an explicit, capped paid re-score
-before touching any production behaviour; (4) only then consider a bounded policy change (for example approving a
+limitation rather than a lower confidence; (2) validate on the sample below with an explicit, capped paid re-score
+before touching any production behaviour; (3) only then consider a bounded policy change (for example approving a
 valid primary with _no_ secondary instead of a doubtful one). Doubtful secondaries must never be published
 automatically.
 
