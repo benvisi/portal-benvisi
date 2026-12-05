@@ -3225,6 +3225,16 @@ Operational record of the Lacoste product-image worker (`scripts/sync-produto-im
 - **Spending limits:** Anthropic workspace limit **US$125** (notification at US$15), organization limit **US$500**. Worker ledger limits **US$50/day, US$100/month, 500 evaluation attempts/day** (`AI_BUDGET_*`; the worker limit is the first line, the provider limits are the backstop). Automatic approval enabled for all eight categories, cap 500/day; publication stays at 20 per invocation (batches repeat).
 - **Pending validation:** the first real scheduled overnight execution (night of 2026-12-04 → 2026-12-05). Check `noturno-estado.json`, the window summaries and both Healthchecks.
 
+#### Product images — overnight reliability hotfix (2026-12-05)
+
+Follow-up to the first overnight run (419 acquired, 286 auto-approved, 400 published, 135 pending). Worker-only change (no migration, no schema or RPC change, no paid call):
+
+- **Approval sweep.** Automatic approval now offers every pending candidate with a stored high-confidence `auto_approve` verdict, whichever execution scored it (bounded, oldest first, paged; `--max-aprovacoes`, default 100). `aprovar_candidato_imagem_automatico` stays the only eligibility gate (kill switch, daily cap, policy versions, categories, human review, concurrency, idempotency). Candidate-level refusals are remembered 6 h locally so they are neither retried in a loop nor starve newer candidates. Interrupted executions are recovered by the next run.
+- **Independent stages.** A systemic acquisition/scoring failure no longer skips approval and publication; the run still ends as `falha_sistemica`/`erro` (alert, exit 1, Healthchecks `/fail`). In an overnight window, after a storefront failure with a full publication queue, further batches run with `--sem-aquisicao` (drain) before the window ends as the failure.
+- **Acquisition classification.** `site_bloqueado` counted any three consecutive blocks without candidates, i.e. also ordinary unavailable products. `acquire.mjs` now reports per-item evidence: only missing/unusable storefront answers (network error, challenge page, JSON without product and without 404, item exception) count towards a block; 404, other product or color fallback prove the site answers and reset it. One bounded cooldown (10 min) precedes giving up. No evasion of access restrictions.
+- **Confidence (investigation only).** The 110 confidence-only exceptions all have a valid primary; 88% use a discretionary secondary rule (`fabric_texture` 76%, `alternative_view` 12%) whose doubt lowers the single confidence value; the prompt does not define confidence and `limitations` is not stored. Recommendation and 20-candidate validation sample are in the worker README ("Confidence calibration"). No threshold, verdict or approval change was made; any re-score or policy change needs explicit authorization.
+- **Deployment:** new worker snapshot only (installation workflow unchanged); no database change.
+
 ### Card #48 — Observador Read-Only Role
 
 **Status: COMPLETE — released to Production 2026-11-30.** PR #33 merged into `main` (merge commit `9ac89c5`); Vercel deployment READY; all seven production database verification checks and all five product-owner production smoke tests passed; Trello Card #48 Done. Architecture decision: ADR-025.

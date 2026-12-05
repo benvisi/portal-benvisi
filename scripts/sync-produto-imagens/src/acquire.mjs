@@ -19,7 +19,9 @@ import {
   Outcome,
   SessionInitError,
 } from "./lacoste.mjs";
+import fs from "node:fs";
 import { EXIT_SESSION_INIT } from "./processos.mjs";
+import { resumirAquisicao } from "./aquisicao-classificacao.mjs";
 import { readAdmissionDeadline } from "./runtime.mjs";
 import {
   createWorkerClient,
@@ -51,6 +53,7 @@ async function processItem(session, supabase, execucaoId, { produto, cor }, { dr
       outcome: result.outcome,
       reason: result.reason,
       requestUrl: result.requestUrl,
+      sinalSite: result.sinalSite === true,
     };
   }
 
@@ -93,10 +96,11 @@ async function processItem(session, supabase, execucaoId, { produto, cor }, { dr
 }
 
 async function main() {
-  const { items, dryRun, limit, truncated, requestedCount } = parseArgs();
+  const { items, dryRun, limit, truncated, requestedCount, resumoJson } = parseArgs();
   const deadline = readAdmissionDeadline(); // window deadline: no new item after it
   if (Date.now() >= deadline) {
     console.log("Window deadline reached: nothing started.");
+    if (resumoJson) fs.writeFileSync(resumoJson, JSON.stringify(resumirAquisicao([])));
     return;
   }
 
@@ -171,6 +175,18 @@ async function main() {
         produtosProcessados: results.length,
         candidatosNovos,
       });
+    }
+  }
+
+  // Machine-readable per-item classification for lote.mjs (unavailable product vs site problem).
+  if (resumoJson) {
+    try {
+      fs.writeFileSync(
+        resumoJson,
+        JSON.stringify(resumirAquisicao(results, { fatal: Boolean(fatalError) }), null, 2),
+      );
+    } catch (e) {
+      console.error("could not write the acquisition summary:", e?.message ?? e);
     }
   }
 

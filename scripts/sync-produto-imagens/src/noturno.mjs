@@ -253,6 +253,7 @@ export function criarExecutorPipeline({
         `--max-publicacoes=${args.maxPublicacoes}`,
         `--resumo-json=${resumoFile}`,
       ];
+      if (args.semAquisicao) argv.push("--sem-aquisicao"); // drain mode after an acquisition failure
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
       const out = fs.openSync(logFile, "a");
       const child = spawn(process.execPath, argv, {

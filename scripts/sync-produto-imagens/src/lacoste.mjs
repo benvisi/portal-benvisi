@@ -145,17 +145,28 @@ export const Outcome = Object.freeze({
 // checked exactly against what was requested.
 function classify(requestedProduto, requestedCor, fetchResult) {
   if (fetchResult.fetchError) {
-    return { outcome: Outcome.NOT_FOUND, reason: `fetch_error: ${fetchResult.fetchError}` };
+    // No answer at all: a site/network/browser problem, not an unavailable product.
+    return {
+      outcome: Outcome.NOT_FOUND,
+      reason: `fetch_error: ${fetchResult.fetchError}`,
+      sinalSite: true,
+    };
   }
   const { httpStatus, json } = fetchResult;
   if (!json || typeof json !== "object") {
     return {
       outcome: Outcome.NOT_FOUND,
       reason: `non_json_response (http ${httpStatus}, body ${fetchResult.bodyLength ?? 0} chars)`,
+      sinalSite: true, // challenge/interstitial page or error body: no product-level answer
     };
   }
   if (json.status === 404 || !json.product) {
-    return { outcome: Outcome.NOT_FOUND, reason: `no_product (json.status=${json.status})` };
+    // Only an explicit 404 is a product-level answer; any other JSON without a product is not.
+    return {
+      outcome: Outcome.NOT_FOUND,
+      reason: `no_product (json.status=${json.status})`,
+      sinalSite: json.status !== 404,
+    };
   }
 
   const product = json.product;
@@ -200,7 +211,12 @@ export async function verifyAndAcquire(session, produto, cor) {
   const classified = classify(produto, cor, fetchResult);
 
   if (classified.outcome !== Outcome.EXACT_MATCH) {
-    return { outcome: classified.outcome, reason: classified.reason, requestUrl: fetchResult.url };
+    return {
+      outcome: classified.outcome,
+      reason: classified.reason,
+      requestUrl: fetchResult.url,
+      sinalSite: classified.sinalSite === true,
+    };
   }
 
   const product = classified.product;
