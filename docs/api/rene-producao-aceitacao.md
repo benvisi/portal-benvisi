@@ -55,3 +55,12 @@ Pass criteria: every row behaves as its Expected column says, the audit shows ex
 - Audit: all 19 endpoints were exercised at least once with `ok`; the only `escopo_negado` is the status-only test; the failed-authentication counters are the expected missing-credential checks of the smoke tests; no unknown endpoint.
 - Credentials, environment `prod`, Assistente guard, machine-identity coverage: PASS; no Assistente holds a `pode_*` flag.
 
+## Follow-up acceptance: inventory reconciliation endpoints (`20261207_101`), pending
+
+Not yet deployed. After runbook §11 step R5, accept when all of these hold (record only that they passed, not the figures):
+
+- `rene_estoque_total` returns `ok`, with `estoque_atualizado_em` from the latest hourly capture and `ultima_sincronizacao_falhou = false`.
+- `unidades_total` equals the Linx Manager stock total for the branch `LACOSTE SHOPPING  MANAUS`, including accessories and zero or negative groups (compare right after a capture; the manual steps are in the deployment README).
+- `rene_estoque_excecoes` lists the same number of items as `excecoes.total_ocorrencias`; the three unsupported categories read `indisponivel`, never zero.
+- The Consulta de Estoque, the barcode lookup and `rene_catalogo_*` give the same results as before the release.
+- The audit shows exactly the calls made, with `ok`; no failed authentications beyond the expected checks.

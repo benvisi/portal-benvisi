@@ -214,3 +214,9 @@ The ten migrations were applied in Production, the API was configured and activa
 ## Next action
 
 Day-1 and day-7 reviews (runbook §10), confirm local key-file cleanup; preflight correction (`8cdd26e`) merged in PR #39. The kill switches in the runbook §3 remain the emergency controls.
+
+## Inventory reconciliation release `20261207_101` (2026-12-07), prepared, not applied
+
+Owner-approved "Option B": preserve the Portal inventory pipeline unchanged and capture the original signed Linx aggregate and its exceptions separately. Branch `feat/rene-estoque-reconciliacao`. Adds `rene_estoque_total` and `rene_estoque_excecoes` (scope `catalogo`; 21 endpoints, 11 scopes), three access-restricted tables (current capture, its exceptions, bounded attempt log), and an after-sync capture step in `scripts/sync-estoque` that can never break the inventory sync. Reserved, defective and in-transit stock have no Linx source and are reported `indisponivel`, never zero. Endpoint contract: `rene-api.md` §1G. Deployment, rollback and the pending manual validations (live QA run, Linx Manager comparison): `supabase/deploy/20261207-rene-estoque-reconciliacao/README.md`.
+
+Verified so far: offline script tests; the SQL behaviour test and the consolidated regression (21 endpoints) on the PGlite harness; a rehearsal of `apply.sql` and `rollback.sql` on a Production look-alike (exact reversal); a read-only Linx probe that reproduces the Consulta figures and confirms no other branch contributes. **Pending:** QA live run with a temporary credential (revoke afterwards) and the QA fingerprint re-baseline; Linx Manager comparison; owner approval for each Production step.

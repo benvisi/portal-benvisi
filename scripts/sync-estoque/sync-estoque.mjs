@@ -51,6 +51,14 @@
 //     and price still apply, the previous mapping stays, a warning is logged
 //     and the check is marked pending for the next hourly run.
 //
+// Reconciliation capture (rene_estoque_total / rene_estoque_excecoes) runs
+// AFTER the passes above, from its own Linx read, and is completely isolated
+// from them (scripts/sync-estoque/estoque-reconciliacao.mjs): it publishes the
+// ORIGINAL signed Linx balance of the store plus the negative / divergent
+// exceptions into its own small snapshot, never reads or writes estoque_atual,
+// never changes this run's result or exit code, and records its own failures.
+// Skip it with --skip-reconciliation.
+//
 // Secrets come only from scripts/sync-estoque/.env (gitignored). Nothing is
 // ever logged that could expose a credential.
 // =============================================================================
@@ -67,6 +75,8 @@ import {
   normalizePriceExtraction,
   validatePriceExtraction,
 } from "./estoque-price-diff.mjs";
+
+import { runReconciliationCapture } from "./estoque-reconciliacao.mjs";
 
 import {
   ambiguityWarnings,
@@ -117,6 +127,9 @@ export function parseCliOptions(argv) {
     // Barcode-only counterpart of --allow-large-removal (deliberately separate,
     // so overriding the inventory guard never silently overrides this one).
     allowLargeBarcodeRemoval: argv.includes("--allow-large-barcode-removal"),
+    // Reconciliation capture (isolated from the inventory sync, see header).
+    skipReconciliation: argv.includes("--skip-reconciliation"),
+    allowEmptyCapture: argv.includes("--allow-empty-capture"),
   };
 }
 
@@ -498,6 +511,13 @@ export function createLinxSources(sql) {
       ),
     extractBarcodes: () =>
       runLinxQuery(sql, "linx-barcode-query.sql", (l) => ({ filial: l.filial }), " for barcodes"),
+    extractReconciliation: () =>
+      runLinxQuery(
+        sql,
+        "linx-reconciliacao-query.sql",
+        (l) => ({ filial: l.filial }),
+        " for the reconciliation balance",
+      ),
   };
 }
 
@@ -1355,10 +1375,32 @@ async function main() {
   });
   const sources = createLinxSources(sql);
 
+  let inventoryResult;
   if (opts.dryRun) {
-    await runDryRun(supabase, sources, opts);
+    inventoryResult = await runDryRun(supabase, sources, opts);
   } else {
-    await runReal(supabase, sources, opts);
+    inventoryResult = await runReal(supabase, sources, opts);
+  }
+
+  // Reconciliation capture: after, and isolated from, the inventory sync. It
+  // never throws and never touches process.exitCode. Skipped when another run
+  // holds the sync claim (that run performs its own capture).
+  if (opts.skipReconciliation) {
+    log("reconciliation capture: skipped (--skip-reconciliation)");
+  } else if (inventoryResult?.status === "busy") {
+    log("reconciliation capture: skipped (another sync run is in progress)");
+  } else {
+    try {
+      await runReconciliationCapture(supabase, sources, {
+        filial: getLinxConfig().filial,
+        dryRun: opts.dryRun,
+        allowEmpty: opts.allowEmptyCapture,
+        repairText: repairDoubleEncodedText,
+        log,
+      });
+    } catch (err) {
+      log(`WARNING: reconciliation capture failed unexpectedly: ${err?.message ?? err}`);
+    }
   }
 
   log(`done in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);

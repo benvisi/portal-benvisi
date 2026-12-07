@@ -189,3 +189,20 @@ Run by the owner in the Production SQL editor, with read-only verification by th
 - Search-term suggestions stay within the daily limit; the pending suggestion is moderated by a manager.
 - The overnight image worker's first cycles finish normally (observation only; the worker is not part of this release).
 - Day 7: audit volume, retention counters and a re-check of the kill-switch commands in §3.
+
+---
+
+## 11. Follow-up release: inventory reconciliation (`20261207_101`), prepared 2026-12-07, NOT applied
+
+Adds `rene_estoque_total` and `rene_estoque_excecoes` (21 endpoints, still 11 scopes, no new credential or scope: both use `catalogo`, so the existing 90-day credential works as soon as a capture exists). The first release above stays exactly as it was applied; this is a separate, incremental package with its own README, apply, rollback and verify scripts: `supabase/deploy/20261207-rene-estoque-reconciliacao/`.
+
+| Step | What | Who / approval |
+|---|---|---|
+| R1 | Backup / restore point; run `baseline.sql`; confirm no inventory sync is running | owner approves |
+| R2 | Paste `apply.sql` once (guards, migration and ledger row in one transaction) | owner approves each Production write |
+| R3 | `verify.sql` all `ok`; `prod_04_postcheck.sql` all PASS with the **21 / 11** assertions and row 25 | read-only |
+| R4 | Deploy the three sync-script files on APLSERVER (the old script keeps working against the new database; the new script skips with a warning against the old one). Scheduled task and `.env` unchanged | owner approves |
+| R5 | Observe the first hourly capture; call both endpoints; compare the total with Linx Manager | owner |
+| R6 | René starts the daily routine (README, "Handoff") | owner |
+
+Rollback: disable the two endpoints (non-destructive), or put the old script back and run `rollback.sql` (exact reversal, rehearsed). Day-1 review additions: `verify.sql`, the last two rows of `prod_04_postcheck.sql` (capture age and failed attempts), and the audit for `estoque_total` / `estoque_excecoes`. The 19-endpoint expectations in §10 and in the acceptance record describe the first release and stay as historical record.

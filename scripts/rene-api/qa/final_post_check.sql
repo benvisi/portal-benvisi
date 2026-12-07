@@ -7,6 +7,9 @@
 -- Rebaselined 2026-12-03 after the amended 20261127_101 (Assistente permission guard: +1 function, api_assistente_sem_permissoes,
 -- and its trigger on funcionarios): 315 objects, fingerprint 61d7a38d7c0650944fda0857c8143267. This is the state of QA AFTER
 -- qa_reconcile_20261127_101.sql has been applied; before that (314 objects, f46aec81574ad47f15a2751606070cf4) this check reports FAIL.
+-- 2026-12-07: 20261207_101 (inventory reconciliation: 21 endpoints) adds 12 objects (3 tables, 1 identity sequence, 8 functions):
+-- 327 objects. The new fingerprint can only be read from QA AFTER that migration is applied there: run this check once, copy the
+-- printed value into 'schema fingerprint' below (it reads FAIL, by design, until then).
 -- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
@@ -51,8 +54,8 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '315'), ('schema fingerprint', '61d7a38d7c0650944fda0857c8143267'),
-    ('rene_* endpoints', '19'), ('active catalogued endpoints', '19'),
+    ('schema objects', '327'), ('schema fingerprint', 'PENDING_REBASELINE_AFTER_20261207_101'),
+    ('rene_* endpoints', '21'), ('active catalogued endpoints', '21'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),
     ('API credentials', '3'), ('ACTIVE API credentials', '0'), ('test credentials rene_qa_0000*', '0'),

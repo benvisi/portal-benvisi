@@ -226,10 +226,17 @@ class PreflightEPostcheck(unittest.TestCase):
         self.assertIn("none of the ten René versions or names is registered", sql)
         self.assertNotIn("YYYYMMDD_NNN", sql)
 
-    def test_postcheck_expects_baseline_plus_ten_rows(self):
+    def test_postcheck_expects_at_least_baseline_plus_ten_rows(self):
+        # ">=": later releases (e.g. 20261207_101) legitimately add ledger rows after the ten René ones.
         sql = ler("scripts/rene-api/prod/prod_04_postcheck.sql")
-        self.assertIn(f"= {lv.BASELINE['rows'] + len(lv.ARQUIVOS)}", sql)
+        self.assertIn(f">= {lv.BASELINE['rows'] + len(lv.ARQUIVOS)}", sql)
         self.assertIn("trg_assistente_sem_permissoes", sql)
+
+    def test_postcheck_expects_21_endpoints_and_the_reconciliation_release(self):
+        sql = ler("scripts/rene-api/prod/prod_04_postcheck.sql")
+        self.assertIn("pronamespace = 'public'::regnamespace) = 21", sql)
+        self.assertIn("(select count(*) from public.api_endpoints) = 21", sql)
+        self.assertIn("20261207_101_add_rene_estoque_reconciliacao", sql)
 
     def test_templates_have_no_leftover_placeholders(self):
         for nome in checks.ALVOS:
@@ -278,7 +285,7 @@ class GuardaDoAssistente(unittest.TestCase):
     def test_qa_package_requires_the_reconciliation(self):
         pacote = ler("scripts/rene-api/qa/qa_validation_package.sql")
         self.assertIn("PRECONDITION FAILED: apply scripts/rene-api/qa/qa_reconcile_20261127_101.sql", pacote)
-        self.assertIn("'schema objects', '315'", pacote)
+        self.assertIn("'schema objects', '327'", pacote)
 
     def test_funcionarios_permission_columns_are_all_covered(self):
         # Every boolean permission column that any migration adds to funcionarios is named pode_*, so the trigger covers it.
@@ -286,6 +293,46 @@ class GuardaDoAssistente(unittest.TestCase):
             t = arq.read_bytes().decode("utf-8")
             for col in re.findall(r"alter table public\.funcionarios\s+add column (\w+) boolean", t, re.I):
                 self.assertTrue(col.startswith("pode_") or col in ("is_active", "escala_grupo_gestao"), f"{arq.name}: {col} would escape the Assistente guard")
+
+
+class ReleaseReconciliacaoTests(unittest.TestCase):
+    """Production package of 20261207_101 (inventory reconciliation)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rel = carregar("build_release_reconciliacao")
+        cls.aplicar = ler("supabase/deploy/20261207-rene-estoque-reconciliacao/apply.sql")
+        cls.reverter = ler("supabase/deploy/20261207-rene-estoque-reconciliacao/rollback.sql")
+
+    def test_generated_files_are_current(self):
+        self.assertEqual(self.aplicar, self.rel.construir_aplicar())
+        self.assertEqual(self.reverter, self.rel.construir_rollback())
+
+    def test_apply_is_one_transaction_with_the_ledger_row(self):
+        self.assertEqual(len(re.findall(r"^begin;$", self.aplicar, re.M)), 1)
+        self.assertEqual(len(re.findall(r"^commit;$", self.aplicar, re.M)), 1)
+        self.assertNotRegex(self.aplicar, r"(?im)^rollback;")
+        self.assertIn("insert into supabase_migrations.schema_migrations (version, name) values ('20261207000001', '20261207_101_add_rene_estoque_reconciliacao')", self.aplicar)
+        self.assertLess(self.aplicar.index("create table public.estoque_linx_captura"), self.aplicar.index("insert into supabase_migrations"))
+
+    def test_apply_refuses_unsafe_states(self):
+        for chave in ("api_config.ambiente must be prod", "already registered in the ledger", "ledger already holds a version >=",
+                      "expected the 19 first-release", "capture tables already exist", "an inventory sync is running"):
+            self.assertIn(chave, self.aplicar)
+
+    def test_version_sorts_after_production_latest_and_ledger_name_is_the_file_name(self):
+        self.assertGreater(self.rel.VERSAO, "20261205230221")
+        self.assertEqual(len(self.rel.VERSAO), 14)
+        self.assertTrue((RAIZ / "supabase/migrations" / (self.rel.NOME + ".sql")).exists())
+
+    def test_rollback_removes_the_ledger_row_and_never_touches_inventory(self):
+        self.assertIn("delete from supabase_migrations.schema_migrations where version = '20261207000001'", self.reverter)
+        for proibido in ("estoque_atual", "estoque_aplicar_sync", "api_credenciais"):
+            self.assertNotRegex(self.reverter, rf"(?i)(delete from|drop table|update)\s+public\.{proibido}")
+        self.assertEqual(len(re.findall(r"^commit;$", self.reverter, re.M)), 1)
+
+    def test_historical_first_release_is_untouched(self):
+        self.assertNotIn("estoque_linx_captura", ler("scripts/rene-api/prod/rene_api_prod_migrations.sql"))
 
 
 if __name__ == "__main__":

@@ -66,3 +66,10 @@ python3 -I /workspace/portal-benvisi/smoke_rene.py --ambiente prod --etapa aprov
 ```
 
 **8. Parar tudo.** Se algo parecer errado (dados que não deveriam aparecer, pedidos estranhos, resposta com informação de funcionário na fase 0 a 1b), **pare de consultar** e avise o dono imediatamente.
+
+**9. Conciliação diária do estoque (somente depois que o dono avisar que a versão 20261207_101 está em produção).**
+- `rene_estoque_total` (sem parâmetros): use `dados.unidades_total` (saldo ORIGINAL do Linx da loja inteira, com sinal; acessórios e saldos zero ou negativos incluídos). Informe sempre junto a hora `estoque_atualizado_em`. Se `ultima_sincronizacao_falhou` for verdadeiro ou `desatualizado` for verdadeiro, avise o dono em vez de tratar o número como atual.
+- Se a resposta for `ESTOQUE_INDISPONIVEL`, **não** preencha zero: não há captura válida; avise o dono.
+- `rene_estoque_excecoes`: detalhe das exceções (estoque negativo por referência/cor e por tamanho; divergência entre o agregado e os tamanhos). Para listas longas, repita a chamada com `p_apos = paginacao.proxima_apos` e o mesmo `p_captura_id` até `paginacao.completo` ser verdadeiro; se vier `CAPTURA_ALTERADA`, recomece pela primeira página.
+- Reservado, defeituoso e em trânsito aparecem como `indisponivel` (o Linx não registra): diga que **não é possível informar**, nunca "zero".
+- Esta consulta **não** é a Consulta de Estoque: a Consulta só mostra grupos com saldo positivo e mostra células negativas como zero; por isso os números podem diferir de propósito.

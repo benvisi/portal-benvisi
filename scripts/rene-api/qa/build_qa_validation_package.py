@@ -2,7 +2,7 @@
 
 Concatenates, in this order, into scripts/rene-api/qa/qa_validation_package.sql:
   0. a precondition: qa_reconcile_20261127_101.sql must already have been applied to QA (the amended foundation)
-  1. rene_api_qa_runner.sql      the 16 transactional steps (9 suites + 7 rollback rehearsals)
+  1. rene_api_qa_runner.sql      the 17 transactional steps (10 suites + 7 rollback rehearsals)
   2. prod_rehearsals.sql         the Production-path rehearsal (activation, rollback, ledger, phasing)
   3. final_post_check.sql        the read-only post-check (its result grid is the LAST result)
 Everything before the post-check ends in ROLLBACK, so the QA database is left as it was.

@@ -22,9 +22,10 @@ begin
     raise exception 'ABORTADO: ambiente is not nao_configurado (already activated, or this is not the inactive Production database)';
   end if;
   select count(*) into v_n from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace;
-  if v_n <> 19 then raise exception 'ABORTADO: expected 19 rene_* endpoints, found %', v_n; end if;
+  -- 19 = the ten-migration release; 21 = plus 20261207_101 (inventory reconciliation).
+  if v_n not in (19, 21) then raise exception 'ABORTADO: expected 19 or 21 rene_* endpoints, found %', v_n; end if;
   select count(*) into v_n from public.api_endpoints where ativo;
-  if v_n <> 19 then raise exception 'ABORTADO: expected 19 active catalogued endpoints, found %', v_n; end if;
+  if v_n not in (19, 21) then raise exception 'ABORTADO: expected 19 or 21 active catalogued endpoints, found %', v_n; end if;
   select count(*) into v_n from public.api_escopos;
   if v_n <> 11 then raise exception 'ABORTADO: expected 11 scopes, found %', v_n; end if;
   if position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) = 0 then
