@@ -73,10 +73,13 @@ $guarda$;
 --     (ES1..ES48 < 0) are different things. The size cells do not necessarily
 --     add up to the aggregate, so the two are reported separately and never
 --     summed together; aggregate-vs-cells differences are their own list.
---   * reserved, defective and in-transit merchandise: Linx stores no such
---     quantity in ESTOQUE_PRODUTOS or anywhere else in the database (no column
---     of that meaning exists), so the three categories are reported
---     "indisponivel", never as zero.
+--   * reserved, defective and in-transit merchandise: no source was identified
+--     in Linx. ESTOQUE_PRODUTOS holds only the per-size balances and the
+--     aggregate, and a name search of INFORMATION_SCHEMA (2026-12-07) found no
+--     table or column about reserved, defective or in-transit stock. The three
+--     categories are therefore reported "indisponivel" (unknown), never as
+--     zero: the owner says the store does not use those features, but that is
+--     not something this capture verifies.
 --
 -- Additive only: two endpoints, no new scope (reuses `catalogo`), no new
 -- authentication path, no change to any existing function or table.
@@ -89,7 +92,8 @@ $guarda$;
 create table public.estoque_linx_captura (
   id smallint primary key default 1 check (id = 1),
   captura_id uuid not null default gen_random_uuid(),
-  -- When the sync finished reading Linx. This is the freshness timestamp.
+  -- Instant just BEFORE the Linx read was issued (a snapshot is taken at or after
+  -- it, so this never overstates freshness). This is the freshness timestamp.
   fonte_lida_em timestamptz not null,
   publicado_em timestamptz not null default now(),
   filial text not null check (length(btrim(filial)) between 1 and 80),
@@ -435,7 +439,7 @@ as $$
 $$;
 
 -- The four standard categories with availability. detectado / zero describe a
--- category the source can report; indisponivel means Linx has no such quantity
+-- category the source can report; indisponivel means no Linx source was identified
 -- (null counts, never 0). Aggregate-level and size-level negatives stay in
 -- separate levels and are never added together.
 create or replace function public.api_estoque_categorias(p_c public.estoque_linx_captura)
@@ -456,11 +460,11 @@ as $$
       'motivo', null
     ),
     jsonb_build_object('codigo', 'estoque_reservado', 'status', 'indisponivel', 'ocorrencias', null, 'niveis', null,
-      'motivo', coalesce(p_c.categorias -> 'estoque_reservado' ->> 'motivo', 'sem fonte no Linx')),
+      'motivo', coalesce(p_c.categorias -> 'estoque_reservado' ->> 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero')),
     jsonb_build_object('codigo', 'estoque_defeituoso', 'status', 'indisponivel', 'ocorrencias', null, 'niveis', null,
-      'motivo', coalesce(p_c.categorias -> 'estoque_defeituoso' ->> 'motivo', 'sem fonte no Linx')),
+      'motivo', coalesce(p_c.categorias -> 'estoque_defeituoso' ->> 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero')),
     jsonb_build_object('codigo', 'estoque_em_transito', 'status', 'indisponivel', 'ocorrencias', null, 'niveis', null,
-      'motivo', coalesce(p_c.categorias -> 'estoque_em_transito' ->> 'motivo', 'sem fonte no Linx'))
+      'motivo', coalesce(p_c.categorias -> 'estoque_em_transito' ->> 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'))
   );
 $$;
 

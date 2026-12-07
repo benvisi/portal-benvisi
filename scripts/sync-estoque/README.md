@@ -92,7 +92,7 @@ in a single statement (one consistent snapshot), summarizes it in memory (`estoq
   `estoque_reconciliacao_publicar` yet (release `20261207_101` not applied: `migracao_ausente`).
 - `--dry-run` builds the summary and prints it without writing. An empty Linx result is an error (`EMPTY_SOURCE`) unless `--allow-empty-capture`.
 - Validation errors (`FILIAL_MISMATCH`, `DUPLICATE_GROUP`, `INVALID_QUANTITY`, `INVALID_KEY`, `TOO_MANY_EXCEPTIONS` > 10,000) fail the capture; nothing partial is published.
-- Reserved, defective and in-transit quantities do not exist in Linx; they are declared unavailable, never zero.
+- Reserved, defective and in-transit quantities: no Linx source was identified (name search of the schema, 2026-12-07), so they are declared unavailable (unknown), never zero.
 
 Offline tests (no network, no secrets): `node scripts/sync-estoque/test-reconciliacao.mjs`.
 

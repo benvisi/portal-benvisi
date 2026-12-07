@@ -50,15 +50,15 @@ const CATEGORIAS = {
   estoque_negativo: { status: "disponivel" },
   estoque_reservado: {
     status: "indisponivel",
-    motivo: "sem fonte no Linx: nenhuma coluna ou tabela registra estoque reservado",
+    motivo: "sem fonte identificada no Linx: quantidade desconhecida, nunca zero",
   },
   estoque_defeituoso: {
     status: "indisponivel",
-    motivo: "sem fonte no Linx: nenhuma coluna ou tabela registra estoque defeituoso",
+    motivo: "sem fonte identificada no Linx: quantidade desconhecida, nunca zero",
   },
   estoque_em_transito: {
     status: "indisponivel",
-    motivo: "sem fonte no Linx: nenhuma coluna ou tabela registra estoque em transito",
+    motivo: "sem fonte identificada no Linx: quantidade desconhecida, nunca zero",
   },
 };
 
@@ -322,8 +322,11 @@ export async function runReconciliationCapture(supabase, sources, opts) {
 
   let captured;
   try {
-    const rows = await sources.extractReconciliation();
+    // The source time is taken BEFORE the Linx statement is issued: the statement reads one
+    // snapshot taken at or after this instant, so the stamp can understate the freshness of
+    // the data by the length of the read but never overstate it.
     const lidoEm = now();
+    const rows = await sources.extractReconciliation();
     const summary = summarizeLinxCapture(rows, {
       filial: opts.filial,
       repairText: opts.repairText,

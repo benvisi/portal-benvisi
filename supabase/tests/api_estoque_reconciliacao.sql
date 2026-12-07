@@ -42,9 +42,9 @@ returns jsonb language sql as $f$
     'celulas_sem_rotulo_com_saldo', 1, 'unidades_sem_rotulo', 1,
     'categorias', jsonb_build_object(
       'estoque_negativo', jsonb_build_object('status', 'disponivel'),
-      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'))
+      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'))
   ) || p_extra;
 $f$;
 

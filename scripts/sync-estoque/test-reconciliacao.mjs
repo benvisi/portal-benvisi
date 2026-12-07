@@ -318,9 +318,15 @@ console.log("\nrunReconciliationCapture — isolation and error recording");
         error: null,
       }),
     });
+    let readIssuedAt;
     const r = await runReconciliationCapture(
       sb,
-      { extractReconciliation: async () => fixture() },
+      {
+        extractReconciliation: async () => {
+          readIssuedAt = now(); // a moment strictly inside the read (the fake clock ticks per call)
+          return fixture();
+        },
+      },
       { filial: FILIAL, log, now },
     );
     const call = sb.calls[0];
@@ -338,8 +344,9 @@ console.log("\nrunReconciliationCapture — isolation and error recording");
         call.args.p_excecoes.length === 6,
     );
     check(
-      "source read time is the moment AFTER the read, not before it",
-      new Date(call.args.p_fonte_lida_em) > new Date(call.args.p_iniciado_em),
+      "source time is taken BEFORE the Linx statement is issued: never later than the read itself",
+      new Date(call.args.p_fonte_lida_em) < readIssuedAt &&
+        new Date(call.args.p_fonte_lida_em) >= new Date(call.args.p_iniciado_em),
     );
   }
   // extraction failure -> recorded, never thrown

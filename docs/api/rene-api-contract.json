@@ -113,7 +113,7 @@
         "unidades_total": "int com sinal (saldo ORIGINAL do Linx, loja inteira; negativos reduzem o total)",
         "unidades_positivas": "int", "unidades_negativas": "int (<= 0; negativos de nível agregado, já incluídos em unidades_total)",
         "referencias_com_estoque": "int", "skus_com_estoque": "int",
-        "estoque_atualizado_em": "timestamptz (fim da leitura do Linx desta captura)", "idade_minutos": "int", "desatualizado": "boolean (mais de 24 h)",
+        "estoque_atualizado_em": "timestamptz (instante imediatamente ANTES da consulta ao Linx desta captura; nunca superestima o frescor)", "idade_minutos": "int", "desatualizado": "boolean (mais de 24 h)",
         "ultima_sincronizacao_falhou": "boolean (falha de captura ou de sincronização DEPOIS da captura atual)",
         "captura_id": "uuid",
         "fonte": { "sistema": "'linx'", "tabela": "'ESTOQUE_PRODUTOS'", "filial": "string", "versao_consulta": "string" },
@@ -126,7 +126,8 @@
       },
       "meta_extra": ["estoque_atualizado_em", "captura_id"],
       "erros": { "ESTOQUE_INDISPONIVEL": "Nenhuma captura válida existe (ainda). NÃO é zero: não preencher a planilha, avisar o operador. Um estoque realmente vazio, capturado com sucesso, devolve unidades_total = 0." },
-      "definicao": "Soma com sinal da coluna agregada ESTOQUE de ESTOQUE_PRODUTOS da filial LACOSTE SHOPPING  MANAUS (dois espaços antes de MANAUS), incluindo acessórios e grupos com saldo zero ou negativo, ANTES do filtro e do truncamento a zero da Consulta de Estoque (que continua inalterada). Reservado, defeituoso e em trânsito não existem no Linx: status 'indisponivel', nunca zero. Negativo agregado (já dentro do total) e célula de tamanho negativa (apenas listada) são níveis distintos e nunca são somados. O frescor é o da captura, não o da Consulta; a captura mais recente nunca é carimbada como nova."
+      "regra_de_uso": "Atualizar a célula B2 da planilha SOMENTE se: ok = true, ultima_sincronizacao_falhou = false, idade_minutos <= 720 e desatualizado = false. Caso contrário manter B2 como está, avisar o dono com o motivo, nunca apagar B2 e nunca escrever 0 no lugar de dado indisponível, antigo ou com falha.",
+      "definicao": "Soma com sinal da coluna agregada ESTOQUE de ESTOQUE_PRODUTOS da filial LACOSTE SHOPPING  MANAUS (dois espaços antes de MANAUS), incluindo acessórios e grupos com saldo zero ou negativo, ANTES do filtro e do truncamento a zero da Consulta de Estoque (que continua inalterada). Reservado, defeituoso e em trânsito: nenhuma fonte foi identificada no esquema do Linx (busca por nome em INFORMATION_SCHEMA, 2026-12-07), então status 'indisponivel' (desconhecido), NUNCA zero; isso não prova que o valor seja zero. Negativo agregado (já dentro do total) e célula de tamanho negativa (apenas listada) são níveis distintos e nunca são somados. O frescor é o da captura, não o da Consulta; a captura mais recente nunca é carimbada como nova."
     },
     {
       "nome": "rene_estoque_excecoes", "escopo": "catalogo", "codigo_auditoria": "estoque_excecoes",

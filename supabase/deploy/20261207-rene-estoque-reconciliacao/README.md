@@ -64,12 +64,13 @@ Hence the order is database first, script second, and either can be rolled back 
 
 ## Handoff for René's daily routine (after step 6)
 
-1. Call `rene_estoque_total` (no parameters). Write `dados.unidades_total` in the reconciliation sheet cell (B2) together with `dados.estoque_atualizado_em` (Manaus time).
-2. If `ultima_sincronizacao_falhou` or `desatualizado` is `true`, still report the figure but flag it to the owner as possibly stale. If the answer is `ESTOQUE_INDISPONIVEL`, leave the cell empty and tell the owner; never write 0.
+1. Call `rene_estoque_total` (no parameters).
+2. **Update B2 with `dados.unidades_total` only when all of these hold:** `ok` is true; `ultima_sincronizacao_falhou` is `false`; `idade_minutos` is at most 720 (12 h); `desatualizado` is `false`. Report `estoque_atualizado_em` (Manaus time) with it.
+   Otherwise **leave B2 exactly as it is** and tell the owner why (error code, flag or age). Never clear B2 and never write 0 in place of unavailable, stale or failed data.
 3. Call `rene_estoque_excecoes` for the detail: page with `p_apos = paginacao.proxima_apos` and the first page's `captura_id` as `p_captura_id` until `paginacao.completo` is `true`; restart on `CAPTURA_ALTERADA`.
-4. Say "cannot be reported" (not "zero") for reserved, defective and in-transit stock: Linx records none of them (`status = indisponivel`).
+4. Say "cannot be reported" (not "zero") for reserved, defective and in-transit stock: no Linx source was identified for them (`status = indisponivel`, unknown). This is not a statement that they are zero.
 
-Timing: the hourly sync runs 09:55-22:55 (Manaus). A 06:30 call reads the evening capture, about 7.5 hours old, which is correct but not "this morning". Getting a morning capture needs an extra scheduled run of the sync script on APLSERVER; that is a scheduled-task change and needs the owner's approval. It is **not** part of this release.
+Timing: the hourly sync runs 09:55-22:55 (Manaus). A 06:30 call is expected to read the previous evening's last successful capture, about 7.5 hours old; that satisfies the freshness rule above. It is correct but not "this morning". Getting a morning capture needs an extra scheduled run of the sync script on APLSERVER; that is a scheduled-task change and needs the owner's approval. It is **not** part of this release.
 
 ## Rollback
 
@@ -88,29 +89,48 @@ No inventory data, credential or existing function is touched by either directio
 
 ## Validation record
 
-- Offline: 43 script checks (`node scripts/sync-estoque/test-reconciliacao.mjs`), the SQL behaviour test
-  `supabase/tests/api_estoque_reconciliacao.sql` and the consolidated regression (21 endpoints) pass on the PGlite harness.
+Offline (PGlite harness, no network):
+- 43 script checks (`node scripts/sync-estoque/test-reconciliacao.mjs`) and the 78 existing inventory-sync checks;
+  the SQL behaviour test `supabase/tests/api_estoque_reconciliacao.sql` (17th QA step) and the consolidated regression (21 endpoints).
 - Package rehearsal on a Production look-alike (harness database without the migration, `ambiente = prod`, ledger with later rows):
   apply (21 endpoints, +12 objects, ledger row in the same transaction); a second apply is refused; refusals when the ledger holds a higher version,
   on a non-Production database, and while a sync is running (each leaves nothing behind); rollback is an exact reversal and idempotent.
-- Read-only Linx probe (no write): the new query and summarizer reproduce the figures the Consulta de Estoque publishes (groups, units, SKUs, references)
-  exactly, and no other branch contributes.
+- Live-REST kit (`scripts/rene-api/qa/qa_live_estoque_passos.sql` + `teste_http_estoque_qa.py`) exercised end to end against the real RPC code behind a local
+  HTTP shim: missing capture, success, scope denial, authentication, pagination, capture replacement, failure flag and recovery, disabled endpoints, the
+  60-per-minute limit (80 concurrent calls: 60 admitted) and revocation; cleanup returns the database to its starting state.
+- The schema delta is exactly 12 new objects (3 tables, 1 identity sequence, 8 functions); 0 existing objects change, 0 are removed.
+
+Read-only against the real systems (2026-12-07):
+- Production: ledger latest `20261205230221` (109 rows), so version `20261207000001` sorts after it; 19 endpoints, 11 scopes, no capture tables, no name collisions;
+  every table/column/function the new code uses exists with the expected shape; `baseline.sql` runs. `origin/main` has nothing newer than this branch.
+- Linx: the new query and summarizer reproduce the figures the Consulta de Estoque publishes (positive groups and references identical; units differ only by the sales
+  made since the last hourly sync) and no other branch contributes. The signed total equals the sum of the size cells (no aggregate-vs-cells divergence at the time).
 
 ## Pending manual validation
 
-**QA live run (not done from this session; the QA write was declined).** In the QA SQL editor (`fupdeihsucacsprunljk`), as Joshua:
-1. Paste `supabase/migrations/20261207_101_add_rene_estoque_reconciliacao.sql`.
-2. Paste `scripts/rene-api/qa/rene_api_qa_runner.sql` (17 steps, including S17 `api_estoque_reconciliacao.sql`). All steps must report PASS.
-3. Re-baseline the QA schema fingerprint: run `scripts/rene-api/qa/final_post_check.sql`, copy the fingerprint it reports into the
-   `PENDING_REBASELINE_AFTER_20261207_101` placeholder and the object count (327 expected), then rebuild the QA package (`build_qa_validation_package.py`).
-4. Smoke test with a **temporary** QA credential: create one with `scripts/rene-api/gerar_credencial.py` (QA default; it prints only the SQL to paste, the secret goes to a file outside the repo), call both endpoints once with `curl` or a short Python call
-   (`POST {url}/rest/v1/rpc/rene_estoque_total`, header `X-Rene-Api-Key`, never in the URL; `smoke_rene.py` only covers `rene_status` and `rene_catalogo_buscar`), expect `ESTOQUE_INDISPONIVEL` until a capture exists,
-   run the new script once against QA (`--dry-run` first), call again and expect `ok: true`; then **revoke the credential** and confirm it answers `NAO_AUTENTICADO`.
+**A. Live QA run (needs the person who can paste into the QA SQL editor; the connector declined the write when this was attempted).**
+QA project `fupdeihsucacsprunljk`, as `postgres`. The baseline read today: environment `qa`, 19 endpoints, 11 scopes, 3 credentials (all revoked),
+98 audit rows, schema fingerprint `61d7a38d7c0650944fda0857c8143267` over 315 objects, no sync running, no capture tables.
+1. Paste `supabase/migrations/20261207_101_add_rene_estoque_reconciliacao.sql` (one transaction).
+2. Paste `scripts/rene-api/qa/rene_api_qa_runner.sql`: 17 steps, every one must report PASS (step 17 is `api_estoque_reconciliacao.sql`). Fictional data only, rolled back.
+3. Run `scripts/rene-api/qa/final_post_check.sql` (read-only). Required: `reconciliation objects` = 12 and `fingerprint of the objects that existed before` =
+   `61d7a38d…` (these two prove that every schema difference is the expected one), `schema objects` = 327, endpoints 21. Only then copy the printed full
+   `schema fingerprint` into the expected value of that check (replace `PENDING_REBASELINE_AFTER_20261207_101`), rebuild with
+   `python -I scripts/rene-api/qa/build_qa_validation_package.py` and commit. Never copy a fingerprint whose two proof rows do not pass.
+4. Live REST test with temporary credentials (label `QA estoque live`): create two with `scripts/rene-api/gerar_credencial.py --ambiente qa --rotulo "QA estoque live"`,
+   one with `--escopos status,catalogo` and one with `--escopos status`, paste each printed `select public.api_provisionar_credencial(...)`; set
+   `RENE_API_URL`, `RENE_API_ANON_KEY`, `RENE_API_KEY_FILE`, `RENE_API_KEY_FILE_SEM_ESCOPO`; then alternate the SQL steps of `qa_live_estoque_passos.sql` with the phases of
+   `python -I scripts/rene-api/qa/teste_http_estoque_qa.py <phase>` in the order printed in the SQL file header (PASSO 0, `sem_captura`, PASSO 1, `captura_a`, ... PASSO 7, `revogada`, PASSO 8).
+   Every phase must end `ALL PASS`; PASSO 8 deletes the temporary credentials, their audit rows, the failure counters and every fixture and returns the counts of PASSO 0.
+5. Delete the key files. Re-run `final_post_check.sql`: all PASS.
 
-**Linx Manager comparison (not done; needs a person with a Linx Manager login).**
-1. Open the stock-by-product report of Linx Manager for the branch `LACOSTE SHOPPING  MANAUS` (two spaces) only.
-2. Include accessories and products whose stock is zero or negative; do not filter by "estoque > 0"; group by product/colour, not by size.
-3. Read the grand total of the stock column. It is the signed sum and may be lower than a total that excludes negatives.
-4. Run the new query read-only or call `rene_estoque_total` right after a sync and compare `unidades_total` with that figure
-   (sales or receipts between the two moments explain small differences; compare `estoque_atualizado_em`).
-5. Record the result in `docs/api/rene-api-progress.md`.
+**B. Linx Manager comparison (needs a Linx Manager login; not done).**
+1. In the Production Supabase SQL editor (read-only) or via `rene_estoque_total`, note the capture's `unidades_total` and `estoque_atualizado_em`. For the same moment, read
+   `select sum(ESTOQUE) from ESTOQUE_PRODUTOS where FILIAL = 'LACOSTE SHOPPING  MANAUS'` in SSMS on `Lacoste_60420` (two spaces before MANAUS; read-only). They must match (same source; any
+   difference is sales or receipts between the two moments).
+2. In Linx Manager open the stock-position report (posição de estoque) for the branch of the Manaus store, all products and colours, accessories included, with **no** "only positive" or
+   "hide zero" filter, grouped by product/colour (not by size). Read the grand total of the stock column.
+3. Compare it with step 1. Equal: the definition is confirmed. Different: record both figures and the report's filters and stop; do not change the definition.
+4. **Branch check.** The Linx table also holds rows for a branch spelled with a single space (`LACOSTE SHOPPING MANAUS`, about 4,000 rows) besides the two-space spelling the owner named
+   (about 5,900 rows). Confirm in Linx Manager that the Manaus store of the report is the two-space branch and what the single-space one is. The capture uses only the two-space branch, as approved.
+5. Record only that the comparison matched (not the figures) in `docs/api/rene-api-progress.md`.

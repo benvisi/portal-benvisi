@@ -528,12 +528,27 @@ The Portal's Consulta de Estoque (`estoque_atual`, and `rene_catalogo_*`) is del
 | Negative size cell | One size position (`ES1`..`ES48`) below zero. Listed (`nivel = "sku"`) but **not** added to the aggregate figures: the size cells of a group do not necessarily add up to its aggregate. The Consulta shows these as 0. |
 | Aggregate vs size cells | A group whose aggregate differs from the sum of its cells is reported in a separate informational list (`categoria = "divergencia_agregado_tamanhos"`, `quantidade = agregado - soma_celulas`). It is never summed with the negatives. |
 | `referencias_com_estoque`, `skus_com_estoque` | Product references and (reference, colour, size) cells with a positive quantity on a labelled position, counted in groups whose aggregate is positive: the same definition the Consulta uses. |
-| Categories | `estoque_negativo`: detected from Linx. `estoque_reservado`, `estoque_defeituoso`, `estoque_em_transito`: **`indisponivel`**. Linx stores no such quantity (the store does not use those features and no column of that meaning exists), so they are never reported as zero. `status` is one of `detectado` (occurrences found), `zero` (the source supports the category and found none) or `indisponivel` (no source; `ocorrencias` is `null`). |
-| Freshness | `dados.estoque_atualizado_em` and `meta.estoque_atualizado_em` are the same value: when the sync finished reading Linx for **this** capture. It is not the Consulta sync time. `idade_minutos` and `desatualizado` (older than 24 h) are derived from it. A capture is never re-stamped: an older read can never be published as fresh. |
+| Categories | `estoque_negativo`: detected from Linx. `estoque_reservado`, `estoque_defeituoso`, `estoque_em_transito`: **`indisponivel`**. No Linx source for them was identified (see below), so they are reported as unavailable (unknown) and are **never** reported as zero. `status` is one of `detectado` (occurrences found), `zero` (the source supports the category and found none) or `indisponivel` (no source; `ocorrencias` is `null`). |
+| Freshness | `dados.estoque_atualizado_em` and `meta.estoque_atualizado_em` are the same value: the instant just **before** the Linx statement for **this** capture was issued (the statement reads one snapshot taken at or after it, so the stamp can understate the freshness of the data by the length of the read, never overstate it). It is not the Consulta sync time. `idade_minutos` and `desatualizado` (older than 24 h) are derived from it. A capture is never re-stamped: an older read can never be published as fresh. |
 | Failure | `ultima_sincronizacao_falhou` is `true` when a capture attempt or an inventory sync failed **after** the capture currently held. The totals shown are then the last good capture (see its age). |
 | Consistency | Totals, exception details, categories and freshness come from one capture (`captura_id`); the capture and its exception rows are replaced in one transaction. |
 
-When to expect fresh data: the sync runs hourly from 09:55 to 22:55 (Manaus). A call at 06:30 therefore sees the previous evening's capture (about 7.5 hours old, `desatualizado` still `false`); read `estoque_atualizado_em` and report it with the figure.
+When to expect fresh data: the sync runs hourly from 09:55 to 22:55 (Manaus). A call at 06:30 therefore sees the previous evening's capture (about 7.5 hours old, `desatualizado` still `false`). Read `estoque_atualizado_em` and report it with the figure; see the rule below for when the sheet may be updated.
+
+**What was verified about the unavailable categories.** On 2026-12-07 a read-only name search of the Linx database schema (`INFORMATION_SCHEMA`, columns and tables) found no table or column about reserved, defective or in-transit stock; `ESTOQUE_PRODUTOS` holds only the per-size balances and the aggregate. That is all that is claimed. It does not establish that such quantities are zero (a Linx module outside what was inspected could hold them), so the three categories are `indisponivel`, never `zero`. The owner's statement that the store does not use those features is a business fact, not something this capture verifies.
+
+### Using the figure: when René may update the sheet (B2)
+
+René updates the reconciliation sheet cell B2 with `dados.unidades_total` **only when all four conditions hold**:
+
+1. the call returned `ok: true` (not `ESTOQUE_INDISPONIVEL`, `ENDPOINT_INDISPONIVEL`, `LIMITE_EXCEDIDO` or any other error);
+2. `dados.ultima_sincronizacao_falhou` is `false`;
+3. `dados.idade_minutos` is at most **720** (12 hours: "sufficiently fresh"; the 24-hour `desatualizado` flag is only an outer backstop);
+4. `dados.desatualizado` is `false`.
+
+Otherwise René **leaves B2 exactly as it was** and notifies the owner with the reason (the error code, or the flag and the age). René never clears B2 and never writes 0 in place of unavailable, stale or failed data: a zero in B2 would mean "the store has no stock".
+
+At 06:30 Manaus the expected capture is the previous evening's last successful one (hourly sync, last run at 22:55, so about 7.5 hours old): that satisfies the rule. If the evening runs were missed and the latest capture is older than 12 hours, or any run failed afterwards, B2 stays and the owner is told. A skipped run (another sync in progress) produces no new capture, only a growing age; a failed capture attempt or a failed inventory sync **after** the held capture sets `ultima_sincronizacao_falhou`. A sync failure earlier in the same run is not reported against a capture that was read afterwards, because that capture is a fresh, independent read.
 
 ### `rene_estoque_total`
 
@@ -560,9 +575,9 @@ No parameters. Audit code `estoque_total`.
       "categorias": [
         { "codigo": "estoque_negativo", "status": "detectado", "ocorrencias": 0,
           "niveis": { "agregado": { "ocorrencias": 0, "unidades": 0 }, "sku": { "ocorrencias": 0, "unidades": 0 } }, "motivo": null },
-        { "codigo": "estoque_reservado", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte no Linx" },
-        { "codigo": "estoque_defeituoso", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte no Linx" },
-        { "codigo": "estoque_em_transito", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte no Linx" }
+        { "codigo": "estoque_reservado", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" },
+        { "codigo": "estoque_defeituoso", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" },
+        { "codigo": "estoque_em_transito", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" }
       ],
       "divergencias_agregado_tamanhos": { "status": "zero", "ocorrencias": 0, "diferenca_liquida": 0 }
     }

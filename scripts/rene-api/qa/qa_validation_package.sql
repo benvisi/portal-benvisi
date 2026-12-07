@@ -44,7 +44,7 @@ end $$;
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
 --   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 823645ff9acce2ab, 8 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
---   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 7124c41e868f5633, 109 asserts)
+--   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 dd59e80fbd446b8a, 109 asserts)
 
 -- =============================================================================
 -- S01 — Slice 0 suite
@@ -3865,7 +3865,7 @@ rollback;
 
 -- =============================================================================
 -- S17 — Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes)
--- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 7124c41e868f5633)
+-- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 dd59e80fbd446b8a)
 -- =============================================================================
 -- Verification for 20261207_101_add_rene_estoque_reconciliacao.sql (René API:
 -- store-wide inventory reconciliation). Run AFTER the migration, as postgres in
@@ -3911,9 +3911,9 @@ returns jsonb language sql as $f$
     'celulas_sem_rotulo_com_saldo', 1, 'unidades_sem_rotulo', 1,
     'categorias', jsonb_build_object(
       'estoque_negativo', jsonb_build_object('status', 'disponivel'),
-      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'))
+      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'))
   ) || p_extra;
 $f$;
 
@@ -5384,6 +5384,8 @@ declare
   v_1_9 text[] := c_todas[1:9];
   v_marca text := 'comment on function public.api_bloquear_identidade_maquina() is ' || quote_literal(obj_description('public.api_bloquear_identidade_maquina()'::regprocedure, 'pg_proc'));
   v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
+  -- The report must leave the credentials exactly as it found them (compared at the end, F13).
+  v_cred0 bigint := (select count(*) from public.api_credenciais);
 begin
   assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
   assert position('PRODUCAO_ESTAGIO_INICIAL' in v_def) > 0, 'F0 deployed function is not the Production-enabled one';
@@ -5478,7 +5480,7 @@ comment on function public.api_bloquear_identidade_maquina() is null;
   alter function public.api_assistente_sem_permissoes_hold() rename to api_assistente_sem_permissoes;
 
   -- F13: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
-  assert (select count(*) from public.api_credenciais) = 3, 'F13 credentials changed';
+  assert (select count(*) from public.api_credenciais) = v_cred0, 'F13 credentials changed';
   raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states on a 14-digit ledger';
 end $t$;
 rollback;
@@ -5512,8 +5514,11 @@ select 'PROD_REHEARSALS' as suite,
 -- and its trigger on funcionarios): 315 objects, fingerprint 61d7a38d7c0650944fda0857c8143267. This is the state of QA AFTER
 -- qa_reconcile_20261127_101.sql has been applied; before that (314 objects, f46aec81574ad47f15a2751606070cf4) this check reports FAIL.
 -- 2026-12-07: 20261207_101 (inventory reconciliation: 21 endpoints) adds 12 objects (3 tables, 1 identity sequence, 8 functions):
--- 327 objects. The new fingerprint can only be read from QA AFTER that migration is applied there: run this check once, copy the
--- printed value into 'schema fingerprint' below (it reads FAIL, by design, until then).
+-- 327 objects. The migration adds exactly those 12 objects and changes none (checked 2026-12-07 on the test database: 0 existing
+-- objects changed, 0 removed). So the rows 'reconciliation objects' (12) and 'fingerprint of the objects that existed before'
+-- (the 315-object fingerprint above, recomputed WITHOUT the 12 new keys) must PASS once the migration is applied: that proves
+-- every schema difference is the expected one. Only then copy the printed full 'schema fingerprint' into the expected value
+-- below (it reads FAIL, by design, until that is done after a live QA run; never copy it before the two rows above pass).
 -- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
@@ -5530,6 +5535,8 @@ atual(item, valor) as (
   values
     ('schema objects',                 (select count(*)::text from snap)),
     ('schema fingerprint',             (select md5(string_agg(k||h, ';' order by k)) from snap)),
+    ('reconciliation objects (20261207_101)', (select count(*)::text from snap where k in ('f:api_estoque_categorias(estoque_linx_captura)', 'f:api_estoque_divergencias(estoque_linx_captura)', 'f:api_estoque_ultima_falha(timestamp with time zone)', 'f:api_meta_estoque_reconciliacao(estoque_linx_captura)', 'f:estoque_reconciliacao_publicar(timestamp with time zone,timestamp with time zone,text,text,jsonb,jsonb)', 'f:estoque_reconciliacao_registrar_erro(timestamp with time zone,text,text)', 'f:rene_estoque_excecoes(integer,integer,uuid)', 'f:rene_estoque_total()', 't:estoque_linx_captura', 't:estoque_linx_captura_tentativas', 't:estoque_linx_captura_tentativas_id_seq', 't:estoque_linx_excecoes'))),
+    ('fingerprint of the objects that existed before 20261207_101', (select md5(string_agg(k||h, ';' order by k)) from snap where k not in ('f:api_estoque_categorias(estoque_linx_captura)', 'f:api_estoque_divergencias(estoque_linx_captura)', 'f:api_estoque_ultima_falha(timestamp with time zone)', 'f:api_meta_estoque_reconciliacao(estoque_linx_captura)', 'f:estoque_reconciliacao_publicar(timestamp with time zone,timestamp with time zone,text,text,jsonb,jsonb)', 'f:estoque_reconciliacao_registrar_erro(timestamp with time zone,text,text)', 'f:rene_estoque_excecoes(integer,integer,uuid)', 'f:rene_estoque_total()', 't:estoque_linx_captura', 't:estoque_linx_captura_tentativas', 't:estoque_linx_captura_tentativas_id_seq', 't:estoque_linx_excecoes'))),
     ('rene_* endpoints',               (select count(*)::text from pg_proc where proname like 'rene\_%')),
     ('active catalogued endpoints',    (select count(*)::text from public.api_endpoints where ativo)),
     ('scopes',                         (select string_agg(codigo, ',' order by codigo) from public.api_escopos)),
@@ -5559,6 +5566,8 @@ atual(item, valor) as (
 esperado(item, valor) as (
   values
     ('schema objects', '327'), ('schema fingerprint', 'PENDING_REBASELINE_AFTER_20261207_101'),
+    ('reconciliation objects (20261207_101)', '12'),
+    ('fingerprint of the objects that existed before 20261207_101', '61d7a38d7c0650944fda0857c8143267'),
     ('rene_* endpoints', '21'), ('active catalogued endpoints', '21'),
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),

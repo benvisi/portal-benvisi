@@ -36,9 +36,11 @@
        (verified: PRODUTOS.PRODUTO, PRODUTO_CORES (PRODUTO, COR_PRODUTO),
        PRODUTOS_TAMANHOS.GRADE), so the joins cannot duplicate a group; the
        script also fails the capture on any duplicate (produto, cor_codigo).
-     * reserved / defective / in-transit quantities are NOT read: Linx has no
-       such column in ESTOQUE_PRODUTOS and no table or column of that meaning
-       anywhere in the database (INFORMATION_SCHEMA checked 2026-12-07).
+     * reserved / defective / in-transit quantities are NOT read: no source was
+       identified. ESTOQUE_PRODUTOS has no such column and a name search of
+       INFORMATION_SCHEMA (2026-12-07) found no table or column about reserved,
+       defective or in-transit stock. They are reported unavailable (unknown),
+       never zero.
    ============================================================================= */
 SELECT
     RTRIM(ep.PRODUTO)            AS produto,

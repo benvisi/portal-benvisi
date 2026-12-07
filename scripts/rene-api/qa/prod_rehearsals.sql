@@ -1112,6 +1112,8 @@ declare
   v_1_9 text[] := c_todas[1:9];
   v_marca text := 'comment on function public.api_bloquear_identidade_maquina() is ' || quote_literal(obj_description('public.api_bloquear_identidade_maquina()'::regprocedure, 'pg_proc'));
   v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
+  -- The report must leave the credentials exactly as it found them (compared at the end, F13).
+  v_cred0 bigint := (select count(*) from public.api_credenciais);
 begin
   assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
   assert position('PRODUCAO_ESTAGIO_INICIAL' in v_def) > 0, 'F0 deployed function is not the Production-enabled one';
@@ -1206,7 +1208,7 @@ comment on function public.api_bloquear_identidade_maquina() is null;
   alter function public.api_assistente_sem_permissoes_hold() rename to api_assistente_sem_permissoes;
 
   -- F13: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
-  assert (select count(*) from public.api_credenciais) = 3, 'F13 credentials changed';
+  assert (select count(*) from public.api_credenciais) = v_cred0, 'F13 credentials changed';
   raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states on a 14-digit ledger';
 end $t$;
 rollback;

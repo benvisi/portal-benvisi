@@ -26,7 +26,7 @@
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
 --   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 823645ff9acce2ab, 8 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
---   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 7124c41e868f5633, 109 asserts)
+--   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 dd59e80fbd446b8a, 109 asserts)
 
 -- =============================================================================
 -- S01 — Slice 0 suite
@@ -3847,7 +3847,7 @@ rollback;
 
 -- =============================================================================
 -- S17 — Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes)
--- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 7124c41e868f5633)
+-- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 dd59e80fbd446b8a)
 -- =============================================================================
 -- Verification for 20261207_101_add_rene_estoque_reconciliacao.sql (René API:
 -- store-wide inventory reconciliation). Run AFTER the migration, as postgres in
@@ -3893,9 +3893,9 @@ returns jsonb language sql as $f$
     'celulas_sem_rotulo_com_saldo', 1, 'unidades_sem_rotulo', 1,
     'categorias', jsonb_build_object(
       'estoque_negativo', jsonb_build_object('status', 'disponivel'),
-      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'),
-      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte no Linx'))
+      'estoque_reservado', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_defeituoso', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'),
+      'estoque_em_transito', jsonb_build_object('status', 'indisponivel', 'motivo', 'sem fonte identificada no Linx: quantidade desconhecida, nunca zero'))
   ) || p_extra;
 $f$;
 

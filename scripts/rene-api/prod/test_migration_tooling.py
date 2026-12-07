@@ -286,6 +286,9 @@ class GuardaDoAssistente(unittest.TestCase):
         pacote = ler("scripts/rene-api/qa/qa_validation_package.sql")
         self.assertIn("PRECONDITION FAILED: apply scripts/rene-api/qa/qa_reconcile_20261127_101.sql", pacote)
         self.assertIn("'schema objects', '327'", pacote)
+        # The 20261207_101 schema delta is proven, not assumed: 12 new objects, and the fingerprint of the 315 earlier ones unchanged.
+        self.assertIn("('reconciliation objects (20261207_101)', '12')", pacote)
+        self.assertIn("('fingerprint of the objects that existed before 20261207_101', '61d7a38d7c0650944fda0857c8143267')", pacote)
 
     def test_funcionarios_permission_columns_are_all_covered(self):
         # Every boolean permission column that any migration adds to funcionarios is named pode_*, so the trigger covers it.
