@@ -19,6 +19,8 @@
 -- qa_reconcile_20261207_101_excecoes.sql. Full fingerprint c3afb875... is the state BEFORE that reconcile; after it the full fingerprint
 -- reads FAIL (placeholder) until re-baselined, and the two rows below prove the delta is exactly that one function: the fingerprint of every
 -- other object is 1da4aab46e4898320da2ffd720318419 (read from live QA before the reconcile) and the new body carries the revalidation.
+-- Rebaselined 2026-12-08 (final) after the owner ran qa_reconcile_20261207_101_excecoes.sql: 327 objects, fingerprint db74dea0f82c552334d24d5a7d013ed0,
+-- accepted only after the 315-object fingerprint, the all-but-rene_estoque_excecoes fingerprint and the revalidation row all passed.
 -- Rebaselined 2026-12-08 after the live QA run of 20261207_101 (owner applied the migration; 17-step runner PASS): 327 objects,
 -- fingerprint c3afb87559557de047125d97aeb6f5b9, accepted only after 'reconciliation objects' = 12 and the earlier-objects
 -- fingerprint 61d7a38d7c0650944fda0857c8143267 both passed on QA.
@@ -69,7 +71,7 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '327'), ('schema fingerprint', 'PENDING_REBASELINE_AFTER_EXCECOES_REVALIDATION'),
+    ('schema objects', '327'), ('schema fingerprint', 'db74dea0f82c552334d24d5a7d013ed0'),
     ('fingerprint of all objects except rene_estoque_excecoes', '1da4aab46e4898320da2ffd720318419'),
     ('rene_estoque_excecoes revalidates the capture after the page read', 'true'),
     ('reconciliation objects (20261207_101)', '12'),
