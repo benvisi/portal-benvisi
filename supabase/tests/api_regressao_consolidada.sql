@@ -1,4 +1,5 @@
--- Consolidated regression across ALL René API endpoints (Slices 0–6). Run as
+-- Consolidated regression across ALL René API endpoints (Slices 0–6 plus the
+-- inventory reconciliation endpoints: 21 endpoints, 11 scopes). Run as
 -- postgres in the QA SQL Editor after all migrations. One transaction,
 -- rolled back; fictional credentials/employees only. Generic: it discovers
 -- every rene_* entry point from the catalog, so new endpoints are covered
@@ -45,8 +46,8 @@ begin
     assert v_codigo is not null and exists (select 1 from public.api_endpoints e where e.codigo = v_codigo and e.ativo), '1 endpoint not catalogued ' || r.proname;
     assert r.prosrc ~ 'api_registrar_auditoria', '1 endpoint never audits ' || r.proname;
   end loop;
-  assert v_n = 19, '1 unexpected number of rene_* endpoints: ' || v_n;
-  assert (select count(*) from public.api_endpoints) = 19 and (select count(*) from public.api_escopos) = 11, '1 catalogue size';
+  assert v_n = 21, '1 unexpected number of rene_* endpoints: ' || v_n;
+  assert (select count(*) from public.api_endpoints) = 21 and (select count(*) from public.api_escopos) = 11, '1 catalogue size';
 
   -- 2. Internal api_* helpers: nobody may execute; only the trigger is definer.
   for r in select p.oid, p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -105,7 +106,7 @@ begin
     assert v_r::text !~* '(token_pin|token_hash|session|x-rene-api-key)', '5 secret-like field in ' || r.proname;
   end loop;
   -- Scope denials are audited, bounded and allowlisted.
-  assert (select count(*) from public.api_auditoria where id_credencial = v_cred_status and resultado = 'escopo_negado') = 18, '5 scope denials audited';
+  assert (select count(*) from public.api_auditoria where id_credencial = v_cred_status and resultado = 'escopo_negado') = 20, '5 scope denials audited';
   assert not exists (select 1 from public.api_falhas_autenticacao f where f::text like '%' || repeat('Z', 43) || '%'), '5 plaintext in failures';
   assert not exists (select 1 from public.api_auditoria a where a::text like '%' || repeat('X', 43) || '%' or a::text like '%' || repeat('Y', 43) || '%'), '5 plaintext in audit';
 

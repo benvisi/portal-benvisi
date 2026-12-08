@@ -6,6 +6,7 @@ Status:
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
 - **Slices 2–6 (search-term suggestions, sales/conversion/performance, checklist, operations, packaging/training): CLOSED 2026-12-01, QA only.** Every suite and rollback rehearsal passed (§8). Endpoints are in §1B–§1F.
 - **Database QA implementation phase: CLOSED 2026-12-01.** The consolidated runner passed 15/15 steps (all suites, every per-slice rollback rehearsal, and the full-chain rollback to the exact pre-René state), and the final integrity post-check passed 27/27. All business decisions are confirmed (ADR-026). Production remains untouched and gated on §6.
+- **Inventory reconciliation endpoints (`rene_estoque_total`, `rene_estoque_excecoes`, release `20261207_101`): implemented on branch `feat/rene-estoque-reconciliacao`, 2026-12-07; NOT yet applied to QA or Production.** Endpoints in §1G; deployment package `supabase/deploy/20261207-rene-estoque-reconciliacao/`.
 - **Next phase: first end-to-end integration with René on QA.** It runs in two stages (A connectivity, B functional); runbook `docs/api/rene-e2e-integracao.md`. The machine-readable contract is `docs/api/rene-api-contract.json`, and the WhatsApp acceptance matrix is `docs/api/rene-e2e-matriz-whatsapp.md`. The fictional dataset (`docs/api/rene-e2e-qa-dataset.md`) is prepared, not applied; its dry run passed once, and must be re-run because the cleanup predicate was narrowed afterwards.
 
 ### Endpoint inventory
@@ -15,7 +16,7 @@ All endpoints are `POST /rest/v1/rpc/<name>` with the `X-Rene-Api-Key` header. O
 | Scope | Endpoints | Writes? |
 |---|---|---|
 | `status` | `rene_status` | no |
-| `catalogo` | `rene_catalogo_buscar`, `rene_catalogo_produto`, `rene_catalogo_codigo_barra` | no |
+| `catalogo` | `rene_catalogo_buscar`, `rene_catalogo_produto`, `rene_catalogo_codigo_barra`, `rene_estoque_total`, `rene_estoque_excecoes` | no |
 | `termos_busca` | `rene_termos_busca_sugerir`, `rene_termos_busca_minhas_sugestoes` | **only** `rene_termos_busca_sugerir` (pending suggestion, moderated) |
 | `vendas` | `rene_vendas_periodo`, `rene_vendas_comparativo` | no |
 | `atendimentos` | `rene_atendimentos_resumo` | no |
@@ -511,6 +512,123 @@ How the figures are defined:
 
 ---
 
+## 1G. Store inventory reconciliation (release `20261207_101`)
+
+Scope **`catalogo`** (no new scope, credential or authentication path). Migration: `20261207_101_add_rene_estoque_reconciliacao.sql`. Two read-only, audited endpoints that count toward the rate limits. They serve René's daily reconciliation of the **original Linx inventory balance** of the Manaus store.
+
+### Why this is not the Consulta de Estoque
+
+The Portal's Consulta de Estoque (`estoque_atual`, and `rene_catalogo_*`) is deliberately *normalized*: it keeps only product/colours whose aggregate balance is greater than zero, only size positions the grade has a label for, and shows negative size cells as 0. That behaviour is unchanged. The reconciliation figure is the **signed Linx aggregate before any of that**, stored in its own small snapshot (`estoque_linx_captura`, `estoque_linx_excecoes`, one current generation, no history) that the hourly sync fills from a separate Linx read. The snapshot tables have no API-role privileges; only the two endpoints read them.
+
+| Topic | Rule |
+|---|---|
+| Source | Linx `ESTOQUE_PRODUTOS`, exclusively `FILIAL = 'LACOSTE SHOPPING  MANAUS'` (two spaces before `MANAUS`). No other branch contributes. |
+| `unidades_total` | Signed sum of the aggregate `ESTOQUE` column over **every** product/colour row of the store: accessories, groups whose aggregate is zero, and groups whose aggregate is negative. Negatives reduce the total. `unidades_total = unidades_positivas + unidades_negativas`. |
+| Aggregate-level negative | A product/colour whose aggregate `ESTOQUE` is below zero. Counted once (`nivel = "agregado"`) and **already inside** `unidades_total`. |
+| Negative size cell | One size position (`ES1`..`ES48`) below zero. Listed (`nivel = "sku"`) but **not** added to the aggregate figures: the size cells of a group do not necessarily add up to its aggregate. The Consulta shows these as 0. |
+| Aggregate vs size cells | A group whose aggregate differs from the sum of its cells is reported in a separate informational list (`categoria = "divergencia_agregado_tamanhos"`, `quantidade = agregado - soma_celulas`). It is never summed with the negatives. |
+| `referencias_com_estoque`, `skus_com_estoque` | Product references and (reference, colour, size) cells with a positive quantity on a labelled position, counted in groups whose aggregate is positive: the same definition the Consulta uses. |
+| Categories | `estoque_negativo`: detected from Linx. `estoque_reservado`, `estoque_defeituoso`, `estoque_em_transito`: **`indisponivel`**. No Linx source for them was identified (see below), so they are reported as unavailable (unknown) and are **never** reported as zero. `status` is one of `detectado` (occurrences found), `zero` (the source supports the category and found none) or `indisponivel` (no source; `ocorrencias` is `null`). |
+| Freshness | `dados.estoque_atualizado_em` and `meta.estoque_atualizado_em` are the same value: the instant just **before** the Linx statement for **this** capture was issued (the statement reads one snapshot taken at or after it, so the stamp can understate the freshness of the data by the length of the read, never overstate it). It is not the Consulta sync time. `idade_minutos` and `desatualizado` (older than 24 h) are derived from it. A capture is never re-stamped: an older read can never be published as fresh. |
+| Failure | `ultima_sincronizacao_falhou` is `true` when a capture attempt or an inventory sync failed **after** the capture currently held. The totals shown are then the last good capture (see its age). |
+| Consistency | Totals, exception details, categories and freshness come from one capture (`captura_id`); the capture and its exception rows are replaced in one transaction. |
+
+When to expect fresh data: the sync runs hourly from 09:55 to 22:55 (Manaus). A call at 06:30 therefore sees the previous evening's capture (about 7.5 hours old, `desatualizado` still `false`). Read `estoque_atualizado_em` and report it with the figure; see the rule below for when the sheet may be updated.
+
+**What was verified about the unavailable categories.** On 2026-12-07 a read-only name search of the Linx database schema (`INFORMATION_SCHEMA`, columns and tables) found no table or column about reserved, defective or in-transit stock; `ESTOQUE_PRODUTOS` holds only the per-size balances and the aggregate. That is all that is claimed. It does not establish that such quantities are zero (a Linx module outside what was inspected could hold them), so the three categories are `indisponivel`, never `zero`. The owner's statement that the store does not use those features is a business fact, not something this capture verifies.
+
+### Using the figure: when René may update the sheet (B2)
+
+René updates the reconciliation sheet cell B2 with `dados.unidades_total` **only when all four conditions hold**:
+
+1. the call returned `ok: true` (not `ESTOQUE_INDISPONIVEL`, `ENDPOINT_INDISPONIVEL`, `LIMITE_EXCEDIDO` or any other error);
+2. `dados.ultima_sincronizacao_falhou` is `false`;
+3. `dados.idade_minutos` is at most **720** (12 hours: "sufficiently fresh"; the 24-hour `desatualizado` flag is only an outer backstop);
+4. `dados.desatualizado` is `false`.
+
+**Report the total and the exceptions together only when their capture ids match.** `rene_estoque_total` returns `dados.captura_id` (and `meta.captura_id`); every `rene_estoque_excecoes` page returns the same fields. If the ids differ (a new capture was published between the two calls), discard both answers and call both endpoints again; if they differ again, B2 stays and the owner is told. A `CAPTURA_ALTERADA` answer to `rene_estoque_excecoes` also means a new capture exists: it is returned when the id passed as `p_captura_id` is no longer current, and also when a capture replacement lands in the middle of the call itself (the page is never returned as a successful, empty page of the old capture).
+
+Otherwise René **leaves B2 exactly as it was** and notifies the owner with the reason (the error code, or the flag and the age). René never clears B2 and never writes 0 in place of unavailable, stale or failed data: a zero in B2 would mean "the store has no stock".
+
+At 06:30 Manaus the expected capture is the previous evening's last successful one (hourly sync, last run at 22:55, so about 7.5 hours old): that satisfies the rule. If the evening runs were missed and the latest capture is older than 12 hours, or any run failed afterwards, B2 stays and the owner is told. A skipped run (another sync in progress) produces no new capture, only a growing age; a failed capture attempt or a failed inventory sync **after** the held capture sets `ultima_sincronizacao_falhou`. A sync failure earlier in the same run is not reported against a capture that was read afterwards, because that capture is a fresh, independent read.
+
+Owner decisions (2026-12-08). The single-space branch `LACOSTE SHOPPING MANAUS` is a deprecated, inactive store; the two-space `LACOSTE SHOPPING  MANAUS` is the active store and the filter stays exact. The owner approved a narrowly scoped data-handling exception: René may write the inventory total to B2 of the designated Google Sheet and deliver inventory exception details privately to the owner; every other data restriction is unchanged. After Production acceptance this is added to René's existing 06:30 stock-control routine (no parallel routine), preserving its column N behaviour and the B1/B3 formulas.
+
+### `rene_estoque_total`
+
+No parameters. Audit code `estoque_total`.
+
+```json
+{
+  "ok": true,
+  "dados": {
+    "unidades_total": 0,
+    "unidades_positivas": 0,
+    "unidades_negativas": 0,
+    "referencias_com_estoque": 0,
+    "skus_com_estoque": 0,
+    "estoque_atualizado_em": "2026-12-07T18:55:12+00:00",
+    "idade_minutos": 0,
+    "desatualizado": false,
+    "ultima_sincronizacao_falhou": false,
+    "captura_id": "uuid",
+    "fonte": { "sistema": "linx", "tabela": "ESTOQUE_PRODUTOS", "filial": "LACOSTE SHOPPING  MANAUS", "versao_consulta": "v1" },
+    "grupos": { "total": 0, "positivos": 0, "negativos": 0, "zero": 0 },
+    "excecoes": {
+      "total_ocorrencias": 0,
+      "categorias": [
+        { "codigo": "estoque_negativo", "status": "detectado", "ocorrencias": 0,
+          "niveis": { "agregado": { "ocorrencias": 0, "unidades": 0 }, "sku": { "ocorrencias": 0, "unidades": 0 } }, "motivo": null },
+        { "codigo": "estoque_reservado", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" },
+        { "codigo": "estoque_defeituoso", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" },
+        { "codigo": "estoque_em_transito", "status": "indisponivel", "ocorrencias": null, "niveis": null, "motivo": "sem fonte identificada no Linx: quantidade desconhecida, nunca zero" }
+      ],
+      "divergencias_agregado_tamanhos": { "status": "zero", "ocorrencias": 0, "diferenca_liquida": 0 }
+    }
+  },
+  "meta": { "gerado_em": "...", "versao_api": 1, "estoque_atualizado_em": "...", "captura_id": "uuid" }
+}
+```
+
+(The numbers above are placeholders.) `total_ocorrencias` is the number of rows `rene_estoque_excecoes` lists (aggregate negatives + negative cells + divergences). Use `dados.unidades_total` for the daily sheet.
+
+Errors: `ESTOQUE_INDISPONIVEL` when no valid capture exists yet (before the first capture after the release, or after the new sync script has never succeeded). It is **not** zero; do not fill the sheet. A genuinely empty inventory that was captured successfully returns `unidades_total = 0` with a fresh timestamp. `ESCOPO_NEGADO`, `LIMITE_EXCEDIDO`, `ENDPOINT_INDISPONIVEL` as in §1. Audit parameters: none; `linhas` is 1.
+
+### `rene_estoque_excecoes`
+
+| Parameter | Type | Default | Rule |
+|---|---|---|---|
+| `p_limite` | integer | 100 | 1-200 |
+| `p_apos` | integer | `null` | The previous page's `paginacao.proxima_apos`; `null` for the first page |
+| `p_captura_id` | uuid | `null` | The `captura_id` of the first page; makes a capture published mid-pagination fail with `CAPTURA_ALTERADA` instead of mixing generations |
+
+Audit code `estoque_excecoes`; audited parameters `limite`, `apos`, `captura_id`. The response carries the same freshness block, `categorias` and `divergencias_agregado_tamanhos` as `rene_estoque_total`, plus:
+
+```json
+"paginacao": { "limite": 100, "apos": 0, "quantidade": 100, "total": 230, "proxima_apos": 100, "completo": false },
+"itens": [
+  { "ordem": 1, "categoria": "estoque_negativo", "nivel": "agregado",
+    "produto": "...", "descricao": "...", "tipo": "...", "linha": "...", "grade": "...",
+    "cor_codigo": "...", "cor_descricao_linx": "...", "cor_nome": "... or null", "cor_familia": "... or null",
+    "tamanho_key": null, "tamanho": null, "posicao_rotulada": null,
+    "quantidade": -1, "quantidade_agregada": null, "soma_celulas": null, "codigos_barra": null }
+]
+```
+
+- `categoria`: `estoque_negativo` or `divergencia_agregado_tamanhos` (the other three standard categories have no items because they are `indisponivel`).
+- `nivel`: `agregado` (one row per product/colour) or `sku` (one row per size position; `tamanho_key` 1-48, `tamanho` is the sales label, `codigos_barra` the barcodes known for that SKU). `posicao_rotulada = false` marks a negative cell on a position the grade has no label for (the Consulta never shows such positions at all).
+- `quantidade` is signed; for a divergence it is the aggregate minus the sum of the size cells (`quantidade_agregada`, `soma_celulas`).
+- Order is deterministic: category, level, reference, colour code, size position. Fetch the next page with `p_apos = proxima_apos` and the same `p_captura_id`; stop when `completo` is `true`. `paginacao.total` is the full count; nothing is silently truncated.
+- The capture is refused (and the previous one kept, `ultima_sincronizacao_falhou = true`) if it would hold more than 10,000 exceptions; there is no partial list.
+
+Errors: `ESTOQUE_INDISPONIVEL` (no valid capture), `CAPTURA_ALTERADA` (a newer capture was published since `p_captura_id`: restart from the first page), `PARAMETRO_INVALIDO` (limit outside 1-200 or negative `p_apos`; counts toward the rate limit and is audited), plus the global errors.
+
+### Capture (sync side)
+
+`scripts/sync-estoque/sync-estoque.mjs` runs the existing inventory sync unchanged and then, in the same run, one extra read (`linx-reconciliacao-query.sql`, a single statement: one consistent Linx snapshot) published by `estoque_reconciliacao_publicar`. That function validates the payload (recomputes the exception counts and signed sums), serializes captures, accepts only a newer source time inside a plausible window, and replaces the capture and its exceptions atomically; failed attempts are logged (last 500) and only raise `ultima_sincronizacao_falhou`. A failure of this step never affects the inventory sync or its exit code. Flags: `--skip-reconciliation`, `--allow-empty-capture`. See `scripts/sync-estoque/README.md`.
+
+---
+
 ## 2. Identity and credentials
 
 **Identity.** René is a `funcionarios` row with `cargo = 'Assistente'`. A real row is needed because future attributed writes (search-term suggestions) have foreign keys to `funcionarios`. Database guarantees:
@@ -694,6 +812,7 @@ QA state at close: `20261127_101` and `20261130_201` applied, `api_config.ambien
 | Slice 5 suite `api_operacoes.sql` (55, including old-vs-new equivalence of `get_escala_periodo` and `get_lista_vez_estado`) | 2026-12-01 (MCP) | **PASS** |
 | Slice 6 suite `api_embalagens_treinamentos.sql` (25) | 2026-12-01 (MCP) | **PASS** (after fixing a fixture issue: a required column) |
 | Consolidated regression `api_regressao_consolidada.sql`: all 19 endpoints, grants, attributes, catalogue, authentication and scope denial on every endpoint, audit, rate limit, table privileges, employee RPC contracts, operational exclusion, René and Observador exclusions | 2026-12-01 (MCP) | **PASS** |
+| Inventory reconciliation (`api_estoque_reconciliacao.sql`, 17th QA step): privileges, registry, authentication, scope denial, disabled endpoint, rate limit, audit allowlist, no-capture and empty-inventory behaviour, mixed positive/negative/zero fixture, aggregate vs size discrepancy, pagination and generation change, failure indicator, rejected payloads change nothing, Consulta outputs untouched | 2026-12-07 (PGlite harness) | **PASS**; live QA run **pending** (see the deployment README) |
 | Static checks: moved bodies identical to the originals; rollbacks restore the Production hashes | 2026-11-30/12-01 | **PASS** |
 | Final post-check `final_post_check.sql` (27 checks): 314 objects, fingerprint `244bab123e2c288724859ddaa14ede58`, 0 active credentials, 0 residual fixtures | 2026-12-01 (MCP) | **27/27 PASS** (superseded by the D2.1 baseline below) |
 | **D2.1 correction:** `rene_termos_busca_sugerir` accepts known out-of-stock references (`estoque_barcodes`) and still rejects unknown ones; function body on QA matches the migration file (source md5 `2743cae078b674ef2d16d4427f0462d0`), grants unchanged | 2026-12-01 (MCP) | **PASS** |

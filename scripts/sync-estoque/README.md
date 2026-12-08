@@ -78,6 +78,24 @@ node scripts/sync-estoque/sync-estoque.mjs --force-barcode-check
 node scripts/sync-estoque/sync-estoque.mjs --force-barcode-check --allow-large-barcode-removal
 ```
 
+## Reconciliation capture (René's daily inventory total)
+
+After the inventory sync above finishes, the script runs **one more, independent step**: it reads the original Linx balance of the store
+(`linx-reconciliacao-query.sql`: `ESTOQUE_PRODUTOS` for `FILIAL = @filial` only, every product/colour, no `ESTOQUE > 0` filter, no clamping)
+in a single statement (one consistent snapshot), summarizes it in memory (`estoque-reconciliacao.mjs`) and publishes it through the
+`estoque_reconciliacao_publicar` RPC (service_role). It feeds `rene_estoque_total` and `rene_estoque_excecoes`
+(`docs/api/rene-api.md` §1G). It never touches `estoque_atual`, so the Consulta de Estoque outputs above are unaffected.
+
+- A capture failure is logged, recorded (`estoque_reconciliacao_registrar_erro`) and shown to René as `ultima_sincronizacao_falhou`; it never
+  changes the inventory sync result or the process exit code, and an older capture is never republished as new.
+- Skipped when the inventory sync returned `busy`, when run with `--skip-reconciliation`, and (with a warning) when the database has no
+  `estoque_reconciliacao_publicar` yet (release `20261207_101` not applied: `migracao_ausente`).
+- `--dry-run` builds the summary and prints it without writing. An empty Linx result is an error (`EMPTY_SOURCE`) unless `--allow-empty-capture`.
+- Validation errors (`FILIAL_MISMATCH`, `DUPLICATE_GROUP`, `INVALID_QUANTITY`, `INVALID_KEY`, `TOO_MANY_EXCEPTIONS` > 10,000) fail the capture; nothing partial is published.
+- Reserved, defective and in-transit quantities: no Linx source was identified (name search of the schema, 2026-12-07), so they are declared unavailable (unknown), never zero.
+
+Offline tests (no network, no secrets): `node scripts/sync-estoque/test-reconciliacao.mjs`.
+
 ## The Linx query — verified live
 
 `linx-query.sql` was validated against the live `Lacoste_60420` schema:

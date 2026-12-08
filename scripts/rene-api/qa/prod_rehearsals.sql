@@ -22,9 +22,10 @@ begin
     raise exception 'ABORTADO: ambiente is not nao_configurado (already activated, or this is not the inactive Production database)';
   end if;
   select count(*) into v_n from pg_proc where proname like 'rene\_%' and pronamespace = 'public'::regnamespace;
-  if v_n <> 19 then raise exception 'ABORTADO: expected 19 rene_* endpoints, found %', v_n; end if;
+  -- 19 = the ten-migration release; 21 = plus 20261207_101 (inventory reconciliation).
+  if v_n not in (19, 21) then raise exception 'ABORTADO: expected 19 or 21 rene_* endpoints, found %', v_n; end if;
   select count(*) into v_n from public.api_endpoints where ativo;
-  if v_n <> 19 then raise exception 'ABORTADO: expected 19 active catalogued endpoints, found %', v_n; end if;
+  if v_n not in (19, 21) then raise exception 'ABORTADO: expected 19 or 21 active catalogued endpoints, found %', v_n; end if;
   select count(*) into v_n from public.api_escopos;
   if v_n <> 11 then raise exception 'ABORTADO: expected 11 scopes, found %', v_n; end if;
   if position('PRODUCAO_ESTAGIO_INICIAL' in pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure)) = 0 then
@@ -1111,6 +1112,8 @@ declare
   v_1_9 text[] := c_todas[1:9];
   v_marca text := 'comment on function public.api_bloquear_identidade_maquina() is ' || quote_literal(obj_description('public.api_bloquear_identidade_maquina()'::regprocedure, 'pg_proc'));
   v_def text := pg_get_functiondef('public.api_provisionar_credencial(text,text,text[],text,int,text)'::regprocedure);
+  -- The report must leave the credentials exactly as it found them (compared at the end, F13).
+  v_cred0 bigint := (select count(*) from public.api_credenciais);
 begin
   assert (select ambiente from public.api_config) = 'qa', 'F0 not QA';
   assert position('PRODUCAO_ESTAGIO_INICIAL' in v_def) > 0, 'F0 deployed function is not the Production-enabled one';
@@ -1205,7 +1208,7 @@ comment on function public.api_bloquear_identidade_maquina() is null;
   alter function public.api_assistente_sem_permissoes_hold() rename to api_assistente_sem_permissoes;
 
   -- F13: the report itself is read-only: it must not have changed anything but our own rehearsal objects.
-  assert (select count(*) from public.api_credenciais) = 3, 'F13 credentials changed';
+  assert (select count(*) from public.api_credenciais) = v_cred0, 'F13 credentials changed';
   raise notice 'F ok: report distinguishes ALL_APPLIED, REGISTER_ONLY, RESUME_FROM and ABORT states on a 14-digit ledger';
 end $t$;
 rollback;

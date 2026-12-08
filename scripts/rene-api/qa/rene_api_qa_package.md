@@ -27,7 +27,11 @@ $W = 'C:\Users\benvi\OneDrive\Documentos\GitHub\portal-benvisi-worktrees\rene-ap
 - **Manual run 2026-12-01 (first runner execution):** S01–S13 **PASS**. That covers all 8 suites, including the Slice 0/1 regression re-runs and D2.1, and the Slice 6 → Slice 2 rollback rehearsals. It stopped at **S14** with `[QA-S14 slice1_rollback_rehearsal] R3 Slice 0 endpoint affected`. QA was afterwards verified identical to the baseline.
   - **Root cause: a stale assertion, not a rollback defect.** R3 hard-coded "after the Slice 1 rollback, the only endpoint left is `status`". That was true when the rehearsal was written (Slices 0–1 only) and false with Slices 2–6 installed, where 16 other endpoints legitimately remain. The Slice 1 rollback is independent of Slices 2–6: no later object references a Slice 1 object (checked in the repository and in the live QA function bodies), and it only deletes `catalogo`-scoped rows.
   - **Fix:** the rehearsal now snapshots everything outside Slice 1 before the rollback (258 objects on QA: endpoints, scopes, credential grants, non-catalog audit and failure rows, and the definition and grants of every function not owned by Slice 1) and asserts it is exactly unchanged afterwards. This is valid with or without Slices 2–6 and stricter than before. All original assertions are kept.
-- **Outstanding:** re-run the runner. S14 (fixed) and S15 (full chain) have not executed yet.
+- **Manual run 2026-12-08 (after applying `20261207_101`):** S01–S14 **PASS**, stopped at **S15** with `C1 René functions left`.
+  - **Root cause: a stale assumption, not a rollback defect.** S15 rolls back only the historical six-slice chain and then asserts that no `api_*` / `rene_*` function is left. With the incremental reconciliation release installed, its 8 functions (`rene_estoque_*`, `api_estoque_*`, `api_meta_estoque_reconciliacao`, `estoque_reconciliacao_*`) are by design not part of that chain. QA was verified read-only afterwards: release installed, 21 endpoints, 3 credentials, 98 audit rows, no capture rows, nothing persisted.
+  - **Fix:** S15 first rolls back the incremental release with the unchanged body of `20261207_101_rene_estoque_reconciliacao_ROLLBACK.sql` (idempotent), asserts the release is fully gone and the original API is intact (19 endpoints, 11 scopes, 19 `rene_*` functions), then rolls back the chain as before. The end-state assertions C1–C8 are unchanged and still strict. S14 is unaffected (its snapshot excludes `catalogo`-scoped rows and it only touches Slice 1 objects). `slice0_rollback_rehearsal.sql` is not part of the runner and stays valid only after every later slice and release is rolled back.
+  - The runner requires the reconciliation migration to be installed (S08 expects 21 endpoints, S17 tests them): apply the migration first, then run it.
+- **Outstanding:** re-run the runner from S01 (it is fully rolled back and repeatable).
 
 ## The three executions
 
@@ -54,7 +58,7 @@ The runner is generated from the step files by `build_qa_runner.py` and is never
 | S07 | Slice 6 suite | `supabase/tests/api_embalagens_treinamentos.sql` |
 | S08 | Consolidated regression (all 19 endpoints) | `supabase/tests/api_regressao_consolidada.sql` |
 | S09–S14 | Rollback rehearsals, Slice 6 → Slice 1 | `scripts/rene-api/qa/slice{6..1}_rollback_rehearsal.sql` |
-| S15 | Full-chain rollback rehearsal (6 → 0, hash-checked return to the pre-René Production state) | `scripts/rene-api/qa/full_chain_rollback_rehearsal.sql` |
+| S15 | Full-chain rollback rehearsal: first the incremental reconciliation release (20261207_101), then 6 → 0, hash-checked return to the pre-René Production state | `scripts/rene-api/qa/full_chain_rollback_rehearsal.sql` |
 
 `slice0_rollback_rehearsal.sql` is valid only after every later slice has been rolled back. Its coverage is inside S15.
 
