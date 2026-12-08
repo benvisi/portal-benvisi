@@ -49,7 +49,7 @@ ETAPAS = [
     ("S12", "scripts/rene-api/qa/slice3_rollback_rehearsal.sql", "Slice 3 rollback rehearsal"),
     ("S13", "scripts/rene-api/qa/slice2_rollback_rehearsal.sql", "Slice 2 rollback rehearsal"),
     ("S14", "scripts/rene-api/qa/slice1_rollback_rehearsal.sql", "Slice 1 rollback rehearsal"),
-    ("S15", "scripts/rene-api/qa/full_chain_rollback_rehearsal.sql", "Full-chain rollback rehearsal (6 -> 0)"),
+    ("S15", "scripts/rene-api/qa/full_chain_rollback_rehearsal.sql", "Full-chain rollback rehearsal (20261207_101 reconciliation first, then 6 -> 0)"),
     ("S16", "supabase/tests/api_producao_provisionamento.sql", "Production provisioning guards (simulated prod, rolled back)"),
     ("S17", "supabase/tests/api_estoque_reconciliacao.sql", "Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes)"),
 ]

@@ -42,7 +42,7 @@ end $$;
 --   S12  Slice 3 rollback rehearsal                 scripts/rene-api/qa/slice3_rollback_rehearsal.sql  (sha256 b40ee9cd27cfb6ba, 6 asserts)
 --   S13  Slice 2 rollback rehearsal                 scripts/rene-api/qa/slice2_rollback_rehearsal.sql  (sha256 b8d5d985610ec3ac, 6 asserts)
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
---   S15  Full-chain rollback rehearsal (6 -> 0)     scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 823645ff9acce2ab, 8 asserts)
+--   S15  Full-chain rollback rehearsal (20261207_101 reconciliation first, then 6 -> 0) scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 513379606eeef831, 13 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
 --   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 dd59e80fbd446b8a, 109 asserts)
 
@@ -2941,8 +2941,8 @@ $$;
 rollback;
 
 -- =============================================================================
--- S15 — Full-chain rollback rehearsal (6 -> 0)
--- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 823645ff9acce2ab)
+-- S15 — Full-chain rollback rehearsal (20261207_101 reconciliation first, then 6 -> 0)
+-- Source: scripts/rene-api/qa/full_chain_rollback_rehearsal.sql (sha256 513379606eeef831)
 -- =============================================================================
 -- FULL-CHAIN ROLLBACK REHEARSAL (QA ONLY) — every René rollback in reverse
 -- order (Slice 6 -> 0) inside ONE transaction, then assertions that the
@@ -2953,6 +2953,42 @@ rollback;
 begin;
 do $$ begin
   if to_regclass('public.api_config') is null or (select ambiente from public.api_config where id = 1) <> 'qa' then raise exception '[QA-S15 full_chain_rollback_rehearsal] REHEARSAL_QA_ONLY'; end if;
+end $$;
+
+-- ==================== 20261207_101_rene_estoque_reconciliacao_ROLLBACK.sql (incremental release, rolled back FIRST)
+-- The reconciliation release was added after the six-slice chain, so it is undone before the chain.
+-- Every statement is idempotent (if exists / delete), so this step also works on a database where the
+-- release was never applied. The historical rollbacks below are unchanged.
+delete from public.api_auditoria where endpoint in ('estoque_total', 'estoque_excecoes');
+delete from public.api_falhas_autenticacao where endpoint in ('estoque_total', 'estoque_excecoes');
+delete from public.api_endpoints where codigo in ('estoque_total', 'estoque_excecoes');
+
+drop function if exists public.rene_estoque_total();
+drop function if exists public.rene_estoque_excecoes(integer, integer, uuid);
+drop function if exists public.api_meta_estoque_reconciliacao(public.estoque_linx_captura);
+drop function if exists public.api_estoque_divergencias(public.estoque_linx_captura);
+drop function if exists public.api_estoque_categorias(public.estoque_linx_captura);
+drop function if exists public.api_estoque_ultima_falha(timestamptz);
+drop function if exists public.estoque_reconciliacao_publicar(timestamptz, timestamptz, text, text, jsonb, jsonb);
+drop function if exists public.estoque_reconciliacao_registrar_erro(timestamptz, text, text);
+
+drop table if exists public.estoque_linx_excecoes;
+drop table if exists public.estoque_linx_captura_tentativas;
+drop table if exists public.estoque_linx_captura;
+
+-- Intermediate check: the reconciliation release is fully gone and the original API is intact (19 endpoints,
+-- 11 scopes, 19 rene_* functions). The strict end-state assertions at the bottom still run unchanged.
+do $$
+begin
+  assert not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
+                     and (p.proname like 'rene\_estoque\_%' or p.proname like 'api\_estoque\_%' or p.proname like 'api\_meta\_estoque\_%'
+                          or p.proname like 'estoque\_reconciliacao\_%')), '[QA-S15 full_chain_rollback_rehearsal] C0 reconciliation functions left';
+  assert to_regclass('public.estoque_linx_captura') is null and to_regclass('public.estoque_linx_excecoes') is null
+         and to_regclass('public.estoque_linx_captura_tentativas') is null, '[QA-S15 full_chain_rollback_rehearsal] C0 reconciliation tables left';
+  assert not exists (select 1 from public.api_endpoints where codigo in ('estoque_total', 'estoque_excecoes')), '[QA-S15 full_chain_rollback_rehearsal] C0 reconciliation endpoints left';
+  assert (select count(*) from public.api_endpoints) = 19 and (select count(*) from public.api_escopos) = 11, '[QA-S15 full_chain_rollback_rehearsal] C0 original API endpoints/scopes changed';
+  assert (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname like 'rene\_%') = 19, '[QA-S15 full_chain_rollback_rehearsal] C0 original rene_* functions changed';
 end $$;
 
 -- ==================== 20261201_301_rene_embalagens_treinamentos_ROLLBACK.sql

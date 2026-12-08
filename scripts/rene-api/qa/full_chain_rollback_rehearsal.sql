@@ -9,6 +9,42 @@ do $$ begin
   if to_regclass('public.api_config') is null or (select ambiente from public.api_config where id = 1) <> 'qa' then raise exception 'REHEARSAL_QA_ONLY'; end if;
 end $$;
 
+-- ==================== 20261207_101_rene_estoque_reconciliacao_ROLLBACK.sql (incremental release, rolled back FIRST)
+-- The reconciliation release was added after the six-slice chain, so it is undone before the chain.
+-- Every statement is idempotent (if exists / delete), so this step also works on a database where the
+-- release was never applied. The historical rollbacks below are unchanged.
+delete from public.api_auditoria where endpoint in ('estoque_total', 'estoque_excecoes');
+delete from public.api_falhas_autenticacao where endpoint in ('estoque_total', 'estoque_excecoes');
+delete from public.api_endpoints where codigo in ('estoque_total', 'estoque_excecoes');
+
+drop function if exists public.rene_estoque_total();
+drop function if exists public.rene_estoque_excecoes(integer, integer, uuid);
+drop function if exists public.api_meta_estoque_reconciliacao(public.estoque_linx_captura);
+drop function if exists public.api_estoque_divergencias(public.estoque_linx_captura);
+drop function if exists public.api_estoque_categorias(public.estoque_linx_captura);
+drop function if exists public.api_estoque_ultima_falha(timestamptz);
+drop function if exists public.estoque_reconciliacao_publicar(timestamptz, timestamptz, text, text, jsonb, jsonb);
+drop function if exists public.estoque_reconciliacao_registrar_erro(timestamptz, text, text);
+
+drop table if exists public.estoque_linx_excecoes;
+drop table if exists public.estoque_linx_captura_tentativas;
+drop table if exists public.estoque_linx_captura;
+
+-- Intermediate check: the reconciliation release is fully gone and the original API is intact (19 endpoints,
+-- 11 scopes, 19 rene_* functions). The strict end-state assertions at the bottom still run unchanged.
+do $$
+begin
+  assert not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'
+                     and (p.proname like 'rene\_estoque\_%' or p.proname like 'api\_estoque\_%' or p.proname like 'api\_meta\_estoque\_%'
+                          or p.proname like 'estoque\_reconciliacao\_%')), 'C0 reconciliation functions left';
+  assert to_regclass('public.estoque_linx_captura') is null and to_regclass('public.estoque_linx_excecoes') is null
+         and to_regclass('public.estoque_linx_captura_tentativas') is null, 'C0 reconciliation tables left';
+  assert not exists (select 1 from public.api_endpoints where codigo in ('estoque_total', 'estoque_excecoes')), 'C0 reconciliation endpoints left';
+  assert (select count(*) from public.api_endpoints) = 19 and (select count(*) from public.api_escopos) = 11, 'C0 original API endpoints/scopes changed';
+  assert (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public' and p.proname like 'rene\_%') = 19, 'C0 original rene_* functions changed';
+end $$;
+
 -- ==================== 20261201_301_rene_embalagens_treinamentos_ROLLBACK.sql
 -- Rollback for 20261201_301_add_rene_embalagens_treinamentos.sql (René API, Slice 6).
 -- Non-destructive alternative: update public.api_endpoints set ativo = false where escopo in ('embalagens', 'treinamentos');
