@@ -118,9 +118,11 @@ Owner decisions recorded (2026-12-08):
 - A narrowly scoped data-handling exception: René may write the inventory total (`unidades_total`) into B2 of the designated Google Sheet and deliver inventory exception details privately to the owner. Every other data restriction is unchanged.
 - René's existing 06:30 stock-control routine is **extended** after Production acceptance (no parallel routine); its column N behaviour and the B1/B3 formulas are preserved.
 
-## Pending manual validation
+## Pending manual validation (only B remains; the Production steps are in `RUNBOOK_PRODUCAO.md`)
 
-**A4. Live REST test on QA (guided, one command).** Needs the person who can paste into the QA SQL editor (the connector declines writes).
+**A4. Live REST test on QA: ACCEPTED 2026-12-08.** Run by the owner with `scripts/rene-api/qa/executar_a4_live.py`: every live phase passed (missing capture, scope denial, authentication, pagination, capture replacement, failure and recovery, disabled endpoints, 60/min limit, revocation), the key files were deleted, and PASSO 8 returned the QA baseline (3 credentials, 98 audit rows, 6 failure counters, 0 disabled endpoints, 0 attempts). A final read-only check the same day: fingerprint `c3afb875…` over 327 objects, 21/11, 0 active credentials, no capture rows, no fixtures, API roles have no table privilege and no execute right on the capture functions (only `service_role`). The `rate-limit windows` count read 9 before and 0 after: the foundation's opportunistic retention (`api_limpeza_oportunista`) deletes usage windows older than two days, so `final_post_check.sql` now reports it as INFO instead of a fixed PASS value.
+
+The guided runner, for a repeat:
 From the repository root, with the QA URL and the publishable (anon) key, which is not a secret:
 
 ```

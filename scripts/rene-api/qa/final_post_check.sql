@@ -13,6 +13,8 @@
 -- (the 315-object fingerprint above, recomputed WITHOUT the 12 new keys) must PASS once the migration is applied: that proves
 -- every schema difference is the expected one. Only then copy the printed full 'schema fingerprint' into the expected value
 -- below (it reads FAIL, by design, until that is done after a live QA run; never copy it before the two rows above pass).
+-- 2026-12-08: 'rate-limit windows' moved from a PASS row to INFO. The foundation's retention step deletes usage windows older than 2 days
+-- whenever it runs, so the count is time-dependent (9 -> 0 after the live REST test); it is not a drift signal.
 -- Rebaselined 2026-12-08 after the live QA run of 20261207_101 (owner applied the migration; 17-step runner PASS): 327 objects,
 -- fingerprint c3afb87559557de047125d97aeb6f5b9, accepted only after 'reconciliation objects' = 12 and the earlier-objects
 -- fingerprint 61d7a38d7c0650944fda0857c8143267 both passed on QA.
@@ -46,7 +48,6 @@ atual(item, valor) as (
     ('test credentials rene_qa_0000*', (select count(*)::text from public.api_credenciais where identificador like 'rene\_qa\_0000%')),
     ('audit rows',                     (select count(*)::text from public.api_auditoria)),
     ('failure-counter rows',           (select count(*)::text from public.api_falhas_autenticacao)),
-    ('rate-limit windows',             (select count(*)::text from public.api_uso_janelas)),
     ('René suggestions',               (select count(*)::text from public.estoque_termos_busca t join public.funcionarios f on f.id = t.sugerido_por where f.cargo = 'Assistente')),
     ('fixture employees',              (select count(*)::text from public.funcionarios where apelido::text ilike any (array['QA Ficticio%', 'QA Op %', 'QA Emb %', 'QA Regressao%', 'QA Demo %']))),
     ('fixture inventory ZZQA*',        (select (count(*) + (select count(*) from public.estoque_barcodes where produto like 'ZZQA%') + (select count(*) from public.estoque_precos_atual where produto like 'ZZQA%'))::text from public.estoque_atual where produto like 'ZZQA%')),
@@ -69,7 +70,7 @@ esperado(item, valor) as (
     ('scopes', 'atendimentos,catalogo,checklist,desempenho,embalagens,escala,operacoes,status,termos_busca,treinamentos,vendas'),
     ('api_config', 'qa 20 060420'), ('funcionarios', '7'), ('Assistente rows', '1'), ('Observador rows', '2'),
     ('API credentials', '3'), ('ACTIVE API credentials', '0'), ('test credentials rene_qa_0000*', '0'),
-    ('audit rows', '98'), ('failure-counter rows', '6'), ('rate-limit windows', '9'), ('René suggestions', '0'),
+    ('audit rows', '98'), ('failure-counter rows', '6'), ('René suggestions', '0'),
     ('fixture employees', '0'), ('fixture inventory ZZQA*', '0'), ('fixture colour map *QA', '0'), ('fixture search terms', '0'),
     ('fixture image files', '0'), ('fixture sales (QA90x)', '0'), ('contagens', '0'), ('training modules', '0'),
     ('Escala publications', '0'), ('checklist rows', '0'), ('Escala excludes Assistente', 'true')
@@ -77,6 +78,8 @@ esperado(item, valor) as (
 select a.item, e.valor as esperado, a.valor as atual,
        case when a.valor is not distinct from e.valor then 'PASS' else 'FAIL' end as resultado
 from atual a join esperado e using (item)
+union all
+select 'rate-limit windows (pruned after 2 days by api_limpeza_oportunista: time-dependent, was 9 on 2026-12-02, 0 after the 2026-12-08 live test)', null, (select count(*)::text from public.api_uso_janelas), 'INFO'
 union all
 select 'employee sessions (live QA usage may change this)', null, (select count(*)::text from public.sessoes_funcionario), 'INFO'
 order by resultado, item;
