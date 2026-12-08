@@ -13,6 +13,9 @@
 -- (the 315-object fingerprint above, recomputed WITHOUT the 12 new keys) must PASS once the migration is applied: that proves
 -- every schema difference is the expected one. Only then copy the printed full 'schema fingerprint' into the expected value
 -- below (it reads FAIL, by design, until that is done after a live QA run; never copy it before the two rows above pass).
+-- Rebaselined 2026-12-08 after the live QA run of 20261207_101 (owner applied the migration; 17-step runner PASS): 327 objects,
+-- fingerprint c3afb87559557de047125d97aeb6f5b9, accepted only after 'reconciliation objects' = 12 and the earlier-objects
+-- fingerprint 61d7a38d7c0650944fda0857c8143267 both passed on QA.
 -- Earlier baseline (2026-12-01): 1 credential, audit 62, counters 3, windows 3. Also detects a
 -- leftover end-to-end demo dataset ('QA Demo' employees, ZZQA-DEMO, 0QD/1QD).
 -- Every row should read PASS; INFO rows are context. A FAIL caused only by
@@ -59,7 +62,7 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '327'), ('schema fingerprint', 'PENDING_REBASELINE_AFTER_20261207_101'),
+    ('schema objects', '327'), ('schema fingerprint', 'c3afb87559557de047125d97aeb6f5b9'),
     ('reconciliation objects (20261207_101)', '12'),
     ('fingerprint of the objects that existed before 20261207_101', '61d7a38d7c0650944fda0857c8143267'),
     ('rene_* endpoints', '21'), ('active catalogued endpoints', '21'),

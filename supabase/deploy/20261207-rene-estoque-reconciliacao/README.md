@@ -106,31 +106,53 @@ Read-only against the real systems (2026-12-07):
 - Linx: the new query and summarizer reproduce the figures the Consulta de Estoque publishes (positive groups and references identical; units differ only by the sales
   made since the last hourly sync) and no other branch contributes. The signed total equals the sum of the size cells (no aggregate-vs-cells divergence at the time).
 
+## Live QA validation record (2026-12-08, QA `fupdeihsucacsprunljk`)
+
+The owner applied the migration through the SQL editor (the connector declines writes) and ran the checks as `postgres`:
+- **A1 migration:** applied. **A2 consolidated runner:** all 17 steps PASS and rolled back (this needed the S15 correction in `ba09c95`: S15 now rolls the incremental release back before the historical chain).
+- **A3 post-check:** 28 PASS, 1 INFO, and only the expected fingerprint placeholder FAIL. Earlier-objects fingerprint `61d7a38d7c0650944fda0857c8143267` (PASS, so the 315 earlier objects are unchanged), 12 reconciliation objects (PASS), 327 objects (PASS), 21 active endpoints, 11 scopes, 3 credentials (0 active), 98 audit rows, 6 failure counters, 9 rate-limit windows, every fixture check 0.
+- **Re-baseline:** the full fingerprint `c3afb87559557de047125d97aeb6f5b9` was accepted only after both proof rows passed, and was then re-read read-only from the live project (327 objects; same value; earlier-objects fingerprint still `61d7a38d…`). It is now the expected value in `final_post_check.sql`; the QA package is regenerated.
+
+Owner decisions recorded (2026-12-08):
+- The branch spelled with a single space (`LACOSTE SHOPPING MANAUS`) is a deprecated, inactive store that Linx does not allow to be deleted permanently. The two-space `LACOSTE SHOPPING  MANAUS` is the active store. **The exact two-space filter stays.**
+- A narrowly scoped data-handling exception: René may write the inventory total (`unidades_total`) into B2 of the designated Google Sheet and deliver inventory exception details privately to the owner. Every other data restriction is unchanged.
+- René's existing 06:30 stock-control routine is **extended** after Production acceptance (no parallel routine); its column N behaviour and the B1/B3 formulas are preserved.
+
 ## Pending manual validation
 
-**A. Live QA run (needs the person who can paste into the QA SQL editor; the connector declined the write when this was attempted).**
-QA project `fupdeihsucacsprunljk`, as `postgres`. The baseline read today: environment `qa`, 19 endpoints, 11 scopes, 3 credentials (all revoked),
-98 audit rows, schema fingerprint `61d7a38d7c0650944fda0857c8143267` over 315 objects, no sync running, no capture tables.
-1. Paste `supabase/migrations/20261207_101_add_rene_estoque_reconciliacao.sql` (one transaction).
-2. Paste `scripts/rene-api/qa/rene_api_qa_runner.sql`: 17 steps, every one must report PASS (step 17 is `api_estoque_reconciliacao.sql`). Fictional data only, rolled back.
-3. Run `scripts/rene-api/qa/final_post_check.sql` (read-only). Required: `reconciliation objects` = 12 and `fingerprint of the objects that existed before` =
-   `61d7a38d…` (these two prove that every schema difference is the expected one), `schema objects` = 327, endpoints 21. Only then copy the printed full
-   `schema fingerprint` into the expected value of that check (replace `PENDING_REBASELINE_AFTER_20261207_101`), rebuild with
-   `python -I scripts/rene-api/qa/build_qa_validation_package.py` and commit. Never copy a fingerprint whose two proof rows do not pass.
-4. Live REST test with temporary credentials (label `QA estoque live`): create two with `scripts/rene-api/gerar_credencial.py --ambiente qa --rotulo "QA estoque live"`,
-   one with `--escopos status,catalogo` and one with `--escopos status`, paste each printed `select public.api_provisionar_credencial(...)`; set
-   `RENE_API_URL`, `RENE_API_ANON_KEY`, `RENE_API_KEY_FILE`, `RENE_API_KEY_FILE_SEM_ESCOPO`; then alternate the SQL steps of `qa_live_estoque_passos.sql` with the phases of
-   `python -I scripts/rene-api/qa/teste_http_estoque_qa.py <phase>` in the order printed in the SQL file header (PASSO 0, `sem_captura`, PASSO 1, `captura_a`, ... PASSO 7, `revogada`, PASSO 8).
-   Every phase must end `ALL PASS`; PASSO 8 deletes the temporary credentials, their audit rows, the failure counters and every fixture and returns the counts of PASSO 0.
-5. Delete the key files. Re-run `final_post_check.sql`: all PASS.
+**A4. Live REST test on QA (guided, one command).** Needs the person who can paste into the QA SQL editor (the connector declines writes).
+From the repository root, with the QA URL and the publishable (anon) key, which is not a secret:
+
+```
+python -I scripts/rene-api/qa/executar_a4_live.py --url https://fupdeihsucacsprunljk.supabase.co --anon-key <publishable key>
+```
+
+The script generates the two temporary credentials (label `QA estoque live`, 3 days, secrets in a temp folder outside the repo, deleted at the end even on failure),
+then walks through ten stages. At each SQL stage it puts the step on the clipboard and waits: paste it into the QA SQL editor as `postgres`, run it, press Enter. Each HTTP phase runs
+automatically and is interpreted by the script (`PASS`/`FAIL` lines; every phase must end `ALL PASS`):
+
+| Stage | You paste (QA SQL editor) | Then the script runs |
+|---|---|---|
+| 1 | PASSO 0: provisions the two credentials (hashes only) + baseline; `credenciais_do_teste` must read 2 | `sem_captura`: no capture, scope denial, authentication |
+| 2 | PASSO 1: capture A (6 exceptions) | `captura_a`: totals, negatives, categories, pagination, parameter limits |
+| 3 | PASSO 2: capture B replaces A | `captura_b`: old cursor refused (`CAPTURA_ALTERADA`), no exception of A survives |
+| 4 | PASSO 3: a failed capture attempt | `falha`: failure flag set, last good capture still served |
+| 5 | PASSO 4: capture C | `recuperada`: failure flag cleared |
+| 6 | PASSO 5: both endpoints disabled | `desativado`: `ENDPOINT_INDISPONIVEL` |
+| 7 | PASSO 6: enabled again | `reativado`, then `limite` (80 concurrent calls: exactly 60 admitted) |
+| 8 | PASSO 7: revoke the temporary credentials | `revogada`: revoked credentials refused |
+| 9 | PASSO 8: cleanup (deletes the temporary credentials, their audit rows and failure counters, the fixtures) | none |
+
+If a phase fails the script skips straight to PASSO 7 and PASSO 8 so QA is left clean, and exits non-zero. Expected QA state after PASSO 8: 3 credentials (0 active), 98 audit rows, 6 failure counters,
+0 disabled endpoints, 0 capture attempts, 0 captures; then re-run `final_post_check.sql` (all PASS, rate-limit windows 9).
+The script was validated end to end (all phases, and a forced failure) on the harness database behind a local HTTP stand-in.
 
 **B. Linx Manager comparison (needs a Linx Manager login; not done).**
 1. In the Production Supabase SQL editor (read-only) or via `rene_estoque_total`, note the capture's `unidades_total` and `estoque_atualizado_em`. For the same moment, read
    `select sum(ESTOQUE) from ESTOQUE_PRODUTOS where FILIAL = 'LACOSTE SHOPPING  MANAUS'` in SSMS on `Lacoste_60420` (two spaces before MANAUS; read-only). They must match (same source; any
    difference is sales or receipts between the two moments).
-2. In Linx Manager open the stock-position report (posição de estoque) for the branch of the Manaus store, all products and colours, accessories included, with **no** "only positive" or
+2. In Linx Manager open the stock-position report (posição de estoque) for the active Manaus store (the two-space branch), all products and colours, accessories included, with **no** "only positive" or
    "hide zero" filter, grouped by product/colour (not by size). Read the grand total of the stock column.
 3. Compare it with step 1. Equal: the definition is confirmed. Different: record both figures and the report's filters and stop; do not change the definition.
-4. **Branch check.** The Linx table also holds rows for a branch spelled with a single space (`LACOSTE SHOPPING MANAUS`, about 4,000 rows) besides the two-space spelling the owner named
-   (about 5,900 rows). Confirm in Linx Manager that the Manaus store of the report is the two-space branch and what the single-space one is. The capture uses only the two-space branch, as approved.
-5. Record only that the comparison matched (not the figures) in `docs/api/rene-api-progress.md`.
+4. Record only that the comparison matched (not the figures) in `docs/api/rene-api-progress.md`.
+(The branch check is closed: the single-space spelling is a deprecated, inactive store, owner-confirmed 2026-12-08.)

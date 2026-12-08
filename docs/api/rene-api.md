@@ -550,6 +550,8 @@ Otherwise René **leaves B2 exactly as it was** and notifies the owner with the 
 
 At 06:30 Manaus the expected capture is the previous evening's last successful one (hourly sync, last run at 22:55, so about 7.5 hours old): that satisfies the rule. If the evening runs were missed and the latest capture is older than 12 hours, or any run failed afterwards, B2 stays and the owner is told. A skipped run (another sync in progress) produces no new capture, only a growing age; a failed capture attempt or a failed inventory sync **after** the held capture sets `ultima_sincronizacao_falhou`. A sync failure earlier in the same run is not reported against a capture that was read afterwards, because that capture is a fresh, independent read.
 
+Owner decisions (2026-12-08). The single-space branch `LACOSTE SHOPPING MANAUS` is a deprecated, inactive store; the two-space `LACOSTE SHOPPING  MANAUS` is the active store and the filter stays exact. The owner approved a narrowly scoped data-handling exception: René may write the inventory total to B2 of the designated Google Sheet and deliver inventory exception details privately to the owner; every other data restriction is unchanged. After Production acceptance this is added to René's existing 06:30 stock-control routine (no parallel routine), preserving its column N behaviour and the B1/B3 formulas.
+
 ### `rene_estoque_total`
 
 No parameters. Audit code `estoque_total`.
