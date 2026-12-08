@@ -15,6 +15,10 @@
 -- below (it reads FAIL, by design, until that is done after a live QA run; never copy it before the two rows above pass).
 -- 2026-12-08: 'rate-limit windows' moved from a PASS row to INFO. The foundation's retention step deletes usage windows older than 2 days
 -- whenever it runs, so the count is time-dependent (9 -> 0 after the live REST test); it is not a drift signal.
+-- 2026-12-08 (later): rene_estoque_excecoes was amended (revalidates the capture generation after the page read). QA gets it through
+-- qa_reconcile_20261207_101_excecoes.sql. Full fingerprint c3afb875... is the state BEFORE that reconcile; after it the full fingerprint
+-- reads FAIL (placeholder) until re-baselined, and the two rows below prove the delta is exactly that one function: the fingerprint of every
+-- other object is 1da4aab46e4898320da2ffd720318419 (read from live QA before the reconcile) and the new body carries the revalidation.
 -- Rebaselined 2026-12-08 after the live QA run of 20261207_101 (owner applied the migration; 17-step runner PASS): 327 objects,
 -- fingerprint c3afb87559557de047125d97aeb6f5b9, accepted only after 'reconciliation objects' = 12 and the earlier-objects
 -- fingerprint 61d7a38d7c0650944fda0857c8143267 both passed on QA.
@@ -36,6 +40,8 @@ atual(item, valor) as (
     ('schema fingerprint',             (select md5(string_agg(k||h, ';' order by k)) from snap)),
     ('reconciliation objects (20261207_101)', (select count(*)::text from snap where k in ('f:api_estoque_categorias(estoque_linx_captura)', 'f:api_estoque_divergencias(estoque_linx_captura)', 'f:api_estoque_ultima_falha(timestamp with time zone)', 'f:api_meta_estoque_reconciliacao(estoque_linx_captura)', 'f:estoque_reconciliacao_publicar(timestamp with time zone,timestamp with time zone,text,text,jsonb,jsonb)', 'f:estoque_reconciliacao_registrar_erro(timestamp with time zone,text,text)', 'f:rene_estoque_excecoes(integer,integer,uuid)', 'f:rene_estoque_total()', 't:estoque_linx_captura', 't:estoque_linx_captura_tentativas', 't:estoque_linx_captura_tentativas_id_seq', 't:estoque_linx_excecoes'))),
     ('fingerprint of the objects that existed before 20261207_101', (select md5(string_agg(k||h, ';' order by k)) from snap where k not in ('f:api_estoque_categorias(estoque_linx_captura)', 'f:api_estoque_divergencias(estoque_linx_captura)', 'f:api_estoque_ultima_falha(timestamp with time zone)', 'f:api_meta_estoque_reconciliacao(estoque_linx_captura)', 'f:estoque_reconciliacao_publicar(timestamp with time zone,timestamp with time zone,text,text,jsonb,jsonb)', 'f:estoque_reconciliacao_registrar_erro(timestamp with time zone,text,text)', 'f:rene_estoque_excecoes(integer,integer,uuid)', 'f:rene_estoque_total()', 't:estoque_linx_captura', 't:estoque_linx_captura_tentativas', 't:estoque_linx_captura_tentativas_id_seq', 't:estoque_linx_excecoes'))),
+    ('fingerprint of all objects except rene_estoque_excecoes', (select md5(string_agg(k||h, ';' order by k)) from snap where k <> 'f:rene_estoque_excecoes(integer,integer,uuid)')),
+    ('rene_estoque_excecoes revalidates the capture after the page read', (select (prosrc like '%[revalidation end]%')::text from pg_proc where oid = 'public.rene_estoque_excecoes(integer,integer,uuid)'::regprocedure)),
     ('rene_* endpoints',               (select count(*)::text from pg_proc where proname like 'rene\_%')),
     ('active catalogued endpoints',    (select count(*)::text from public.api_endpoints where ativo)),
     ('scopes',                         (select string_agg(codigo, ',' order by codigo) from public.api_escopos)),
@@ -63,7 +69,9 @@ atual(item, valor) as (
 ),
 esperado(item, valor) as (
   values
-    ('schema objects', '327'), ('schema fingerprint', 'c3afb87559557de047125d97aeb6f5b9'),
+    ('schema objects', '327'), ('schema fingerprint', 'PENDING_REBASELINE_AFTER_EXCECOES_REVALIDATION'),
+    ('fingerprint of all objects except rene_estoque_excecoes', '1da4aab46e4898320da2ffd720318419'),
+    ('rene_estoque_excecoes revalidates the capture after the page read', 'true'),
     ('reconciliation objects (20261207_101)', '12'),
     ('fingerprint of the objects that existed before 20261207_101', '61d7a38d7c0650944fda0857c8143267'),
     ('rene_* endpoints', '21'), ('active catalogued endpoints', '21'),

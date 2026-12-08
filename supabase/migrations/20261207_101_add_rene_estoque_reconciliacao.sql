@@ -591,8 +591,12 @@ begin
     return public.api_resposta_erro('CAPTURA_ALTERADA');
   end if;
 
-  -- One statement, one snapshot: the page, the total and the capture row are
-  -- read together and only if the capture is still the one decided on above.
+  -- [concurrency hook point]
+  -- Each statement of this volatile function takes its own
+  -- snapshot (READ COMMITTED), so a capture replacement can commit between the
+  -- capture read above and the page read below. The page query then finds no rows
+  -- for the old generation; it is revalidated right after it (see below).
+  -- One statement, one snapshot for the page and the total of THIS generation:
   with pagina as (
     select e.*
     from public.estoque_linx_excecoes e
@@ -637,6 +641,17 @@ begin
   from exibidas x
   left join public.estoque_cores_mapeamento m
     on m.cor_codigo = x.cor_codigo and m.cor_descricao_linx = x.cor_descricao_linx;
+
+  -- [revalidation begin] Capture ids are unique and never reused, and a replacement
+  -- swaps the capture row and its exceptions in ONE transaction. If the current
+  -- capture is still the one read at the start, no replacement happened between
+  -- the two reads, so the page above belongs to it. Otherwise the page may be empty
+  -- or foreign: never return it as a successful page of the old capture.
+  if not exists (select 1 from public.estoque_linx_captura c where c.id = 1 and c.captura_id = v_c.captura_id) then
+    perform public.api_registrar_auditoria(v_auth.id_credencial, 'estoque_excecoes', 'conflito', 0, v_parametros);
+    return public.api_resposta_erro('CAPTURA_ALTERADA');
+  end if;
+  -- [revalidation end]
 
   v_idade := greatest(0, floor(extract(epoch from (now() - v_c.fonte_lida_em)) / 60))::integer;
 

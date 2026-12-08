@@ -26,7 +26,7 @@
 --   S14  Slice 1 rollback rehearsal                 scripts/rene-api/qa/slice1_rollback_rehearsal.sql  (sha256 79ce353a4dea5257, 8 asserts)
 --   S15  Full-chain rollback rehearsal (20261207_101 reconciliation first, then 6 -> 0) scripts/rene-api/qa/full_chain_rollback_rehearsal.sql  (sha256 513379606eeef831, 13 asserts)
 --   S16  Production provisioning guards (simulated prod, rolled back) supabase/tests/api_producao_provisionamento.sql  (sha256 8b085e79eb525343, 33 asserts)
---   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 dd59e80fbd446b8a, 109 asserts)
+--   S17  Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes) supabase/tests/api_estoque_reconciliacao.sql  (sha256 926f09906142023a, 115 asserts)
 
 -- =============================================================================
 -- S01 — Slice 0 suite
@@ -3883,7 +3883,7 @@ rollback;
 
 -- =============================================================================
 -- S17 — Inventory reconciliation endpoints (rene_estoque_total / rene_estoque_excecoes)
--- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 dd59e80fbd446b8a)
+-- Source: supabase/tests/api_estoque_reconciliacao.sql (sha256 926f09906142023a)
 -- =============================================================================
 -- Verification for 20261207_101_add_rene_estoque_reconciliacao.sql (René API:
 -- store-wide inventory reconciliation). Run AFTER the migration, as postgres in
@@ -4195,6 +4195,70 @@ begin
   assert v_r ->> 'erro' = 'CAPTURA_ALTERADA' and not (v_r ? 'dados'), '[QA-S17 api_estoque_reconciliacao] H9 generation changed mid-pagination';
   assert exists (select 1 from public.api_auditoria where id_credencial = v_cred and resultado = 'conflito' and endpoint = 'estoque_excecoes'), '[QA-S17 api_estoque_reconciliacao] H9 audited';
   assert (public.rene_estoque_excecoes(2, 2, v_id2) ->> 'ok')::boolean, '[QA-S17 api_estoque_reconciliacao] H10 current generation accepted';
+
+  -- J. A capture replacement committing BETWEEN the capture read and the page read of rene_estoque_excecoes.
+  -- Deterministic interleaving: copies of the deployed function body with the replacement injected at the
+  -- marked hook point (each statement of the function sees what committed before it, exactly as it would
+  -- under READ COMMITTED). The copy WITHOUT the revalidation block is the negative control: it shows the defect.
+  declare
+    v_def text := pg_get_functiondef('public.rene_estoque_excecoes(integer,integer,uuid)'::regprocedure);
+    v_pos text := '-- [concurrency hook point]';
+    v_ini text := '-- [revalidation begin]';
+    v_fim text := '-- [revalidation end]';
+    v_com text; v_sem text;
+    v_antes uuid := (select captura_id from public.estoque_linx_captura);
+    v_ctrl jsonb; v_a1 jsonb; v_a2 jsonb; v_a3 jsonb;
+    v_aud_antes bigint;
+  begin
+    assert position(v_pos in v_def) > 0 and position(v_ini in v_def) > 0 and position(v_fim in v_def) > position(v_ini in v_def), '[QA-S17 api_estoque_reconciliacao] J0 markers present in the deployed body';
+    v_com := replace(replace(v_def, 'public.rene_estoque_excecoes(', 'pg_temp.exc_com('), v_pos, 'perform pg_temp.gancho();');
+    v_sem := substr(v_com, 1, position(v_ini in v_com) - 1) || substr(v_com, position(v_fim in v_com) + length(v_fim));
+    v_aud_antes := (select count(*) from public.api_auditoria where id_credencial = v_cred and resultado = 'conflito');
+
+    -- negative control (no revalidation): the defect, reproduced
+    begin
+      create function pg_temp.gancho() returns void language plpgsql as $g$
+      begin
+        perform public.estoque_reconciliacao_publicar(now(), now(), 'LACOSTE SHOPPING  MANAUS', 'v1', pg_temp.resumo(), pg_temp.excecoes());
+      end $g$;
+      execute replace(v_sem, 'pg_temp.exc_com(', 'pg_temp.exc_sem(');
+      v_ctrl := pg_temp.exc_sem(2, null, null);
+      raise exception using errcode = 'P0777', message = 'rollback of the control';
+    exception when sqlstate 'P0777' then null;
+    end;
+    assert (v_ctrl ->> 'ok')::boolean and (v_ctrl #>> '{dados,paginacao,quantidade}')::int = 0
+       and (v_ctrl #>> '{dados,paginacao,completo}')::boolean and (v_ctrl #>> '{dados,captura_id}')::uuid = v_antes,
+       '[QA-S17 api_estoque_reconciliacao] J1 control: without revalidation the race returns an ok, empty, complete page of the OLD capture ' || v_ctrl::text;
+
+    -- the deployed logic: the same interleaving must report the change, with and without a caller-supplied capture id
+    begin
+      create function pg_temp.gancho() returns void language plpgsql as $g$
+      begin
+        perform public.estoque_reconciliacao_publicar(now(), now(), 'LACOSTE SHOPPING  MANAUS', 'v1', pg_temp.resumo(), pg_temp.excecoes());
+      end $g$;
+      execute v_com;
+      v_a1 := pg_temp.exc_com(2, null, null);
+      raise exception using errcode = 'P0777', message = 'rollback 1';
+    exception when sqlstate 'P0777' then null;
+    end;
+    begin
+      create function pg_temp.gancho() returns void language plpgsql as $g$
+      begin
+        perform public.estoque_reconciliacao_publicar(now(), now(), 'LACOSTE SHOPPING  MANAUS', 'v1', pg_temp.resumo(), pg_temp.excecoes());
+      end $g$;
+      execute v_com;
+      v_a2 := pg_temp.exc_com(2, 2, v_antes);
+      v_a3 := (select count(*) from public.api_auditoria where id_credencial = v_cred and resultado = 'conflito');
+      raise exception using errcode = 'P0777', message = 'rollback 2';
+    exception when sqlstate 'P0777' then null;
+    end;
+    assert v_a1 ->> 'erro' = 'CAPTURA_ALTERADA' and not (v_a1 ? 'dados'), '[QA-S17 api_estoque_reconciliacao] J2 race on the first page is reported, not an empty success: ' || v_a1::text;
+    assert v_a2 ->> 'erro' = 'CAPTURA_ALTERADA' and not (v_a2 ? 'dados'), '[QA-S17 api_estoque_reconciliacao] J3 race with a supplied capture id is reported: ' || v_a2::text;
+    assert (v_a3 #>> '{}')::bigint >= v_aud_antes + 1, '[QA-S17 api_estoque_reconciliacao] J4 the race is audited as conflito';
+    -- the subtransactions are gone: the real function still serves the real capture
+    assert (select captura_id from public.estoque_linx_captura) = v_antes
+       and (public.rene_estoque_excecoes(2, null, v_antes) #>> '{dados,paginacao,quantidade}')::int = 2, '[QA-S17 api_estoque_reconciliacao] J5 state restored, normal page unaffected';
+  end;
 
   -- I. Rejected payloads change nothing
   v_cap_antes := (select captura_id from public.estoque_linx_captura);

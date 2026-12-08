@@ -106,6 +106,13 @@ Read-only against the real systems (2026-12-07):
 - Linx: the new query and summarizer reproduce the figures the Consulta de Estoque publishes (positive groups and references identical; units differ only by the sales
   made since the last hourly sync) and no other branch contributes. The signed total equals the sum of the size cells (no aggregate-vs-cells divergence at the time).
 
+## Amendment 2026-12-08: revalidation in `rene_estoque_excecoes` (found by independent PR review)
+
+`rene_estoque_excecoes` read the capture row in one statement and the page in the next. Each statement of a volatile function takes its own snapshot (READ COMMITTED), so a capture replacement committing between them gave an `ok`, empty, complete page labelled with the OLD capture (reproduced deterministically in `supabase/tests/api_estoque_reconciliacao.sql`, section J, with a negative control). Fix: after the page read the function checks that the current capture is still the one it started with, otherwise it answers `CAPTURA_ALTERADA` (audited as `conflito`). Capture ids are unique and a replacement swaps row and exceptions in one transaction, so "same id before and after" proves the page belongs to it. `rene_estoque_total` reads everything from one capture row and is unaffected.
+
+- **Production:** not yet applied, so the amended migration is simply the release; `apply.sql` was regenerated (the Production package changes only by this function).
+- **QA** has the pre-amendment function. Reconcile it with `scripts/rene-api/qa/qa_reconcile_20261207_101_excecoes.sql` (generated from the migration, QA-only, idempotent, same signature and grants), then run `final_post_check.sql`: every row PASS except the full `schema fingerprint` placeholder; the rows `fingerprint of all objects except rene_estoque_excecoes` (`1da4aab4…`, read from live QA) and `rene_estoque_excecoes revalidates ...` prove the delta is exactly this function. Then copy the printed full fingerprint into the check and rebuild the package.
+
 ## Live QA validation record (2026-12-08, QA `fupdeihsucacsprunljk`)
 
 The owner applied the migration through the SQL editor (the connector declines writes) and ran the checks as `postgres`:
