@@ -5,7 +5,15 @@
   "fonte_da_verdade": "docs/api/rene-api.md (este arquivo é o resumo legível por máquina; em caso de divergência, vale rene-api.md)",
   "ambiente": {
     "qa": { "url": "https://fupdeihsucacsprunljk.supabase.co", "prefixo_credencial": "rene_qa_" },
-    "producao": { "url": "https://ugfogsseikupsfqqznzi.supabase.co", "prefixo_credencial": "rene_prod_" }
+    "producao": {
+      "status": "CONFIGURADO",
+      "url": "https://ugfogsseikupsfqqznzi.supabase.co",
+      "prefixo_credencial": "rene_prod_",
+      "release": "20261207_101",
+      "validado_em": "2026-12-09",
+      "endpoints_ativos": 21,
+      "escopos": 11
+    }
   },
   "transporte": {
     "metodo": "POST (GET retorna 405)",

@@ -6,7 +6,8 @@ Status:
 - **Slice 1 (catalog and inventory, read-only): CLOSED 2026-11-30, QA only.** Verification record in §8; endpoints in §1A.
 - **Slices 2–6 (search-term suggestions, sales/conversion/performance, checklist, operations, packaging/training): CLOSED 2026-12-01, QA only.** Every suite and rollback rehearsal passed (§8). Endpoints are in §1B–§1F.
 - **Database QA implementation phase: CLOSED 2026-12-01.** The consolidated runner passed 15/15 steps (all suites, every per-slice rollback rehearsal, and the full-chain rollback to the exact pre-René state), and the final integrity post-check passed 27/27. All business decisions are confirmed (ADR-026). Production remains untouched and gated on §6.
-- **Inventory reconciliation endpoints (`rene_estoque_total`, `rene_estoque_excecoes`, release `20261207_101`): implemented on branch `feat/rene-estoque-reconciliacao`, 2026-12-07; NOT yet applied to QA or Production.** Endpoints in §1G; deployment package `supabase/deploy/20261207-rene-estoque-reconciliacao/`.
+- **Production environment: CONFIGURADO (final Production validation 2026-12-09).** Release `20261207_101` (PR #44) is deployed. All 7 mandatory `verify.sql` checks passed, with 21 active endpoints, 21 `rene_*` functions and 11 scopes. The public Production URL is in `rene-api-contract.json` and the credential prefix is `rene_prod_` (the credential itself is never documented). Infrastructure acceptance is complete; operational acceptance remains pending René's first automated run on 2026-12-10 (06:15–06:45 Manaus). Record: `rene-producao-aceitacao.md`.
+- **Inventory reconciliation endpoints (`rene_estoque_total`, `rene_estoque_excecoes`, release `20261207_101`): applied to QA and, after acceptance, to Production (2026-12-09).** Endpoints in §1G; deployment package `supabase/deploy/20261207-rene-estoque-reconciliacao/`.
 - **Next phase: first end-to-end integration with René on QA.** It runs in two stages (A connectivity, B functional); runbook `docs/api/rene-e2e-integracao.md`. The machine-readable contract is `docs/api/rene-api-contract.json`, and the WhatsApp acceptance matrix is `docs/api/rene-e2e-matriz-whatsapp.md`. The fictional dataset (`docs/api/rene-e2e-qa-dataset.md`) is prepared, not applied; its dry run passed once, and must be re-run because the cleanup predicate was narrowed afterwards.
 
 ### Endpoint inventory
@@ -658,7 +659,7 @@ Benjamin and Daniel (Observador) are unaffected. The migration changes no existi
 | Revoke | `api_revogar_credencial(identificador, motivo)`. Takes effect on the next request; idempotent. |
 | Expire | Automatic at `expira_em`. |
 | Kill switch | `update funcionarios set is_active = false where cargo = 'Assistente'` stops every credential at once. |
-| Environment guard | A credential works only when its `ambiente` equals `api_config.ambiente`. Production stays `nao_configurado` after migration, so nothing authenticates there until it is deliberately configured. |
+| Environment guard | A credential works only when its `ambiente` equals `api_config.ambiente`. Production was `nao_configurado` after migration and was deliberately configured (`CONFIGURADO`) during Production activation; the guard still rejects any credential whose `ambiente` differs from `api_config.ambiente`. |
 
 ---
 
@@ -714,7 +715,7 @@ Business endpoints (slices 1–7) must follow these rules. Reviewers should reje
 
 ---
 
-## 6. Production prerequisites (not met in Slice 0)
+## 6. Production prerequisites (historical: Slice 0 gate; Production now CONFIGURADO, see Status)
 
 Production provisioning was blocked in the database in Slice 0 (`PROVISIONAMENTO_SOMENTE_QA`). Migration `20261202_101` lifts the guard in code, but it stays inert: `api_config.ambiente` remains `nao_configurado` (nothing can be provisioned or authenticate) until the guarded `scripts/rene-api/prod/prod_03_ativar.sql` is run. Production is only to be activated after all of these:
 
