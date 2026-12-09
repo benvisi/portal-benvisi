@@ -56,7 +56,7 @@ Hence the order is database first, script second, and either can be rolled back 
    At this point both endpoints answer `ESTOQUE_INDISPONIVEL` to a credential with `catalogo`; nothing else changed.
 4. **Deploy the script on APLSERVER.** Copy `sync-estoque.mjs`, `estoque-reconciliacao.mjs` and `linx-reconciliacao-query.sql`
    into the existing `scripts/sync-estoque` folder (keep the previous three files aside for rollback). Do **not** change the
-   scheduled task or `.env`. Optional dry check: `node sync-estoque.mjs --dry-run` previews the sync and builds the capture summary without writing anything.
+   scheduled task or `.env`. Optional dry check, from `C:\Benvisi_Automacao\PortalEstoqueSync`: `& ".\runtime\node.exe" ".\scripts\sync-estoque\sync-estoque.mjs" --dry-run` previews the sync and builds the capture summary without writing anything.
 5. **Observe the first hourly run** (09:55–22:55 Manaus). Expect, in the log, the normal sync result followed by one capture line.
    Check `verify.sql` last two rows (capture present, attempts `1 / 0`) and that `estoque_atual` still changes only as the sync decides.
 6. **Release to René.** Call `rene_estoque_total` and `rene_estoque_excecoes` with the existing credential; compare the total with

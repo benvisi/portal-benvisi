@@ -1,8 +1,8 @@
 # Production runbook: 20261207_101 inventory reconciliation (one page, in order)
 
 Written for the owner (Joshua) running the release. Every step that writes needs the owner's explicit go; nothing here has been run.
-Project: Production Supabase `ugfogsseikupsfqqznzi`. Server: **APLSERVER**, folder `C:\Benvisi_Automacao\PortalEstoqueSync\scripts\sync-estoque\`
-(wrapper `run-estoque-sync.cmd`, the existing hourly scheduled task). Branch/PR: `feat/rene-estoque-reconciliacao`, PR #44.
+Project: Production Supabase `ugfogsseikupsfqqznzi`. Server: **APLSERVER**, working directory `C:\Benvisi_Automacao\PortalEstoqueSync` (Node: `.\runtime\node.exe`; scripts in `.\scripts\sync-estoque\`;
+wrapper `run-estoque-sync.cmd` in the root of the working directory, the existing hourly scheduled task). Branch/PR: `feat/rene-estoque-reconciliacao`, PR #44.
 Out of scope: a morning capture schedule, any change to the scheduled task or `.env`, credential rotation, activating René's routine.
 
 State verified read-only on 2026-12-08 (re-run section 1 right before you start; any difference is a stop condition):
@@ -35,15 +35,15 @@ Paste the **whole** file `supabase/deploy/20261207-rene-estoque-reconciliacao/ap
 - **Stop / roll back (section 7)** if any `ok` is false or any check other than the expected FAIL-free state appears.
 
 ## 4. Deploy the three script files on APLSERVER (owner approves; no scheduled-task or `.env` change)
-In `C:\Benvisi_Automacao\PortalEstoqueSync\scripts\sync-estoque\`:
+In `C:\Benvisi_Automacao\PortalEstoqueSync\scripts\sync-estoque\` (PowerShell working directory `C:\Benvisi_Automacao\PortalEstoqueSync`):
 1. Keep the old files aside: copy `sync-estoque.mjs` to `sync-estoque.mjs.pre-20261207`.
 2. Copy from the PR branch: `sync-estoque.mjs`, `estoque-reconciliacao.mjs`, `linx-reconciliacao-query.sql` (the other files in that folder are unchanged; no `package.json`, lockfile or Node change).
 3. The branch filter is the existing `LINX_FILIAL` setting (default `LACOSTE SHOPPING  MANAUS`, two spaces). Do not change it; the capture refuses any row of another branch.
-4. Check without writing: `node sync-estoque.mjs --dry-run` from that folder. Expected: the normal dry-run lines, then a capture summary that is **not written** (signed total close to the Consulta's units; a few negative exceptions). Any error line mentioning the branch or `EMPTY_SOURCE` is a **stop condition**.
+4. Check without writing: `& ".\runtime\node.exe" ".\scripts\sync-estoque\sync-estoque.mjs" --dry-run` from `C:\Benvisi_Automacao\PortalEstoqueSync` (the bundled runtime, not a `node` from PATH). Expected: the normal dry-run lines, then a capture summary that is **not written** (signed total close to the Consulta's units; a few negative exceptions). Any error line mentioning the branch or `EMPTY_SOURCE` is a **stop condition**.
 
 ## 5. Controlled first capture (no waiting for the next hourly run)
 Only when the scheduled task is **not** running (Task Scheduler shows it Ready, and it is not xx:55 to xx:58):
-1. Run the normal wrapper once, as the account the task uses: `run-estoque-sync.cmd` (the same command the hourly task runs; the inventory sync keeps its busy-lock, so a collision only skips). Expected log: the usual sync result, then one capture line (published; counts of exceptions).
+1. Run the normal wrapper once, as the account the task uses: `run-estoque-sync.cmd` from `C:\Benvisi_Automacao\PortalEstoqueSync` (the same command the hourly task runs; the inventory sync keeps its busy-lock, so a collision only skips). Expected log: the usual sync result, then one capture line (published; counts of exceptions).
 2. If the inventory sync reports `busy`, the capture is skipped by design: wait for the task to finish and run it again.
 3. Read-only checks (SQL editor):
    - `verify.sql` last two rows: capture present, attempts `1 / 0`.
