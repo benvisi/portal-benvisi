@@ -537,6 +537,8 @@ When to expect fresh data: the sync runs hourly from 09:55 to 22:55 (Manaus). A 
 
 **What was verified about the unavailable categories.** On 2026-12-07 a read-only name search of the Linx database schema (`INFORMATION_SCHEMA`, columns and tables) found no table or column about reserved, defective or in-transit stock; `ESTOQUE_PRODUTOS` holds only the per-size balances and the aggregate. That is all that is claimed. It does not establish that such quantities are zero (a Linx module outside what was inspected could hold them), so the three categories are `indisponivel`, never `zero`. The owner's statement that the store does not use those features is a business fact, not something this capture verifies.
 
+Zero balances: a store total of 0 is a valid figure when a capture succeeded on a genuinely empty or fully-zero source (an empty Linx result is refused as `EMPTY_SOURCE` unless explicitly allowed, so an empty read normally fails instead of becoming 0). What is never allowed is zero standing in for missing, invalid, stale or failed data: `ESTOQUE_INDISPONIVEL`, an error, `indisponivel` categories and a failed or too-old capture are "cannot be reported", never 0.
+
 ### Using the figure: when René may update the sheet (B2)
 
 René updates the reconciliation sheet cell B2 with `dados.unidades_total` **only when all four conditions hold**:

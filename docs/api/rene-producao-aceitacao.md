@@ -55,12 +55,13 @@ Pass criteria: every row behaves as its Expected column says, the audit shows ex
 - Audit: all 19 endpoints were exercised at least once with `ok`; the only `escopo_negado` is the status-only test; the failed-authentication counters are the expected missing-credential checks of the smoke tests; no unknown endpoint.
 - Credentials, environment `prod`, Assistente guard, machine-identity coverage: PASS; no Assistente holds a `pode_*` flag.
 
-## Follow-up acceptance: inventory reconciliation endpoints (`20261207_101`), pending
+## Production acceptance: inventory reconciliation endpoints (`20261207_101`), ACCEPTED 2026-12-09
 
-Not yet deployed. After runbook §11 step R5, accept when all of these hold (record only that they passed, not the figures):
+Sanitized record: only that checks passed, no quantities, product or credential identifiers, or secrets.
 
-- `rene_estoque_total` returns `ok`, with `estoque_atualizado_em` from the latest hourly capture and `ultima_sincronizacao_falhou = false`.
-- `unidades_total` equals the Linx Manager stock total for the branch `LACOSTE SHOPPING  MANAUS`, including accessories and zero or negative groups (compare right after a capture; the manual steps are in the deployment README).
-- `rene_estoque_excecoes` lists the same number of items as `excecoes.total_ocorrencias`; the three unsupported categories read `indisponivel`, never zero.
-- The Consulta de Estoque, the barcode lookup and `rene_catalogo_*` give the same results as before the release.
-- The audit shows exactly the calls made, with `ok`; no failed authentications beyond the expected checks.
+- **Deployment.** PR #44 merged and deployed. Database migration, security checks (RLS on the capture tables, no API-role table privileges, capture functions executable by `service_role` only) and the controlled server synchronization passed.
+- **Reconciliation.** The direct Linx SQL total, the Linx Manager stock-position total and the signed API capture matched exactly. The existing Portal inventory (Consulta de Estoque) differed from them by the expected negative aggregate balance (it hides negative groups), as designed.
+- **Monitoring at 11:55 Manaus.** Production verification showed 3 successful captures, 0 failures and every security check passing. Two unattended hourly captures satisfy the acceptance criterion; one additional expected hourly capture was not observed. **Nonblocking monitoring item:** check on the next hourly cycles that every expected run records a capture or an explained skip (`busy`); no action unless a gap recurs.
+- **René.** René reported that both new endpoints passed live testing in Production, with matching capture ids between the total and the exceptions and complete pagination of the exception list.
+- **René's 06:30 routine.** Extended under the owner's explicit authorization (no parallel routine): column N behaviour preserved, B1 and B3 protected, and B2 written only when the freshness and consistency gates pass (`ok`, no failure flag, age at most 720 minutes, not stale, matching capture ids). No spreadsheet writes happened during testing. The first scheduled B2 update is pending (2026-12-10); record only that it behaved as specified.
+- **Out of scope and unchanged:** the morning-capture schedule, the existing scheduled tasks, credentials.

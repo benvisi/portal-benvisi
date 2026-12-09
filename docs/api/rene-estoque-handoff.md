@@ -18,6 +18,8 @@ The Portuguese instructions René reads are item 9 of `docs/api/rene-setup-produ
 4a. **Report the total and the exceptions together only if their `captura_id` values are identical** (`dados.captura_id` in both answers; every exception page must carry the same id). If they differ, a new capture was published between the calls: discard both answers and call both again. If they still differ, leave B2 as it is and tell the owner. `CAPTURA_ALTERADA` also covers a replacement landing during the call itself.
 5. Do not compare this figure with the Consulta de Estoque: the Consulta shows only positive groups and displays negative size cells as zero, so the numbers differ on purpose (today by 2 units).
 
+**Zero.** A total of 0 is a valid answer when a capture succeeded; zero never stands in for missing, invalid, stale or failed data.
+
 ## Approved data-handling exception (2026-12-08, narrowly scoped)
 René may (a) write the inventory total to B2 of the designated sheet and (b) deliver the exception detail privately to the owner. Every other data restriction in the setup instructions is unchanged: no groups, no third parties, no retention beyond the task.
 

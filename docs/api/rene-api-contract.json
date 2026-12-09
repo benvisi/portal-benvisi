@@ -1,11 +1,11 @@
 {
   "contrato": "Portal Benvisi API para René",
   "versao_api": 1,
-  "gerado_em": "2026-12-07",
+  "gerado_em": "2026-12-09",
   "fonte_da_verdade": "docs/api/rene-api.md (este arquivo é o resumo legível por máquina; em caso de divergência, vale rene-api.md)",
   "ambiente": {
     "qa": { "url": "https://fupdeihsucacsprunljk.supabase.co", "prefixo_credencial": "rene_qa_" },
-    "producao": "NÃO CONFIGURADO — depende de aprovação de privacidade e tratamento de dados"
+    "producao": { "url": "https://ugfogsseikupsfqqznzi.supabase.co", "prefixo_credencial": "rene_prod_" }
   },
   "transporte": {
     "metodo": "POST (GET retorna 405)",
