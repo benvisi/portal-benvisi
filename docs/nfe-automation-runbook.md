@@ -56,4 +56,14 @@ Parsing, EAN resolution (`resolve_invoice`) and output generation (`build_output
 paths; snapshot loading is one function. Still local: deferral state, quarantine folder, file-move publishing, logs.
 
 ## 8. Deployment record
-_Filled in after the production deployment._
+**2026-12-11 — v5.0 deployed** (merge commit `3ecfec6`, PR #46; feature head `2164888`).
+
+* Installed between cycles (~19:34, task idle, Incoming/Input empty): `process_nf.py` (sha256 `a89128b9…`, identical to `main`),
+  `executar_automacao.bat` (exporter first, then Python), `nfe-exporter\` (exporter, `package-lock.json`, `mssql` 11.0.3, restricted `.env`).
+* Backup / rollback source: `C:\Benvisi_Automation\backup_v4.9_20261211\` (`process_nf_v4.9.py`, `executar_automacao.bat.v4.9`); staged copies in `staging_v5.0\`.
+* Schedule and Power Automate flows untouched; the task stayed `Ready` (hourly, next 20:00).
+* **Validated in production (manually, as the interactive user):** exporter against live Linx (`ok:true`), snapshot folder created, full BAT chain
+  run once on empty live folders (exit 0, log `Ciclo v5.0`). **Isolated smoke test** (sandbox folders, deployed files, synthetic 4-character
+  XML from genuine Linx rows): published correctly, nothing written to live Output.
+* **Not yet validated:** execution under the real scheduled-task principal (first normal cycle) and the first real invoice with a 4-character color
+  (section 6). Both remain manual verification items.
