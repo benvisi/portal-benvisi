@@ -127,33 +127,33 @@ python tools\e2e_compare.py <xml_dir> <snapshot_dir> <work_dir> <v4.9 process_nf
 
 ## Production deployment (NOT done yet — needs approval)
 
-Everything the Node refresh needs, besides `process_nf.py`:
+Production runs from stable folders under `C:\Benvisi_Automation` — **never** from a git checkout or worktree.
 
-| item | requirement |
+| item | production location / requirement |
 | --- | --- |
-| `export-linx-snapshot.mjs` **and** `snapshot-lib.mjs` | must stay in the same folder (ES import) — run from the repo checkout of this branch/`main` |
-| Node.js | ≥ 20 (store PC has v22.14.0 at `C:\Program Files\nodejs\node.exe`) — use the absolute path in the `.bat` |
-| `mssql` ^11 | from the repo root `node_modules` (`npm install` in the checkout; already present for `sync-estoque`). Not installed into the Python runtime |
-| `scripts\nfe-automation\.env` | from `.env.example`, read-only Linx login; the password is typed by hand, never committed |
-| folders | `C:\Benvisi_Automation\linx_snapshot` (created by the exporter), `Input\_estado` (created by the script); OneDrive `Incoming`/`Output` unchanged |
-| account | the scheduled task already runs as the interactive user `joshua`, who has OneDrive, the Node install and network access to `aplserver:1433` |
+| `process_nf.py` | `C:\Benvisi_Automation\process_nf.py` (single file; no new Python packages) |
+| exporter | `C:\Benvisi_Automation\nfe-exporter\` = `export-linx-snapshot.mjs` + `snapshot-lib.mjs` (same folder, ES import) + `package.json` + `package-lock.json` + `node_modules` (`npm ci --omit=dev`, installs `mssql`) + `.env` |
+| Node.js | ≥ 20 (store PC: v22.14.0, `C:\Program Files\nodejs\node.exe` — absolute path in the `.bat`) |
+| `.env` | `LINX_SQL_*` only (template `.env.example`), read-only Linx login; ACL limited to the task user + SYSTEM + Administrators; never committed or printed |
+| generated folders | `C:\Benvisi_Automation\linx_snapshot\` (exporter), `Input\_estado\` (script); OneDrive `Incoming`/`Output` unchanged |
+| account | the scheduled task runs as interactive user `joshua`, who has OneDrive, Node and network access to `aplserver:1433` |
 
-1. In the checkout (e.g. `...\GitHub\portal-benvisi`) switch to the reviewed branch/merged `main`, run `npm install`, create `scripts\nfe-automation\.env`.
-2. `node scripts\nfe-automation\export-linx-snapshot.mjs --dry-run`, then once without `--dry-run`; check `C:\Benvisi_Automation\linx_snapshot\linx_ean_snapshot.status.json` says `"ok": true`.
-3. Back up: `process_nf.py` → `process_nf_v4.9.py`, `executar_automacao.bat` → `executar_automacao.bat.v4.9`.
-4. Copy the new `scripts\nfe-automation\process_nf.py` over `C:\Benvisi_Automation\process_nf.py` (single file; no new Python packages).
+1. Copy the five exporter files (see table) from the merged `main` into `C:\Benvisi_Automation\nfe-exporter\`, run `npm ci --omit=dev` there, create `.env` (`LINX_SQL_*`) and restrict its ACL.
+2. `node export-linx-snapshot.mjs --dry-run`, then a real run against a scratch `--snapshot-dir` (e.g. with `--eans-file fixtures\fixture_eans.txt`) and check `status.json` says `"ok": true`.
+3. Back up `process_nf.py` → `process_nf_v4.9.py` and `executar_automacao.bat` → `executar_automacao.bat.v4.9` (in `C:\Benvisi_Automation\backup_v4.9_<date>\`). Do it between cycles (the task runs at :00) with Input/Incoming empty.
+4. Copy the new `process_nf.py`.
 5. Edit `executar_automacao.bat` (refresh first; a failed refresh must not stop the cycle, hence no `&&`):
    ```bat
    @echo off
    cd /d "C:\Benvisi_Automation"
-   "C:\Program Files\nodejs\node.exe" "<repo>\scripts\nfe-automation\export-linx-snapshot.mjs" >> Logs\snapshot_refresh.log 2>&1
+   "C:\Program Files\nodejs\node.exe" "C:\Benvisi_Automation\nfe-exporter\export-linx-snapshot.mjs" >> Logs\snapshot_refresh.log 2>&1
    "C:\Benvisi_Automation\Python_Engine\python.exe" process_nf.py > debug_log.txt 2>&1
    exit
    ```
    (Optionally also run the exporter every 10–15 min in its own task so new EANs are known earlier.)
-6. Watch the first cycles in `Logs\automation_log.txt` (`Snapshot Linx: …`, `concluída`, `ADIADA`, `ERRO`) and review the first real 4-character invoice.
+6. Smoke test in a sandbox (never through live Output) and watch the first scheduled cycles in `Logs\automation_log.txt` (`Snapshot Linx: …`, `concluída`, `ADIADA`, `ERRO`); review the first real 4-character invoice.
 
-**Rollback:** restore `process_nf_v4.9.py` and `executar_automacao.bat.v4.9` (v4.9 is also commit `b854308` of this
+**Rollback:** restore `process_nf.py` and `executar_automacao.bat` from the backup folder (`process_nf_v4.9.py`, `executar_automacao.bat.v4.9`) (v4.9 is also commit `b854308` of this
 branch). Leave `linx_snapshot` and `Input\_estado` in place (inert for v4.9). Deferred invoices are still plain XMLs in
 `Input`, which v4.9 processes on its next run; quarantined ones: move them from `Input\_erros` back to `Input`.
 
