@@ -1,0 +1,9 @@
+{
+  "name": "nfe-automation-exporter",
+  "private": true,
+  "version": "5.0.0",
+  "description": "Read-only Linx EAN snapshot exporter for process_nf.py (deployed standalone to C:\\Benvisi_Automation\\nfe-exporter)",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "dependencies": { "mssql": "^11.0.1" }
+}

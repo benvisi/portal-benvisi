@@ -120,6 +120,8 @@ Current ecosystem includes:
 
 Portal Benvisi should integrate with existing systems rather than unnecessarily duplicate them.
 
+The NF-e entry automation (local Python job + read-only Linx snapshot exporter) is documented in [`docs/nfe-automation-runbook.md`](nfe-automation-runbook.md) (ADR-027).
+
 ## 2.3 Primary Users
 
 Initial user groups include:
@@ -3527,6 +3529,12 @@ René, the external AI management assistant, reads Portal Benvisi through dedica
 - **D5.1, Escala days off:** `ferias` and `folga` are exposed to René as scheduling categories. No reason for an absence is recorded today; if one ever is, it must stay excluded from the API.
 - **D5.2, "operational controls":** a cross-module health overview (`rene_operacoes_controles`), not a new control mechanism.
 - **D6.1, training on older module versions:** each employee's latest attempt per module, flagged `versao_atual = false` when it was taken on an older published version.
+
+## ADR-027 — NF-e Entry Automation Resolves Products From Linx by EAN
+
+**Status:** APPROVED 2026-12-11 (Trello #49) — merged; production deployment recorded in `docs/nfe-automation-runbook.md`.
+
+The local `process_nf.py` job no longer cuts reference/color/size out of `cProd` at fixed offsets (3-character colors only). It resolves each EAN against Linx `PRODUTOS_BARRA` through a local, targeted, read-only snapshot refreshed independently of the inventory sync. Decisions: Linx is authoritative for reference/color/size (105 known parser mismatches corrected); unresolved or ambiguous invoices are quarantined with diagnostics, never guessed; EANs not yet registered in Linx are deferred and retried for up to 24 hours before quarantine; recognised non-merchandise suppliers (by CNPJ, default Olver) keep legacy v4.9 processing; a `cProd` unrelated to a uniquely resolved active SKU only warns. The first real 4-character-color invoice requires manual review. Cloud migration of this job is a separate future card.
 
 ---
 
