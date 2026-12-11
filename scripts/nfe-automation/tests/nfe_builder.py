@@ -12,13 +12,13 @@ def iso(dt):
 def item(cProd, ean, qty=1, price='100.00', xProd='PRODUTO TESTE', ean_trib=None):
     return dict(cProd=cProd, xProd=xProd, cEAN=ean, cEANTrib=ean if ean_trib is None else ean_trib, qCom=qty, vUn=price)
 
-def build_xml(nf, items):
+def build_xml(nf, items, cnpj='08229030002553'):
     dets = ''.join(
         f'<det nItem="{i+1}"><prod><cProd>{it["cProd"]}</cProd><cEAN>{it["cEAN"]}</cEAN><xProd>{it["xProd"]}</xProd>'
         f'<cEANTrib>{it["cEANTrib"]}</cEANTrib><qCom>{it["qCom"]}.0000</qCom><vUnCom>{it["vUn"]}</vUnCom></prod></det>'
         for i, it in enumerate(items))
     return ('<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe>'
-            f'<ide><nNF>{nf}</nNF></ide>{dets}</infNFe></NFe></nfeProc>')
+            f'<ide><nNF>{nf}</nNF></ide><emit><CNPJ>{cnpj}</CNPJ></emit>{dets}</infNFe></NFe></nfeProc>')
 
 def make_snapshot(dest, age_hours=0.0, mutate=None, not_found=(), now=None):
     """Copy the genuine-Linx fixture snapshot to `dest` with every timestamp set to now-age."""

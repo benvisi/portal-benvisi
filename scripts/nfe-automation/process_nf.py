@@ -37,6 +37,17 @@ NEGATIVE_MAX_AGE_H  = float(os.environ.get('NFE_NEGATIVE_MAX_H', 3))
 # 'warn' (default: log it, Linx stays authoritative) or 'quarantine'.
 CPROD_UNRELATED_POLICY = os.environ.get('NFE_CPROD_UNRELATED', 'warn').lower()
 
+# Retry of invoices whose EANs are not (yet) registered in Linx: they are deferred and
+# retried every cycle (each retry needs a FRESH negative answer from the snapshot) until
+# DEFER_MAX_H hours after the FIRST deferral; only then are they quarantined.
+DEFER_MAX_H = float(os.environ.get('NFE_DEFER_MAX_H', 24))
+LOCAL_STATE = os.environ.get('NFE_STATE_DIR', os.path.join(LOCAL_WORKSPACE, '_estado'))
+
+# Explicitly recognised NON-merchandise suppliers (by emitter CNPJ, digits only) are
+# processed exactly as in v4.9 (positional parser, cEAN written as-is, no Linx lookup).
+# Default: Olver do Brasil (shelf supports/hooks, "SEM GTIN"). Merchandise invoices never fall back.
+LEGACY_SUPPLIER_CNPJS = {c.strip() for c in os.environ.get('NFE_LEGACY_SUPPLIER_CNPJS', '47184601000165').split(',') if c.strip()}
+
 LACOSTE_GREEN = "004526"
 ALT_ROW_GRAY  = "F2F2F2"
 
@@ -339,7 +350,7 @@ def build_diagnostics(file, nf_num, items, res, snap, snap_info, status, now):
     out.append("")
     out.append("COMO REPROCESSAR: corrija o cadastro no Linx (ou confirme o EAN com o fornecedor), aguarde o próximo")
     out.append("refresh do snapshot (export-linx-snapshot.mjs) e mova o XML (e o PDF) desta pasta de volta para")
-    out.append("C:\\Benvisi_Automation\\Input. Nenhuma saída parcial/duplicada foi criada.")
+    out.append(f"{LOCAL_WORKSPACE}. Nenhuma saída parcial/duplicada foi criada.")
     return "\n".join(out) + "\n"
 
 def format_excel_sheet(ws):
@@ -433,78 +444,76 @@ def publish_outputs(out_list):
     for src, _ in targets:
         os.remove(src)
 
-def process_invoice(file, snap, snap_info, status, now):
-    """Processes one XML in LOCAL_WORKSPACE. Returns 'ok' | 'defer' | 'quarantine'."""
-    xml_path = os.path.join(LOCAL_WORKSPACE, file)
-    nf_num = '?'
-    temps = []
+def parse_emitter_cnpj(root):
+    ns = {'nfe': 'http://www.portalfiscal.inf.br/nfe'}
+    el = root.find('.//nfe:emit/nfe:CNPJ', ns)
+    return re.sub(r'\D', '', el.text) if el is not None and el.text else ''
+
+# --- deferral state (first-deferral timestamp per invoice; never reset by retries) ----------
+def _state_path():
+    return os.path.join(LOCAL_STATE, 'adiadas.json')
+
+def load_deferrals():
     try:
-        root = ET.parse(xml_path).getroot()
-        nf_num, items = parse_invoice(root)
-        res = resolve_invoice(items, snap, now)
+        with open(_state_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        log(f"ATENÇÃO: estado de adiamentos ilegível ({type(e).__name__}); os prazos de adiamento recomeçam.")
+        return {}
 
-        if res['outcome'] == 'defer':
-            log(f"NF {nf_num} ADIADA: {len(res['pending'])} item(ns) sem resposta confiável do Linx "
-                f"({res['pending'][0][1]}); será retentada no próximo ciclo. Snapshot: {snap_info}")
-            return 'defer'
-        if res['outcome'] == 'quarantine':
-            codes = sorted({c for c, _, _ in res['problems']})
-            log(f"ERRO NF {nf_num}: não resolvida no Linx ({', '.join(codes)}; {len(res['problems'])} item(ns)).")
-            quarantine_failed_file(xml_path, build_diagnostics(file, nf_num, items, res, snap, snap_info, status, now))
-            log(f"Arquivo '{file}' movido para {LOCAL_ERRORS} com diagnóstico (.diagnostico.txt); não será mais retentado automaticamente.")
-            return 'quarantine'
+def save_deferrals(d):
+    os.makedirs(LOCAL_STATE, exist_ok=True)
+    tmp = _state_path() + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, indent=1)
+    os.replace(tmp, _state_path())
 
-        raw_data = []
-        barcodes = []
-        legacy_diffs = 0
-        for it, r in zip(items, res['lines']):
-            row = r['row']
-            ref, color, size = row['produto'], row['cor'], row['label']
-            if (ref, color, size) != get_product_parts(it['cProd'], it['xProd']):
-                legacy_diffs += 1
-            qCom, vUn = it['qCom'], it['vUn']
-            raw_data.append({
-                'PRODUTO': ref, 'COR': color, 'TAMANHO': size,
-                'QUANTIDADE': int(qCom),
-                'PREÇO UNITÁRIO': float(vUn.quantize(Decimal('0.01'))),
-                'SUBTOTAL': float((vUn * qCom).quantize(Decimal('0.01')))
-            })
-            barcodes.extend([it['cEAN'] if gtin14(it['cEAN']) else it['cEANTrib']] * int(qCom))
+def file_key(xml_path):
+    import hashlib
+    with open(xml_path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()[:24]
 
-        df_detalhado = pd.DataFrame(raw_data)
+def build_outputs(nf_num, raw_data, barcodes, out_dir):
+    """Pure output generation (no scheduling / no Incoming-Output knowledge): writes the html,
+    xlsx and barcode txt of one invoice into `out_dir` and returns their paths."""
+    df_detalhado = pd.DataFrame(raw_data)
 
-        # Totals for Detalhado
-        det_totals = pd.DataFrame([{
-            'PRODUTO': 'TOTAIS', 'COR': '', 'TAMANHO': '',
-            'QUANTIDADE': df_detalhado['QUANTIDADE'].sum(),
-            'PREÇO UNITÁRIO': None,
-            'SUBTOTAL': df_detalhado['SUBTOTAL'].sum()
-        }])
-        df_detalhado_full = pd.concat([df_detalhado, det_totals], ignore_index=True)
+    # Totals for Detalhado
+    det_totals = pd.DataFrame([{
+        'PRODUTO': 'TOTAIS', 'COR': '', 'TAMANHO': '',
+        'QUANTIDADE': df_detalhado['QUANTIDADE'].sum(),
+        'PREÇO UNITÁRIO': None,
+        'SUBTOTAL': df_detalhado['SUBTOTAL'].sum()
+    }])
+    df_detalhado_full = pd.concat([df_detalhado, det_totals], ignore_index=True)
 
-        # Create RESUMO
-        df_resumo = df_detalhado.groupby(['PRODUTO', 'COR'], as_index=False).agg({
-            'QUANTIDADE': 'sum',
-            'PREÇO UNITÁRIO': 'mean',
-            'SUBTOTAL': 'sum'
-        })
-        res_totals = pd.DataFrame([{
-            'PRODUTO': 'TOTAIS', 'COR': '',
-            'QUANTIDADE': df_resumo['QUANTIDADE'].sum(),
-            'PREÇO UNITÁRIO': None,
-            'SUBTOTAL': df_resumo['SUBTOTAL'].sum()
-        }])
-        df_resumo_full = pd.concat([df_resumo, res_totals], ignore_index=True)
+    # Create RESUMO
+    df_resumo = df_detalhado.groupby(['PRODUTO', 'COR'], as_index=False).agg({
+        'QUANTIDADE': 'sum',
+        'PREÇO UNITÁRIO': 'mean',
+        'SUBTOTAL': 'sum'
+    })
+    res_totals = pd.DataFrame([{
+        'PRODUTO': 'TOTAIS', 'COR': '',
+        'QUANTIDADE': df_resumo['QUANTIDADE'].sum(),
+        'PREÇO UNITÁRIO': None,
+        'SUBTOTAL': df_resumo['SUBTOTAL'].sum()
+    }])
+    df_resumo_full = pd.concat([df_resumo, res_totals], ignore_index=True)
 
-        temp_html = os.path.join(LOCAL_WORKSPACE, f"Tabela_NF_{nf_num}.html")
-        temp_xlsx = os.path.join(LOCAL_WORKSPACE, f"Devanlay_NF_{nf_num}.xlsx")
-        temp_txt  = os.path.join(LOCAL_WORKSPACE, f"NF_{nf_num}_para_importar.txt")
-        temps = [temp_html, temp_xlsx, temp_txt]
-
-        with open(temp_html, 'w', encoding='utf-8') as f: f.write(generate_html_resumo(df_resumo_full))
-        with open(temp_txt, 'w') as f: f.write("\n".join(barcodes))
-
+    temp_html = os.path.join(out_dir, f"Tabela_NF_{nf_num}.html")
+    temp_xlsx = os.path.join(out_dir, f"Devanlay_NF_{nf_num}.xlsx")
+    temp_txt  = os.path.join(out_dir, f"NF_{nf_num}_para_importar.txt")
+    paths = [temp_html, temp_xlsx, temp_txt]
+    created = []
+    try:
+        with open(temp_html, 'w', encoding='utf-8') as f: f.write(generate_html_resumo(df_resumo_full)); created.append(temp_html)
+        with open(temp_txt, 'w') as f: f.write("\n".join(barcodes)); created.append(temp_txt)
         with pd.ExcelWriter(temp_xlsx, engine='openpyxl') as writer:
+            created.append(temp_xlsx)
             df_detalhado_full.to_excel(writer, index=False, sheet_name='DETALHADO')
             df_resumo_full.to_excel(writer, index=False, sheet_name='RESUMO')
 
@@ -512,19 +521,94 @@ def process_invoice(file, snap, snap_info, status, now):
         format_excel_sheet(wb['DETALHADO'])
         format_excel_sheet(wb['RESUMO'])
         wb.save(temp_xlsx)
+    except Exception:
+        for t in created:
+            try: os.remove(t)
+            except OSError: pass
+        raise
+    return paths
+
+def _raw_line(it, ref, color, size):
+    qCom, vUn = it['qCom'], it['vUn']
+    return {
+        'PRODUTO': ref, 'COR': color, 'TAMANHO': size,
+        'QUANTIDADE': int(qCom),
+        'PREÇO UNITÁRIO': float(vUn.quantize(Decimal('0.01'))),
+        'SUBTOTAL': float((vUn * qCom).quantize(Decimal('0.01')))
+    }
+
+def process_invoice(file, snap, snap_info, status, now, deferrals):
+    """Processes one XML in LOCAL_WORKSPACE. Returns 'ok' | 'defer' | 'quarantine'.
+    `deferrals` (dict) is updated in place; the caller persists it."""
+    xml_path = os.path.join(LOCAL_WORKSPACE, file)
+    temps = []
+    key = None
+    try:
+        key = file_key(xml_path)
+        root = ET.parse(xml_path).getroot()
+        nf_num, items = parse_invoice(root)
+        cnpj = parse_emitter_cnpj(root)
+        legacy = cnpj in LEGACY_SUPPLIER_CNPJS
+
+        if legacy:
+            # v4.9 behaviour for recognised non-merchandise suppliers: no Linx lookup.
+            raw_data = [_raw_line(it, *get_product_parts(it['cProd'], it['xProd'])) for it in items]
+            barcodes = [b for it in items for b in [it['cEAN']] * int(it['qCom'])]
+            note = f"fornecedor legado CNPJ {cnpj}: parser v4.9, sem consulta ao Linx"
+        else:
+            res = resolve_invoice(items, snap, now)
+            missing_only = res['outcome'] == 'quarantine' and all(c == 'EAN_NAO_ENCONTRADO' for c, _, _ in res['problems'])
+            first = deferrals.get(key, {}).get('first_deferred_at')
+            age_h = (now - _parse_ts(first)).total_seconds() / 3600 if first else 0.0
+
+            if res['outcome'] == 'defer' or (missing_only and age_h < DEFER_MAX_H):
+                reason = (res['pending'][0][1] if res['outcome'] == 'defer'
+                          else f"{len(res['problems'])} EAN(s) ainda não cadastrado(s) no Linx")
+                if not first:
+                    deferrals[key] = {'file': file, 'first_deferred_at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'reason': reason}
+                else:
+                    deferrals[key].update(reason=reason)
+                deferrals[key]['last_checked_at'] = now.strftime('%Y-%m-%dT%H:%M:%SZ')
+                if res['outcome'] == 'defer' and age_h >= DEFER_MAX_H:
+                    log(f"ERRO NF {nf_num}: adiada há {age_h:.0f}h (> {DEFER_MAX_H:g}h) por indisponibilidade do snapshot Linx ({reason}). Verifique o refresh (export-linx-snapshot.mjs).")
+                else:
+                    limit = f"; limite de adiamento {DEFER_MAX_H:g}h, restam {max(DEFER_MAX_H - age_h, 0):.1f}h" if missing_only else ''
+                    log(f"NF {nf_num} ADIADA: {reason}{limit}. Será retentada no próximo ciclo. Snapshot: {snap_info}")
+                return 'defer'
+            if res['outcome'] == 'quarantine':
+                codes = sorted({c for c, _, _ in res['problems']})
+                if missing_only:
+                    res['problems'] = [(c, i, m + f' [após {age_h:.0f}h de tentativas; limite {DEFER_MAX_H:g}h]') for c, i, m in res['problems']]
+                log(f"ERRO NF {nf_num}: não resolvida no Linx ({', '.join(codes)}; {len(res['problems'])} item(ns)).")
+                quarantine_failed_file(xml_path, build_diagnostics(file, nf_num, items, res, snap, snap_info, status, now))
+                deferrals.pop(key, None)
+                log(f"Arquivo '{file}' movido para {LOCAL_ERRORS} com diagnóstico (.diagnostico.txt); não será mais retentado automaticamente.")
+                return 'quarantine'
+
+            raw_data, barcodes, legacy_diffs = [], [], 0
+            for it, r in zip(items, res['lines']):
+                row = r['row']
+                ref, color, size = row['produto'], row['cor'], row['label']
+                if (ref, color, size) != get_product_parts(it['cProd'], it['xProd']):
+                    legacy_diffs += 1
+                raw_data.append(_raw_line(it, ref, color, size))
+                barcodes.extend([it['cEAN'] if gtin14(it['cEAN']) else it['cEANTrib']] * int(it['qCom']))
+            cls = ', '.join(f"{k}={v}" for k, v in sorted(res['classes'].items()))
+            note = (f"{len(items)} itens resolvidos pelo Linx; divergências vs. parser legado: {legacy_diffs}; cProd: {cls}")
+
+        temps = build_outputs(nf_num, raw_data, barcodes, LOCAL_WORKSPACE)
 
         # Move to Output (staged: all-or-nothing)
-        out_list = [temp_html, temp_xlsx, temp_txt, xml_path]
+        out_list = temps + [xml_path]
         pdf = xml_path.replace('.xml', '.pdf')
         if os.path.exists(pdf): out_list.append(pdf)
         publish_outputs(out_list)
         temps = []
-
-        cls = ', '.join(f"{k}={v}" for k, v in sorted(res['classes'].items()))
-        log(f"NF {nf_num} concluída com sucesso. ({len(items)} itens resolvidos pelo Linx; "
-            f"divergências vs. parser legado: {legacy_diffs}; cProd: {cls})")
-        for i, n in res['notes'][:10]:
-            log(f"  nota item {i + 1}: {n}")
+        deferrals.pop(key, None)
+        log(f"NF {nf_num} concluída com sucesso. ({note})")
+        if not legacy:
+            for i, n in res['notes'][:10]:
+                log(f"  nota item {i + 1}: {n}")
         return 'ok'
     except Exception as e:
         log(f"ERRO: {e}")
@@ -535,6 +619,7 @@ def process_invoice(file, snap, snap_info, status, now):
                 pass
         try:
             quarantine_failed_file(xml_path)
+            if key: deferrals.pop(key, None)
             log(f"Arquivo '{file}' movido para {LOCAL_ERRORS} para revisão manual (não será mais retentado automaticamente).")
         except Exception as move_err:
             log(f"ERRO ao mover '{file}' com falha para _erros: {move_err}")
@@ -563,8 +648,15 @@ def main():
             log(f"ATENÇÃO: o último refresh do snapshot FALHOU em {status.get('at')}: {status.get('error')}")
         if age_h > NEGATIVE_MAX_AGE_H:
             log(f"ATENÇÃO: snapshot com {age_h:.1f}h (> {NEGATIVE_MAX_AGE_H:g}h): NFs com EAN novo/desconhecido serão ADIADAS.")
+    deferrals = load_deferrals()
+    before = json.dumps(deferrals, sort_keys=True)
     for file in xml_files:
-        process_invoice(file, snap, snap_info, status, now)
+        process_invoice(file, snap, snap_info, status, now, deferrals)
+    # forget invoices that left the workspace (processed, quarantined or removed by hand)
+    present = {file_key(os.path.join(LOCAL_WORKSPACE, f)) for f in os.listdir(LOCAL_WORKSPACE) if f.endswith('.xml')}
+    deferrals = {k: v for k, v in deferrals.items() if k in present}
+    if json.dumps(deferrals, sort_keys=True) != before:
+        save_deferrals(deferrals)
 
 if __name__ == "__main__":
     main()

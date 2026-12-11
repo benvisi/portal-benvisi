@@ -149,8 +149,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return p.stdout
 
-    def drop(self, name, items, pdf=True):
-        with open(os.path.join(self.inc, name + '.xml'), 'w', encoding='utf-8') as f: f.write(B.build_xml(name, items))
+    def drop(self, name, items, pdf=True, cnpj='08229030002553'):
+        with open(os.path.join(self.inc, name + '.xml'), 'w', encoding='utf-8') as f: f.write(B.build_xml(name, items, cnpj))
         if pdf:
             with open(os.path.join(self.inc, name + '.pdf'), 'wb') as f: f.write(b'%PDF-1.4 synthetic')
 
@@ -238,6 +238,94 @@ class EndToEnd(unittest.TestCase):
         self.drop('900008', [B.item('4501002', B.DB4Z_32, xProd='PERFUME')])
         self.run_script(NFE_CPROD_UNRELATED='quarantine')
         self.assertIn('900008.xml.diagnostico.txt', self.listing(os.path.join(self.ws, '_erros')))
+
+    # ---- legacy (non-merchandise) suppliers -------------------------------------------------
+    OLVER = '47184601000165'
+
+    def test_legacy_supplier_sem_gtin_processed_like_v49_even_without_snapshot(self):
+        shutil.rmtree(self.snapdir)
+        self.drop('900010', [B.item('000002341', 'SEM GTIN', qty=2, price='10.00', xProd='SUPORTES'), B.item('000004973', 'SEM GTIN', qty=1, price='5.00')], cnpj=self.OLVER)
+        self.run_script()
+        self.assertIn('Devanlay_NF_900010.xlsx', self.listing(self.out))
+        self.assertEqual(open(os.path.join(self.out, 'NF_900010_para_importar.txt')).read(), 'SEM GTIN\nSEM GTIN\nSEM GTIN')
+        det = [[c.value for c in r] for r in load_workbook(os.path.join(self.out, 'Devanlay_NF_900010.xlsx'))['DETALHADO'].iter_rows(min_row=2)]
+        self.assertEqual([c or '' for c in det[0][:3]], list(nf.get_product_parts('000002341', 'SUPORTES')))   # legacy parser (openpyxl reads '' back as None)
+        self.assertIn('fornecedor legado', open(self.log, encoding='utf-8').read())
+
+    def test_legacy_fallback_is_not_enabled_for_merchandise_suppliers(self):
+        self.drop('900011', [B.item('000002341', 'SEM GTIN')])             # Devanlay-like CNPJ
+        self.run_script()
+        self.assertEqual(self.listing(self.out), []); self.assertIn('900011.xml.diagnostico.txt', self.listing(os.path.join(self.ws, '_erros')))
+        self.drop('900012', [B.item('000002341', 'SEM GTIN')], cnpj='00000000000000')
+        self.run_script(NFE_LEGACY_SUPPLIER_CNPJS='00000000000000')         # configurable
+        self.assertIn('Devanlay_NF_900012.xlsx', self.listing(self.out))
+
+    # ---- invoices that arrive before Linx registration ---------------------------------------
+    def state(self):
+        p = os.path.join(self.ws, '_estado', 'adiadas.json')
+        return json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}
+
+    def absent_snapshot(self, ean=B.UNKNOWN_EAN, age_hours=0):
+        B.make_snapshot(self.snapdir, not_found=[nf.gtin14(ean)], age_hours=age_hours)
+
+    def test_missing_ean_is_deferred_then_quarantined_after_max_without_resetting_timer(self):
+        self.absent_snapshot()
+        self.drop('900020', [B.item('A', B.DB4Z_32), B.item('NOVO', B.UNKNOWN_EAN)])
+        out = self.run_script()
+        self.assertIn('ADIADA', out); self.assertIn('restam', out)
+        self.assertEqual(self.listing(self.out), []); self.assertEqual(self.listing(self.ws), ['900020.pdf', '900020.xml'])
+        st = self.state(); self.assertEqual(len(st), 1); first = list(st.values())[0]['first_deferred_at']
+        self.absent_snapshot()                                                 # a refresh: fresh "still absent" answer
+        self.run_script()
+        st = self.state(); v = list(st.values())[0]
+        self.assertEqual(v['first_deferred_at'], first)                       # timer NOT reset by the retry
+        # pretend the first deferral was 25 h ago
+        v['first_deferred_at'] = B.iso(NOW - timedelta(hours=25))
+        json.dump(st, open(os.path.join(self.ws, '_estado', 'adiadas.json'), 'w'))
+        self.absent_snapshot()
+        self.run_script()
+        err = os.path.join(self.ws, '_erros')
+        self.assertEqual(self.listing(err), ['900020.pdf', '900020.xml', '900020.xml.diagnostico.txt'])
+        d = open(os.path.join(err, '900020.xml.diagnostico.txt'), encoding='utf-8').read()
+        self.assertIn('EAN_NAO_ENCONTRADO', d); self.assertIn('limite 24h', d)
+        self.assertEqual(self.state(), {}); self.assertEqual(self.listing(self.out), [])
+
+    def test_deferred_missing_ean_published_once_when_linx_registers_it(self):
+        self.absent_snapshot()
+        self.drop('900021', [B.item('NOVO', B.UNKNOWN_EAN)])
+        self.run_script(); self.assertEqual(self.listing(self.out), [])
+        B.make_snapshot(self.snapdir, mutate=lambda s: s['entries'].__setitem__(nf.gtin14(B.UNKNOWN_EAN), s['entries'][nf.gtin14(B.DB4Z_32)]))
+        self.run_script(); self.run_script()
+        self.assertEqual(sorted(f for f in self.listing(self.out) if f.endswith('.xlsx')), ['Devanlay_NF_900021.xlsx'])
+        self.assertEqual(open(self.log, encoding='utf-8').read().count('NF 900021 concluída'), 1)
+        self.assertEqual(self.state(), {})
+
+    def test_stale_negative_answer_never_quarantines_it_keeps_deferring(self):
+        self.absent_snapshot(age_hours=10)                                     # refresh stopped 10 h ago
+        self.drop('900022', [B.item('NOVO', B.UNKNOWN_EAN)])
+        self.run_script()
+        st = self.state(); k = list(st)[0]
+        st[k]['first_deferred_at'] = B.iso(NOW - timedelta(hours=30))          # beyond the 24 h limit
+        json.dump(st, open(os.path.join(self.ws, '_estado', 'adiadas.json'), 'w'))
+        out = self.run_script()
+        self.assertEqual(self.listing(self.ws), ['900022.pdf', '900022.xml'])  # still waiting: no FRESH lookup to justify quarantine
+        self.assertIn('Verifique o refresh', out)
+
+    def test_ambiguity_is_never_deferred(self):
+        self.absent_snapshot()
+        self.drop('900023', [B.item('NOVO', B.UNKNOWN_EAN), B.item('X', 'SEM GTIN')])
+        self.run_script()
+        self.assertIn('900023.xml.diagnostico.txt', self.listing(os.path.join(self.ws, '_erros')))
+        self.assertEqual(self.state(), {})
+        self.drop('900024', [B.item('X', B.INACTIVE)])
+        self.run_script()
+        self.assertIn('900024.xml.diagnostico.txt', self.listing(os.path.join(self.ws, '_erros')))
+
+    def test_output_generation_is_independent_of_scheduling_and_folders(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        raw = [nf._raw_line(B.item('A', B.DB4Z_32, qty=2, price='10.00') | {'qCom': nf.Decimal('2'), 'vUn': nf.Decimal('10.00')}, 'AE965-23', 'DB4Z', '32')]
+        paths = nf.build_outputs('777', raw, [B.DB4Z_32] * 2, d)
+        self.assertEqual(sorted(os.path.basename(p) for p in paths), ['Devanlay_NF_777.xlsx', 'NF_777_para_importar.txt', 'Tabela_NF_777.html'])
 
 if __name__ == '__main__':
     unittest.main()

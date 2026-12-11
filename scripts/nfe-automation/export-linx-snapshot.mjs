@@ -124,6 +124,11 @@ async function main() {
         path.join(process.env.NFE_NODE_MODULES_ROOT ?? process.cwd(), "package.json"),
       )("mssql");
     }
+    for (const v of ["LINX_SQL_SERVER", "LINX_SQL_DATABASE", "LINX_SQL_USER", "LINX_SQL_PASSWORD"])
+      if (!process.env[v])
+        throw new Error(
+          `missing ${v} (create scripts/nfe-automation/.env from .env.example, or set NFE_ENV_FILE)`,
+        );
     const pool = await sql.connect({
       server: process.env.LINX_SQL_SERVER,
       port: Number(process.env.LINX_SQL_PORT || 1433),
@@ -155,16 +160,14 @@ async function main() {
           const k = gtin14(x.CODIGO_BARRA);
           if (!k || !needed.has(k)) continue;
           if (!found.has(k)) found.set(k, []);
-          found
-            .get(k)
-            .push({
-              ean: x.CODIGO_BARRA,
-              produto: x.PRODUTO,
-              cor: x.COR,
-              tamanho: x.TAMANHO,
-              label: x.LABEL,
-              inativo: !!x.INATIVO,
-            });
+          found.get(k).push({
+            ean: x.CODIGO_BARRA,
+            produto: x.PRODUTO,
+            cor: x.COR,
+            tamanho: x.TAMANHO,
+            label: x.LABEL,
+            inativo: !!x.INATIVO,
+          });
         }
       }
       sqlMs = Date.now() - ts;

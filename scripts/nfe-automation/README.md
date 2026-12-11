@@ -41,8 +41,29 @@ so 3- and 4-character colors (DCFH, DB4Z, DCDL, …) both work.
 | situation | result |
 | --- | --- |
 | every line resolved | outputs published (staged `.partial` → rename; rolled back on failure) |
-| `SEM GTIN`, EAN absent from Linx (fresh answer), several active SKUs, only-inactive EAN, empty size label, cEAN≠cEANTrib | **quarantine** to `Input\_erros` + `<xml>.diagnostico.txt` (reasons, EANs, snapshot state, how to retry) |
-| snapshot missing/corrupt/too old, EAN never queried, negative answer older than the limit | **deferred**: XML stays in `Input`, nothing is written, retried next cycle (no duplicates) |
+| **EAN absent from Linx** (new collection not registered yet) | **deferred and retried each cycle** (XML stays in `Input`, no output) for up to `NFE_DEFER_MAX_H` (24 h) after the **first** deferral; then quarantined. Each retry needs a *fresh* "not found" answer from the snapshot (see below) |
+| `SEM GTIN`, several active SKUs, only-inactive EAN, empty size label, cEAN≠cEANTrib (or any of these mixed with a missing EAN) | **quarantine immediately** to `Input\_erros` + `<xml>.diagnostico.txt` (reasons, EANs, snapshot state, how to retry) |
+| snapshot missing/corrupt/too old, EAN never queried, negative answer older than the limit | **deferred**, never quarantined (infrastructure problem, not a data problem); after 24 h the log escalates to `ERRO … Verifique o refresh` every cycle |
+| emitter CNPJ in `NFE_LEGACY_SUPPLIER_CNPJS` (default: Olver do Brasil `47184601000165`) | **legacy v4.9 processing**: positional parser, cEAN written as-is (`SEM GTIN` lines included), no Linx lookup, no snapshot needed |
+
+**Legacy (non-merchandise) suppliers** are identified only by emitter CNPJ (configurable, comma
+separated). There is no generic fallback: a merchandise invoice that cannot be resolved is never
+processed with the positional parser. Verified: the two historical Olver invoices produce
+byte-for-byte the same lines and barcode files as v4.9.
+
+**Invoices that arrive before their products exist in Linx.** The first time an invoice has
+only-missing EANs, `Input\_estado\adiadas.json` records `first_deferred_at` (keyed by the XML's hash, so a
+renamed or re-dropped identical file keeps its timer; retries only update `last_checked_at`). Every cycle the
+exporter re-queries all pending EANs, so the snapshot's "not found" answer is at most one refresh old; the
+script only acts on a negative answer ≤ `NFE_NEGATIVE_MAX_H` old. After `NFE_DEFER_MAX_H` hours with a fresh
+"still absent" answer the invoice is quarantined with a diagnostic (`[após 25h de tentativas; limite 24h]`).
+When Linx registers the EAN, the next cycle publishes the invoice exactly once and removes its state entry.
+If the state file is unreadable, the log says so and the timers restart (fail-safe: more waiting, never a
+silent quarantine).
+
+**First real 4-character NF-e:** deployment is validated with synthetic 4-character XMLs built from
+genuine Linx rows. The first real invoice containing DCFH/DB4Z/DCDL-style colors must be reviewed by a
+person (compare the `.xlsx` COR column and the log line `cProd: MATCH=…`) before trusting it unattended.
 
 Retry of a quarantined invoice: fix Linx / confirm the EAN, wait for the next refresh, move the
 XML (+PDF) from `_erros` back to `Input`.
@@ -73,7 +94,9 @@ XML (+PDF) from `_erros` back to `Input`.
 ## Configuration (all optional; production defaults unchanged)
 
 `NFE_INCOMING`, `NFE_OUTPUT`, `NFE_WORKSPACE`, `NFE_LOG`, `NFE_SNAPSHOT_DIR`,
-`NFE_POSITIVE_WARN_H`, `NFE_POSITIVE_MAX_H`, `NFE_NEGATIVE_MAX_H`, `NFE_CPROD_UNRELATED`.
+`NFE_STATE_DIR` (default `<workspace>\\_estado`), `NFE_POSITIVE_WARN_H`, `NFE_POSITIVE_MAX_H`, `NFE_NEGATIVE_MAX_H`,
+`NFE_DEFER_MAX_H`, `NFE_LEGACY_SUPPLIER_CNPJS`, `NFE_CPROD_UNRELATED` (`warn` default — a `cProd` unrelated to an
+EAN that resolves uniquely to an active Linx SKU only logs a warning; `quarantine` blocks).
 Exporter: `--scan <dir>`, `--eans-file`, `--snapshot-dir`, `--env-file`, `--dry-run`
 (`NFE_SCAN_DIRS`, `NFE_SNAPSHOT_DIR`, `NFE_ENV_FILE`, `NFE_NODE_MODULES_ROOT`). Credentials live only in
 `scripts/nfe-automation/.env` (gitignored; template `.env.example`, read-only Linx login).
@@ -89,33 +112,56 @@ python tools\regression_compare.py <xml_dir> <snapshot_dir>
 python tools\e2e_compare.py <xml_dir> <snapshot_dir> <work_dir> <v4.9 process_nf.py>
 ```
 
+## Cloud readiness (assessment — nothing cloud-specific is implemented)
+
+* **Core is path/scheduler independent.** `parse_invoice`, `resolve_invoice`/`resolve_item` (pure functions of
+  XML text + a snapshot dict + `now`) and `build_outputs` (writes the three files into any directory) know
+  nothing about Windows, Task Scheduler, OneDrive or Incoming/Output. Only `main()`/`process_invoice` do
+  folder orchestration, and every folder comes from `NFE_*` variables.
+* **Snapshot retrieval is one function** (`load_snapshot`, JSON in → dict). The snapshot file is the whole
+  interface: a cloud job could fetch the same JSON (or build it with the same exporter logic) without touching
+  resolution rules. The exporter is a separate Node process with its own `.env`.
+* **Remaining local assumptions** (deliberately left, to be handled by the cloud card): the deferral state is a
+  local JSON file (`_estado`), quarantine is a local folder, outputs are published by file moves, and the log is
+  a local file. Default paths and the `.bat` are Windows-only.
+
 ## Production deployment (NOT done yet — needs approval)
 
-1. Make sure the repo checkout on the store PC has `node_modules` (`mssql`), then create
-   `scripts\nfe-automation\.env` from `.env.example` and enter the read-only password by hand.
-2. `mkdir C:\Benvisi_Automation\linx_snapshot`; run
-   `node scripts\nfe-automation\export-linx-snapshot.mjs --dry-run`, then once without `--dry-run`.
-3. Back up: copy `process_nf.py` → `process_nf_v4.9.py` and `executar_automacao.bat` → `executar_automacao.bat.v4.9`.
-4. Copy the new `process_nf.py` over the production one.
+Everything the Node refresh needs, besides `process_nf.py`:
+
+| item | requirement |
+| --- | --- |
+| `export-linx-snapshot.mjs` **and** `snapshot-lib.mjs` | must stay in the same folder (ES import) — run from the repo checkout of this branch/`main` |
+| Node.js | ≥ 20 (store PC has v22.14.0 at `C:\Program Files\nodejs\node.exe`) — use the absolute path in the `.bat` |
+| `mssql` ^11 | from the repo root `node_modules` (`npm install` in the checkout; already present for `sync-estoque`). Not installed into the Python runtime |
+| `scripts\nfe-automation\.env` | from `.env.example`, read-only Linx login; the password is typed by hand, never committed |
+| folders | `C:\Benvisi_Automation\linx_snapshot` (created by the exporter), `Input\_estado` (created by the script); OneDrive `Incoming`/`Output` unchanged |
+| account | the scheduled task already runs as the interactive user `joshua`, who has OneDrive, the Node install and network access to `aplserver:1433` |
+
+1. In the checkout (e.g. `...\GitHub\portal-benvisi`) switch to the reviewed branch/merged `main`, run `npm install`, create `scripts\nfe-automation\.env`.
+2. `node scripts\nfe-automation\export-linx-snapshot.mjs --dry-run`, then once without `--dry-run`; check `C:\Benvisi_Automation\linx_snapshot\linx_ean_snapshot.status.json` says `"ok": true`.
+3. Back up: `process_nf.py` → `process_nf_v4.9.py`, `executar_automacao.bat` → `executar_automacao.bat.v4.9`.
+4. Copy the new `scripts\nfe-automation\process_nf.py` over `C:\Benvisi_Automation\process_nf.py` (single file; no new Python packages).
 5. Edit `executar_automacao.bat` (refresh first; a failed refresh must not stop the cycle, hence no `&&`):
    ```bat
+   @echo off
    cd /d "C:\Benvisi_Automation"
-   node "<repo>\scripts\nfe-automation\export-linx-snapshot.mjs" >> Logs\snapshot_refresh.log 2>&1
+   "C:\Program Files\nodejs\node.exe" "<repo>\scripts\nfe-automation\export-linx-snapshot.mjs" >> Logs\snapshot_refresh.log 2>&1
    "C:\Benvisi_Automation\Python_Engine\python.exe" process_nf.py > debug_log.txt 2>&1
    exit
    ```
-   (Optionally also run the exporter every 10–15 min in its own task so EANs are known earlier.)
-6. Watch the first cycles in `Logs\automation_log.txt` (`Snapshot Linx: …`, `concluída`, `ADIADA`, `ERRO`).
+   (Optionally also run the exporter every 10–15 min in its own task so new EANs are known earlier.)
+6. Watch the first cycles in `Logs\automation_log.txt` (`Snapshot Linx: …`, `concluída`, `ADIADA`, `ERRO`) and review the first real 4-character invoice.
 
-**Rollback:** restore `process_nf_v4.9.py` and the old `.bat` (v4.9 is also commit `b854308` of this
-branch). The snapshot folder can stay. Invoices v5.0 quarantined/deferred are plain XMLs: move them
-from `Input\_erros` back to `Input` and v4.9 reprocesses them as before.
+**Rollback:** restore `process_nf_v4.9.py` and `executar_automacao.bat.v4.9` (v4.9 is also commit `b854308` of this
+branch). Leave `linx_snapshot` and `Input\_estado` in place (inert for v4.9). Deferred invoices are still plain XMLs in
+`Input`, which v4.9 processes on its next run; quarantined ones: move them from `Input\_erros` back to `Input`.
 
 ## Before/after v4.9 → v5.0 (real historical XMLs, aggregated)
 
 44 distinct invoices / 2,117 lines / 1,949 EANs. Quantities, unit prices, subtotals, totals, barcode
-txt and file sets are **identical** in all 42 invoices that v5.0 publishes (compared cell by cell, by
-running both scripts through isolated Incoming→Output).
+txt and file sets are **identical** in all 44 invoices (compared cell by cell, by
+running both scripts through isolated Incoming→Output); all 44 invoices are published, the 16 Olver lines identically to v4.9.
 
 | category | lines | note |
 | --- | ---: | --- |
@@ -123,7 +169,7 @@ running both scripts through isolated Incoming→Output).
 | `cProd` is the EAN itself | 55 | v4.9 produced `361707293 / 119 / 3`; now `TH2827-23 / TTV / 3` |
 | other mis-splits: reference ending `-23` (`TJ4204-23…`, `AG528-23…`), bags (`NF1888PM00000`, size `0`→`00`), layette (`5W1084` + `001`), boxers | 60 | v4.9 put part of the reference into COR/TAMANHO |
 | perfume invoices (supplier-own codes) | 26 | v4.9: `4501002 / '' / ''`; now `LC001A02 / 000 / ONE` |
-| **SEM GTIN** (non-merchandise invoice from another supplier) | 16 (2 invoices) | now quarantined instead of producing outputs with "SEM GTIN" barcodes |
+| **SEM GTIN** (Olver, non-merchandise) | 16 (2 invoices) | unchanged: recognised legacy supplier, identical to v4.9 |
 
 All 105 Devanlay lines that disagreed with Linx in v4.9 (55 EAN-as-`cProd` + 50 mis-splits) now resolve
 to the Linx SKU; size changes in 101 of them, none elsewhere. Details per line stay local.
