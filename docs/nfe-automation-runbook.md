@@ -65,5 +65,11 @@ paths; snapshot loading is one function. Still local: deferral state, quarantine
 * **Validated in production (manually, as the interactive user):** exporter against live Linx (`ok:true`), snapshot folder created, full BAT chain
   run once on empty live folders (exit 0, log `Ciclo v5.0`). **Isolated smoke test** (sandbox folders, deployed files, synthetic 4-character
   XML from genuine Linx rows): published correctly, nothing written to live Output.
-* **Not yet validated:** execution under the real scheduled-task principal (first normal cycle) and the first real invoice with a 4-character color
-  (section 6). Both remain manual verification items.
+* **Scheduled-task validation — PASSED (2026-12-12, checked 11:27):** the task ran under its real principal (`joshua`, Interactive, Highest) on the
+  normal hourly schedule. Evidence: Task Scheduler events for the 2026-12-11 20:00 run (task started and action completed); `Logs\automation_log.txt`
+  shows `Ciclo v5.0` at 20:00 and every hourly cycle from 08:00 to 11:00 on 12-12; `Logs\snapshot_refresh.log` holds only `ok:true` entries
+  (the log has no timestamps, so entries are matched to cycles by order); last run 11:00, last result 0, state `Ready`, next run 12:00.
+  No new errors or quarantines, no stray files; Incoming/Input empty, only the snapshot folder and logs changed; no other task was affected by this change.
+* **First real invoice processed by v5.0 (NF 65227, 12-12 08:00):** 149 items resolved from Linx, 0 divergences vs. the legacy parser, `cProd: MATCH=149`.
+  It is not recorded whether it contained 4-character colors.
+* **Still outstanding (operational):** human review of the first real invoice with a 4-character color (section 6).
